@@ -35,14 +35,19 @@ jobs:
   build:
     needs: check
     strategy:
+      # A platform with no free machine must not stop the others.
+      fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, rid: linux-x64 }
-          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
-          - { os: macos-latest, rid: osx-arm64 }
-          - { os: macos-latest, rid: osx-x64, cross: true }
-          - { os: windows-latest, rid: win-x64 }
+          - { os: ubuntu-24.04, rids: linux-x64 }
+          - { os: ubuntu-24.04-arm, rids: linux-arm64 }
+          # Both share one machine, because GitHub often has few macOS ones free.
+          - { os: macos-latest, rids: osx-arm64 osx-x64 }
+          - { os: windows-latest, rids: win-x64 }
     runs-on: ${{ matrix.os }}
+    env:
+      # The machine can run the first of these, so that is the one that is tested.
+      RIDS: ${{ matrix.rids }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,26 +57,32 @@ jobs:
           global-json-file: global.json
       - name: Publish
         shell: bash
-        run: dotnet publish src/SentinelWorkbench.Cli -c Release -r ${{ matrix.rid }} -p:Version="${GITHUB_REF_NAME#v}" -o out
+        run: |
+          set -euo pipefail
+          for rid in $RIDS; do
+            dotnet publish src/SentinelWorkbench.Cli -c Release -r "$rid" -p:Version="${GITHUB_REF_NAME#v}" -o "out/$rid" 2>&1 | tee publish.log
+            # The compiler only mentions a missing library and carries on. The Intel Mac build is not run here, so nothing else would notice.
+            if grep "will always throw" publish.log; then echo "::error::The $rid build is broken."; exit 1; fi
+          done
       - name: Smoke test the binary
-        if: ${{ !matrix.cross }}
         shell: bash
-        run: scripts/smoke-test.sh out/sentinel-workbench
+        run: scripts/smoke-test.sh "out/${RIDS%% *}/sentinel-workbench"
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
           mkdir package
-          if [ "${{ matrix.rid }}" = "win-x64" ]; then
-            cp LICENSE README.md out/
-            (cd out && 7z a "../package/sentinel-workbench-${{ matrix.rid }}.zip" sentinel-workbench.exe LICENSE README.md)
-          else
-            cp LICENSE README.md out/
-            tar -czf "package/sentinel-workbench-${{ matrix.rid }}.tar.gz" -C out sentinel-workbench LICENSE README.md
-          fi
+          for rid in $RIDS; do
+            cp LICENSE README.md "out/$rid/"
+            if [ "$rid" = "win-x64" ]; then
+              (cd "out/$rid" && 7z a "../../package/sentinel-workbench-$rid.zip" sentinel-workbench.exe LICENSE README.md)
+            else
+              tar -czf "package/sentinel-workbench-$rid.tar.gz" -C "out/$rid" sentinel-workbench LICENSE README.md
+            fi
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: binary-${{ matrix.rid }}
+          name: binary-${{ matrix.os }}
           path: package/*
           if-no-files-found: error
 
@@ -96,4 +107,7 @@ jobs:
           set -euo pipefail
           cd dist
           sha256sum sentinel-workbench-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file ../notes.md sentinel-workbench-* SHA256SUMS
+          # GitHub gives the "Latest" label to the release that finishes last, so one that was held up could take it from a newer version.
+          newest=$({ echo "$GITHUB_REF_NAME"; gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName'; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          [ "$newest" = "$GITHUB_REF_NAME" ] && latest=true || latest=false
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file ../notes.md --latest="$latest" sentinel-workbench-* SHA256SUMS
