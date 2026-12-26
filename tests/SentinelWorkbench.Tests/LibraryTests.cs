@@ -211,6 +211,31 @@ public sealed class LibraryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Update_does_not_change_another_rule_that_uses_the_same_query_file()
+    {
+        await Run("library", "import", "lotl_certutil_remote_download");
+        var own = Make.Live(Make.Scheduled("our-own")).Document;
+        _repo.Write("detections/sentinel/our-own.yaml", own.ToYaml($"library/{Certutil}.kql"));
+        Publish("certutil.exe", "certutil64.exe");
+
+        Assert.Contains("1 updated", (await Run("library", "update")).Out);
+
+        var rules = RuleRepository.Load(_repo.Config).Rules;
+        Assert.DoesNotContain("certutil64", rules.Single(r => r.Id == "our-own").Query);
+        Assert.Contains("certutil64", rules.Single(r => r.Id != "our-own").Query);
+        Assert.Contains("1 unchanged", (await Run("library", "update")).Out);
+    }
+
+    [Fact]
+    public async Task Import_never_replaces_a_draft_with_the_same_name()
+    {
+        _repo.Write(SentinelFile + ".kql", "// a draft\n");
+        await Run("library", "import", "lotl_certutil_remote_download");
+        Assert.Equal("// a draft\n", _repo.Read(SentinelFile + ".kql"));
+        Assert.True(_repo.Exists(SentinelFile + "-2.yaml"));
+    }
+
+    [Fact]
     public async Task Local_edits_are_never_replaced_without_being_asked()
     {
         await Run("library", "import", "lotl_certutil_remote_download");

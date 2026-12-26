@@ -27,7 +27,7 @@ public static class Puller
         }
 
         var existing = local.Rules.ToDictionary(r => r.Key);
-        var taken = local.Rules.SelectMany(r => new[] { r.File!, r.QueryFile ?? r.File! }).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var files = new RuleFiles(config);
         var results = new List<PullResult>();
         foreach (var rule in live.Rules)
         {
@@ -45,16 +45,24 @@ public static class Puller
                 continue;
             }
 
-            var file = current?.File ?? NewPath(config.PathFor(document.Source), document, taken);
+            var file = current?.File ?? files.ForNewRule(config.PathFor(document.Source), document);
+            var queryFile = current is null ? null : files.ForQuery(current, document);
             if (!dryRun)
             {
-                Write(config.RootDirectory, file, current?.QueryFile, document with { Metadata = current?.Metadata });
+                Write(config.RootDirectory, file, queryFile, document with { Metadata = current?.Metadata });
             }
 
-            results.Add(new(current is null ? PullOutcome.Created : PullOutcome.Updated, document.Source, document.DisplayName, file,
-                !rule.AutoDisabled ? null
-                    : document.Source == RuleSource.Sentinel ? "AUTO DISABLED in the tenant. Saved as disabled. The description holds the reason."
-                    : "AUTO DISABLED in the tenant. Saved as disabled."));
+            string? note = null;
+            if (rule.AutoDisabled)
+            {
+                note = "AUTO DISABLED in the tenant. Saved as disabled." + (document.Source == RuleSource.Sentinel ? " The description holds the reason." : "");
+            }
+            else if (current?.QueryFile is { } shared && queryFile is not null && queryFile != shared)
+            {
+                note = $"Its query file is shared with another rule, so its new query was saved as {queryFile}.";
+            }
+
+            results.Add(new(current is null ? PullOutcome.Created : PullOutcome.Updated, document.Source, document.DisplayName, file, note));
         }
 
         results.AddRange(existing.Values.Select(r => new PullResult(PullOutcome.OnlyInGit, r.Source, r.DisplayName, r.File!,
@@ -65,7 +73,7 @@ public static class Puller
     /// <summary>Writes one rule as a YAML file plus a .kql file beside it, and returns the YAML path.</summary>
     public static string Export(string directory, RuleDocument document)
     {
-        var file = NewPath("", document, [.. Directory.Exists(directory) ? Directory.EnumerateFiles(directory).Select(f => Path.GetFileName(f)) : []]);
+        var file = new RuleFiles(directory).ForNewRule("", document);
         Write(directory, file, null, document);
         return Path.Combine(directory, file);
     }
@@ -84,21 +92,5 @@ public static class Puller
         }
 
         File.WriteAllText(yamlPath, document.ToYaml(queryName));
-    }
-
-    internal static string NewPath(string folder, RuleDocument document, HashSet<string> taken)
-    {
-        var slug = RuleRepository.Slug(document.DisplayName) is { Length: > 0 } name ? name : document.Id;
-        for (var i = 1; ; i++)
-        {
-            var file = i == 1 ? slug : $"{slug}-{i}";
-            var path = folder.Length == 0 ? file : $"{folder}/{file}";
-            if (!taken.Contains(path + ".yaml") && !taken.Contains(path + ".kql"))
-            {
-                taken.Add(path + ".yaml");
-                taken.Add(path + ".kql");
-                return path + ".yaml";
-            }
-        }
     }
 }

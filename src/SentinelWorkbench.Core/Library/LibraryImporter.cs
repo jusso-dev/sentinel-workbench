@@ -33,7 +33,8 @@ public sealed record LibraryChange(LibraryItem Item, RuleSource? Target, Library
 {
     internal RuleDocument? Document { get; init; }
 
-    internal string? QueryFile { get; init; }
+    /// <summary>The rule as it is in the repository now, or null when it is new.</summary>
+    internal RuleDocument? Current { get; init; }
 
     internal string? Text { get; init; }
 
@@ -59,6 +60,7 @@ public sealed partial class LibraryImporter
     private readonly LibrarySnapshot _library;
     private readonly Dictionary<string, RuleDocument> _rules;
     private readonly Dictionary<string, HuntingFile> _hunting;
+    private readonly RuleFiles _files;
     private readonly HashSet<string> _taken;
 
     private sealed record HuntingFile(string Path, string? Fingerprint, string Query);
@@ -75,7 +77,8 @@ public sealed partial class LibraryImporter
         _library = library;
         _rules = local.Rules.ToDictionary(r => r.Key);
         _hunting = ReadHunting(config.RootDirectory);
-        _taken = local.Rules.SelectMany(r => new[] { r.File!, r.QueryFile ?? r.File! }).Concat(_hunting.Values.Select(h => h.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _files = new RuleFiles(config);
+        _taken = _hunting.Values.Select(h => h.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <param name="targets">Where rules should run. A rule that does not support any of them is skipped with a note.</param>
@@ -145,7 +148,7 @@ public sealed partial class LibraryImporter
 
         if (change.Document is { } document)
         {
-            Puller.Write(_config.RootDirectory, change.File!, change.QueryFile, document);
+            Puller.Write(_config.RootDirectory, change.File!, change.Current is null ? null : _files.ForQuery(change.Current, document), document);
             return;
         }
 
@@ -174,7 +177,7 @@ public sealed partial class LibraryImporter
                 SetEnabled(document, true);
             }
 
-            var file = Puller.NewPath($"{_config.PathFor(target)}/{RuleFolder}", document, _taken);
+            var file = _files.ForNewRule($"{_config.PathFor(target)}/{RuleFolder}", document);
             return new(item, target, LibraryOutcome.New, file, note, []) { Document = document };
         }
 
@@ -187,7 +190,7 @@ public sealed partial class LibraryImporter
             : FromLibrary(local) ? "Edited here, so it was left alone." : "This rule is already here and did not come from the library, so it was left alone.", fields)
         {
             Document = document,
-            QueryFile = local.QueryFile,
+            Current = local,
         };
     }
 

@@ -573,6 +573,79 @@ public sealed class PullAndGitTests
     }
 
     [Fact]
+    public void Pull_gives_a_rule_its_own_query_file_when_another_rule_shares_it()
+    {
+        using var repo = new TempRepo();
+        WriteSharing(repo, "sentinel", Make.Scheduled("rule-1"), "one", "../shared/signins.kql");
+        WriteSharing(repo, "sentinel", Make.Scheduled("rule-2"), "two", "../shared/signins.kql");
+        repo.Write("detections/sentinel/shared/signins.kql", "SigninLogs\n| project TimeGenerated, IPAddress\n");
+        var live = new LiveRules([Make.Live(Make.Scheduled("rule-1", query: "SigninLogs\n| take 1")), Make.Live(Make.Scheduled("rule-2").With("severity", "High"))], []);
+
+        var dryRun = Puller.Run(repo.Config, live, dryRun: true);
+        var results = Puller.Run(repo.Config, live, dryRun: false);
+
+        Assert.Equal(dryRun, results);
+        Assert.Equal("Its query file is shared with another rule, so its new query was saved as detections/sentinel/rules/one.kql.", results[0].Note);
+        Assert.Equal("SigninLogs\n| take 1\n", repo.Read("detections/sentinel/rules/one.kql"));
+        Assert.Equal("SigninLogs\n| project TimeGenerated, IPAddress\n", repo.Read("detections/sentinel/shared/signins.kql"));
+        // Only the severity changed here, so the second rule still uses the shared file.
+        Assert.Null(results[1].Note);
+        Assert.Contains("queryFile: ../shared/signins.kql", repo.Read("detections/sentinel/rules/two.yaml").Replace("\"", ""));
+        Assert.All(Puller.Run(repo.Config, live, false), r => Assert.Equal(PullOutcome.Unchanged, r.Outcome));
+    }
+
+    [Fact]
+    public void Last_rule_to_use_a_shared_query_file_keeps_it()
+    {
+        using var repo = new TempRepo();
+        WriteSharing(repo, "sentinel", Make.Scheduled("rule-1"), "one", "../signins.kql");
+        WriteSharing(repo, "sentinel", Make.Scheduled("rule-2"), "two", "../signins.kql");
+        repo.Write("detections/sentinel/signins.kql", "SigninLogs\n| project TimeGenerated, IPAddress\n");
+        var live = new LiveRules([Make.Live(Make.Scheduled("rule-1", query: "SigninLogs | take 1")), Make.Live(Make.Scheduled("rule-2", query: "SigninLogs | take 2"))], []);
+
+        Puller.Run(repo.Config, live, false);
+
+        Assert.Equal("SigninLogs | take 1\n", repo.Read("detections/sentinel/rules/one.kql"));
+        Assert.Equal("SigninLogs | take 2\n", repo.Read("detections/sentinel/signins.kql"));
+        Assert.Empty(RuleRepository.Load(repo.Config).Findings);
+        Assert.All(Puller.Run(repo.Config, live, false), r => Assert.Equal(PullOutcome.Unchanged, r.Outcome));
+    }
+
+    [Fact]
+    public void Pull_of_one_source_notices_a_query_file_the_other_source_uses()
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "one");
+        WriteSharing(repo, "defender", Make.Detection(), "det", "../../sentinel/one.kql");
+        var sentinelOnly = repo.Config with { Sources = [RuleSource.Sentinel] };
+
+        var result = Assert.Single(Puller.Run(sentinelOnly, new LiveRules([Make.Live(Make.Scheduled(query: "SigninLogs | take 1"))], []), false));
+
+        Assert.Contains("one-2.kql", result.Note);
+        Assert.Equal("SigninLogs\n| project TimeGenerated, IPAddress\n", repo.Read("detections/sentinel/one.kql"));
+    }
+
+    [Fact]
+    public void Pull_never_replaces_a_query_file_that_no_rule_uses()
+    {
+        using var repo = new TempRepo();
+        repo.Write("detections/sentinel/test-rule.kql", "// a draft\n");
+        repo.Write("detections/sentinel/inline.kql", "// another draft\n");
+        var inline = Make.Live(Make.Scheduled("rule-2", "Inline")).Document;
+        repo.Write("detections/sentinel/inline.yaml", inline.ToYaml(null));
+
+        var results = Puller.Run(repo.Config, new LiveRules([Make.Live(Make.Scheduled()), Make.Live(Make.Scheduled("rule-2", "Inline", query: "SigninLogs | take 1"))], []), false);
+
+        Assert.Equal(["detections/sentinel/test-rule-2.yaml", "detections/sentinel/inline.yaml"], results.Select(r => r.File));
+        Assert.Equal("// a draft\n", repo.Read("detections/sentinel/test-rule.kql"));
+        Assert.Equal("// another draft\n", repo.Read("detections/sentinel/inline.kql"));
+        Assert.Equal("SigninLogs | take 1\n", repo.Read("detections/sentinel/inline-2.kql"));
+    }
+
+    private static void WriteSharing(TempRepo repo, string source, JsonObject raw, string name, string queryFile) =>
+        repo.Write($"detections/{source}/rules/{name}.yaml", Make.Live(raw).Document.ToYaml(queryFile));
+
+    [Fact]
     public async Task Base_revision_is_read_from_git_history()
     {
         using var repo = new TempRepo();

@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.2.4
+
+- `gitops pull` and `library update` no longer change a query file that another rule uses too. Before this, a change to one rule in the portal could alter the other rule's query in Git, and the next `gitops apply` would have deployed it. The changed rule now gets a query file of its own.
+- `gitops pull` and `library import` no longer replace a `.kql` file that no rule uses yet, such as a draft.
+
 ## 0.2.3
 
 - New logo and banner: a sulphur-crested cockatoo on lookout. The web page and its browser tab use the new icon.
