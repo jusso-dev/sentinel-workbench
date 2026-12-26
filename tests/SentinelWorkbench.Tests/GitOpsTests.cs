@@ -150,6 +150,15 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void Yaml_errors_give_the_line_once()
+    {
+        using var repo = new TempRepo();
+        repo.Write("detections/sentinel/r.yaml", "source: sentinel\nid: a\nid: b\n");
+        var error = Assert.Single(Errors(repo));
+        Assert.Equal((3, "'id' appears twice."), (error.Line, error.Message));
+    }
+
+    [Fact]
     public void Duplicate_ids_are_reported_with_both_files()
     {
         using var repo = new TempRepo();

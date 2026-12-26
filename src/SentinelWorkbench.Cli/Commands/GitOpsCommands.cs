@@ -30,6 +30,19 @@ internal static class GitOpsCommands
         return findings.Any(f => f.IsError);
     }
 
+    /// <summary>Reads and checks the rule file given to a command. Returns null after printing why it cannot be used.</summary>
+    public static RuleDocument? ReadRule(CommandContext context, Workbench workbench, string file, RuleSource source, bool validate = true)
+    {
+        var findings = new List<Finding>();
+        var document = RuleRepository.ReadSingle(file, context.Host.WorkingDirectory, workbench.Config, source, findings);
+        if (document is not null && validate)
+        {
+            findings.AddRange(RuleValidator.Validate(document));
+        }
+
+        return PrintFindings(context, findings) ? null : document;
+    }
+
     private static Option<string?> SourceOption()
     {
         var option = new Option<string?>("--source") { Description = "Only sentinel or only defender. Defaults to gitops.sources in the config." };

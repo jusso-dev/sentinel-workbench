@@ -79,8 +79,8 @@ internal static class DetectionCommands
         var command = new Command(create ? "create" : "update", create ? "Create a custom detection from a file." : "Update a custom detection from a file.") { file, yes };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var document = RuleRepository.ReadSingle(Path.GetFullPath(parse.GetValue(file)!, context.Host.WorkingDirectory), RuleSource.Defender);
-            if (GitOpsCommands.PrintFindings(context, RuleValidator.Validate(document)))
+            var workbench = context.Open(parse);
+            if (GitOpsCommands.ReadRule(context, workbench, parse.GetValue(file)!, RuleSource.Defender) is not { } document)
             {
                 return 1;
             }
@@ -91,7 +91,7 @@ internal static class DetectionCommands
                 return 1;
             }
 
-            var defender = context.Open(parse).Defender;
+            var defender = workbench.Defender;
             var rule = create
                 ? await defender.CreateAsync(document.ToPayload(), cancellationToken)
                 : await defender.UpdateAsync(document.Id, document.ToPayload(), cancellationToken);

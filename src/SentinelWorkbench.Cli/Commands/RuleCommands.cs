@@ -115,8 +115,13 @@ internal static class RuleCommands
         var command = new Command("diff", "Compare a rule file with the live rule.") { file };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var document = RuleRepository.ReadSingle(Path.GetFullPath(parse.GetValue(file)!, context.Host.WorkingDirectory), RuleSource.Sentinel);
-            context.Host.Out.Write(PlanRenderer.Text(await PlanFile(context.Open(parse), document, cancellationToken)));
+            var workbench = context.Open(parse);
+            if (GitOpsCommands.ReadRule(context, workbench, parse.GetValue(file)!, RuleSource.Sentinel, validate: false) is not { } document)
+            {
+                return 1;
+            }
+
+            context.Host.Out.Write(PlanRenderer.Text(await PlanFile(workbench, document, cancellationToken)));
             return 0;
         });
         return command;
@@ -130,13 +135,12 @@ internal static class RuleCommands
         var command = new Command("apply", "Create or update one rule from a file.") { file, dryRun, yes };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var document = RuleRepository.ReadSingle(Path.GetFullPath(parse.GetValue(file)!, context.Host.WorkingDirectory), RuleSource.Sentinel);
-            if (GitOpsCommands.PrintFindings(context, RuleValidator.Validate(document)))
+            var workbench = context.Open(parse);
+            if (GitOpsCommands.ReadRule(context, workbench, parse.GetValue(file)!, RuleSource.Sentinel) is not { } document)
             {
                 return 1;
             }
 
-            var workbench = context.Open(parse);
             var plan = await PlanFile(workbench, document, cancellationToken);
             context.Host.Out.Write(PlanRenderer.Text(plan));
             if (!plan.HasChanges || parse.GetValue(dryRun))

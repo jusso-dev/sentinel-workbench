@@ -2,6 +2,15 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.2.5
+
+Commands that take one rule file (`kql validate`, `rules diff`, `rules apply`, `detections create` and `detections update`) now treat it the same way as `gitops validate`:
+
+- A query file in another detection folder is found.
+- Errors name the real query file. Before, they could name one that does not exist.
+- `kql validate` checks every file it is given. Before, it stopped at the first one it could not read, without saying which.
+- A Defender rule in the Defender folder no longer needs a `source` line.
+
 ## 0.2.4
 
 - `gitops pull` and `library update` no longer change a query file that another rule uses too. Before this, a change to one rule in the portal could alter the other rule's query in Git, and the next `gitops apply` would have deployed it. The changed rule now gets a query file of its own.

@@ -86,30 +86,41 @@ internal static class KqlCommands
         {
             var findings = new List<Finding>();
             var paths = parse.GetValue(files)!;
-            var workbench = parse.GetValue(live) ? context.Open(parse) : null;
+            var compile = parse.GetValue(live);
+            Workbench? opened = null;
+            Workbench Open() => opened ??= context.Open(parse);
             foreach (var path in paths)
             {
-                var full = Path.GetFullPath(path, context.Host.WorkingDirectory);
                 if (path.EndsWith(".kql", StringComparison.OrdinalIgnoreCase))
                 {
+                    var full = Path.GetFullPath(path, context.Host.WorkingDirectory);
+                    if (!File.Exists(full))
+                    {
+                        findings.Add(new(true, path, 1, "The file was not found."));
+                        continue;
+                    }
+
                     var query = await File.ReadAllTextAsync(full, cancellationToken);
                     var analysis = KqlAnalysis.Run(query);
                     findings.AddRange(analysis.Issues.Select(i => new Finding(i.IsError, path, i.Line, i.Message)));
-                    if (workbench is not null && !analysis.HasErrors)
+                    if (compile && !analysis.HasErrors)
                     {
-                        await DryRun(workbench, ParseEngine(parse.GetValue(engine) ?? "logs"), query, path, null, findings, cancellationToken);
+                        await DryRun(Open(), ParseEngine(parse.GetValue(engine) ?? "logs"), query, path, null, findings, cancellationToken);
                     }
 
                     continue;
                 }
 
-                var source = (await File.ReadAllTextAsync(full, cancellationToken)).Contains("source: defender", StringComparison.Ordinal) ? RuleSource.Defender : RuleSource.Sentinel;
-                var document = RuleRepository.ReadSingle(full, source) with { File = path };
-                var issues = RuleValidator.Validate(document with { QueryFile = document.QueryFile is null ? null : Path.ChangeExtension(path, ".kql") });
-                findings.AddRange(issues);
-                if (workbench is not null && document.Query is { } ruleQuery && !issues.Any(i => i.IsError))
+                if (RuleRepository.ReadSingle(path, context.Host.WorkingDirectory, Open().Config, null, findings) is not { } document)
                 {
-                    await DryRun(workbench, source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, ruleQuery, path, document, findings, cancellationToken);
+                    continue;
+                }
+
+                var issues = RuleValidator.Validate(document);
+                findings.AddRange(issues);
+                if (compile && document.Query is { } ruleQuery && !issues.Any(i => i.IsError))
+                {
+                    await DryRun(Open(), document.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, ruleQuery, document.QueryFile ?? path, document, findings, cancellationToken);
                 }
             }
 
@@ -118,7 +129,7 @@ internal static class KqlCommands
                 return 1;
             }
 
-            context.Host.Out.WriteLine($"{paths.Length} file(s) checked{(workbench is null ? "" : ", including a live compile")}. No errors.");
+            context.Host.Out.WriteLine($"{paths.Length} file(s) checked{(compile ? ", including a live compile" : "")}. No errors.");
             return 0;
         });
         return command;

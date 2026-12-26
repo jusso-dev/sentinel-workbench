@@ -40,14 +40,9 @@ public static partial class RuleRepository
                 }
 
                 var path = Path.GetRelativePath(config.RootDirectory, file.FullName).Replace('\\', '/');
-                if (IsLink(file, folder))
+                if (Refusal(file, folder) is { } reason)
                 {
-                    // In CI a pull request could otherwise link to a runner file and have the plan comment print it.
-                    findings.Add(new(true, path, 1, "Symbolic links are not allowed in detection folders."));
-                }
-                else if (file.Length > MaxFileBytes)
-                {
-                    findings.Add(new(true, path, 1, "The file is larger than 1 MB."));
+                    findings.Add(new(true, path, 1, reason));
                 }
                 else
                 {
@@ -86,15 +81,16 @@ public static partial class RuleRepository
 
                 try
                 {
-                    rules.Add(Read(source, path, text, files, usedQueries));
-                }
-                catch (RuleFileException ex)
-                {
-                    findings.Add(new(true, path, ex.Line, ex.Message));
+                    var rule = Read(source, path, YamlDocument.Parse(text, path), files.GetValueOrDefault);
+                    rules.Add(rule);
+                    if (rule.QueryFile is { } query)
+                    {
+                        usedQueries.Add(query);
+                    }
                 }
                 catch (WorkbenchException ex)
                 {
-                    findings.Add(new(true, path, LineIn(ex.Message, path), ex.Message));
+                    findings.Add(ToFinding(ex, path, path));
                 }
             }
 
@@ -115,23 +111,77 @@ public static partial class RuleRepository
         return new RuleSet(rules, findings);
     }
 
-    /// <summary>Reads one YAML file from anywhere on disk, for commands such as "rules apply --file".</summary>
-    public static RuleDocument ReadSingle(string file, RuleSource source)
+    /// <summary>
+    /// Reads one rule file named on the command line. A rule in a detection folder follows the same rules as "gitops",
+    /// so its query may be in another detection folder. Elsewhere, the query must be in the rule's own folder or below it.
+    /// </summary>
+    /// <param name="source">What the command works with, or null to go by the file itself.</param>
+    /// <returns>Null when the file cannot be used. The reason is then in <paramref name="findings"/>.</returns>
+    public static RuleDocument? ReadSingle(string file, string workingDirectory, WorkbenchConfig config, RuleSource? source, List<Finding> findings)
     {
-        var full = Path.GetFullPath(file);
-        if (!File.Exists(full))
+        var info = new FileInfo(Path.GetFullPath(file, workingDirectory));
+        if (!info.Exists)
         {
-            throw new WorkbenchException($"File not found: {full}");
+            findings.Add(new(true, file, 1, "The file was not found."));
+            return null;
         }
 
-        var folder = Path.GetDirectoryName(full)!;
-        var files = Directory.EnumerateFiles(folder, "*.kql").ToDictionary(f => "rules/" + Path.GetFileName(f), File.ReadAllText, StringComparer.Ordinal);
-        return Read(source, "rules/" + Path.GetFileName(full), File.ReadAllText(full), files, []) with { File = file };
+        var path = Path.GetRelativePath(config.RootDirectory, info.FullName).Replace('\\', '/');
+        var home = FolderOf(path);
+        var root = home is null ? info.DirectoryName! : config.RootDirectory;
+        path = home is null ? info.Name : path;
+        try
+        {
+            if (Refusal(info, FolderPath(home)) is { } reason)
+            {
+                throw new WorkbenchException(reason);
+            }
+
+            var yaml = YamlDocument.Parse(File.ReadAllText(info.FullName), path);
+            var actual = home ?? Declared(yaml.Root.Str("source"));
+            if (source is { } wanted && actual is { } other && wanted != other)
+            {
+                throw new RuleFileException(yaml.LineOf("source"), $"This is a {other.Key()} rule, but this command is for {wanted.Key()} rules.");
+            }
+
+            var rule = Read(source ?? actual ?? RuleSource.Sentinel, path, yaml, ReadQuery);
+            return rule with { File = file, QueryFile = rule.QueryFile is null ? null : Shown(Path.GetFullPath(rule.QueryFile, root)) };
+        }
+        catch (WorkbenchException ex)
+        {
+            findings.Add(ToFinding(ex, path, file));
+            return null;
+        }
+
+        RuleSource? FolderOf(string relative) =>
+            Enum.GetValues<RuleSource>().Where(s => relative.StartsWith(config.PathFor(s) + "/", StringComparison.Ordinal)).Select(s => (RuleSource?)s).FirstOrDefault();
+
+        string? FolderPath(RuleSource? folder) => folder is { } known ? Path.Combine(config.RootDirectory, config.PathFor(known)) : null;
+
+        string? ReadQuery(string queryPath)
+        {
+            var folder = FolderOf(queryPath);
+            var query = new FileInfo(Path.Combine(root, queryPath));
+            if (!query.Exists || (home is not null && folder is null))
+            {
+                return null;
+            }
+
+            return Refusal(query, FolderPath(folder)) is { } reason
+                ? throw new WorkbenchException($"Query file '{queryPath}' cannot be used. {reason}")
+                : File.ReadAllText(query.FullName);
+        }
+
+        // Named the way the rule file was, so an editor or a CI log can link to it.
+        string Shown(string full) => (Path.IsPathRooted(file) ? full : Path.GetRelativePath(workingDirectory, full)).Replace('\\', '/');
     }
 
-    private static RuleDocument Read(RuleSource source, string path, string text, IReadOnlyDictionary<string, string> files, HashSet<string> usedQueries)
+    private static RuleSource? Declared(string? source) =>
+        Enum.GetValues<RuleSource>().Where(s => s.Key() == source).Select(s => (RuleSource?)s).FirstOrDefault();
+
+    /// <param name="readQuery">Returns the text of a query file, or null when there is no such file.</param>
+    private static RuleDocument Read(RuleSource source, string path, YamlDocument yaml, Func<string, string?> readQuery)
     {
-        var yaml = YamlDocument.Parse(text, path);
         var body = yaml.Root.CloneObject();
 
         string? Take(string key)
@@ -151,6 +201,11 @@ public static partial class RuleRepository
 
         if (Take("source") is { } declared && declared != source.Key())
         {
+            if (Declared(declared) is null)
+            {
+                throw new RuleFileException(yaml.LineOf("source"), "'source' must be sentinel or defender.");
+            }
+
             throw new RuleFileException(yaml.LineOf("source"), $"This file says 'source: {declared}' but is in the {source.Key()} folder.");
         }
 
@@ -175,7 +230,7 @@ public static partial class RuleRepository
         {
             queryPath = Combine(path, queryFile)
                 ?? throw new RuleFileException(yaml.LineOf("queryFile"), "'queryFile' must stay inside the detection folders.");
-            if (!queryPath.EndsWith(".kql", StringComparison.OrdinalIgnoreCase) || !files.TryGetValue(queryPath, out var query))
+            if (!queryPath.EndsWith(".kql", StringComparison.OrdinalIgnoreCase) || readQuery(queryPath) is not { } query)
             {
                 throw new RuleFileException(yaml.LineOf("queryFile"), $"Query file '{queryFile}' was not found. It must be a .kql file.");
             }
@@ -185,7 +240,6 @@ public static partial class RuleRepository
                 throw new RuleFileException(yaml.LineOf("queryFile"), "Use either 'queryFile' or an inline query, not both.");
             }
 
-            usedQueries.Add(queryPath);
             var normalised = query.TrimStart('\uFEFF').ReplaceLineEndings("\n").TrimEnd();
             if (source == RuleSource.Sentinel)
             {
@@ -233,13 +287,15 @@ public static partial class RuleRepository
         return string.Join('/', parts);
     }
 
-    private static bool IsLink(FileInfo file, string folder)
-    {
-        if (file.LinkTarget is not null)
-        {
-            return true;
-        }
+    /// <param name="folder">The detection folder the file is in, whose subfolders must not be links either. Null when it is not in one.</param>
+    private static string? Refusal(FileInfo file, string? folder) =>
+        // In CI a pull request could otherwise link to a runner file and have the plan comment print it.
+        file.LinkTarget is not null || (folder is not null && IsLinked(file, folder)) ? "Symbolic links are not allowed for rule and query files."
+        : file.Length > MaxFileBytes ? "The file is larger than 1 MB."
+        : null;
 
+    private static bool IsLinked(FileInfo file, string folder)
+    {
         for (var directory = file.Directory; directory is not null; directory = directory.Parent)
         {
             if (directory.LinkTarget is not null)
@@ -256,8 +312,19 @@ public static partial class RuleRepository
         return false;
     }
 
-    private static int LineIn(string message, string path) =>
-        message.StartsWith(path + ":", StringComparison.Ordinal) && int.TryParse(message[(path.Length + 1)..].Split(':')[0], out var line) ? line : 1;
+    /// <param name="path">The name the file was read under, which YAML errors start with.</param>
+    /// <param name="shown">The name to show.</param>
+    private static Finding ToFinding(WorkbenchException ex, string path, string shown)
+    {
+        if (ex is RuleFileException { Line: var known })
+        {
+            return new(true, shown, known, ex.Message);
+        }
+
+        var message = ex.Message.StartsWith(path + ":", StringComparison.Ordinal) ? ex.Message[(path.Length + 1)..] : ex.Message;
+        var parts = message.Split(": ", 2);
+        return parts.Length == 2 && int.TryParse(parts[0], out var line) ? new(true, shown, line, parts[1]) : new(true, shown, 1, message.TrimStart());
+    }
 
     /// <summary>A readable file name, with characters that are unsafe on any platform removed.</summary>
     public static string Slug(string name)

@@ -190,6 +190,109 @@ public sealed class CliTests : IAsyncLifetime
     }
 }
 
+/// <summary>Commands that are given one rule file, which must agree with "gitops validate" about the same file.</summary>
+public sealed class RuleFileTests : IDisposable
+{
+    private readonly TempRepo _repo = new();
+
+    public void Dispose() => _repo.Dispose();
+
+    private Task<CliResult> Run(params string[] args) =>
+        Cli.RunAsync(_repo.Root, new FakeHttp(_ => throw new InvalidOperationException("this must work offline")), null, args);
+
+    private void Rule(string path, string queryFile, JsonObject? raw = null) => _repo.Write(path, Make.Live(raw ?? Make.Scheduled()).Document.ToYaml(queryFile));
+
+    [Fact]
+    public async Task Query_file_in_another_detection_folder_is_found_and_named_in_errors()
+    {
+        Rule("detections/sentinel/rules/one.yaml", "../shared/signins.kql");
+        _repo.Write("detections/sentinel/shared/signins.kql", "SigninLogs\n| project TimeGenerated, IPAddress\n");
+        Assert.Equal((0, ""), await Check("kql", "validate", "detections/sentinel/rules/one.yaml"));
+        Assert.Equal((0, ""), await Check("gitops", "validate"));
+
+        _repo.Write("detections/sentinel/shared/signins.kql", "SigninLogs\n| takee 5\n");
+        const string Expected = "detections/sentinel/shared/signins.kql:2: error: 'takee'";
+        foreach (var command in new string[][] { ["gitops", "validate"], ["kql", "validate", "detections/sentinel/rules/one.yaml"], ["rules", "apply", "--yes", "--file", "detections/sentinel/rules/one.yaml"] })
+        {
+            var result = await Run(command);
+            Assert.Equal(1, result.ExitCode);
+            Assert.StartsWith(Expected, result.Error);
+        }
+
+        async Task<(int, string)> Check(params string[] args)
+        {
+            var result = await Run(args);
+            return (result.ExitCode, result.Error);
+        }
+    }
+
+    [Fact]
+    public async Task Every_file_is_checked_and_each_problem_names_its_file()
+    {
+        Rule("detections/sentinel/a.yaml", "other-name.kql");
+        _repo.Write("detections/sentinel/other-name.kql", "SigninLogs | takee 5\n");
+        _repo.Write("detections/sentinel/b.yaml", _repo.Read("detections/sentinel/a.yaml").Replace("kind: Scheduled\n", ""));
+        _repo.Write("detections/sentinel/c.yaml", "id: [\n");
+
+        var result = await Run("kql", "validate", "detections/sentinel/b.yaml", "nowhere.yaml", "nowhere.kql", "detections/sentinel/c.yaml", "detections/sentinel/a.yaml");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("detections/sentinel/b.yaml:1: error: 'kind' is required", result.Error);
+        Assert.Contains("nowhere.yaml:1: error: The file was not found.", result.Error);
+        Assert.Contains("nowhere.kql:1: error: The file was not found.", result.Error);
+        Assert.Matches(@"(?m)^detections/sentinel/c\.yaml:\d+: error: (?!detections)", result.Error);
+        Assert.Contains("detections/sentinel/other-name.kql:1: error: 'takee'", result.Error);
+    }
+
+    [Fact]
+    public async Task Folder_says_what_a_rule_without_a_source_is()
+    {
+        Rule("detections/defender/d.yaml", "d.kql", Make.Detection());
+        _repo.Write("detections/defender/d.yaml", _repo.Read("detections/defender/d.yaml").Replace("source: defender\n", ""));
+        _repo.Write("detections/defender/d.kql", "DeviceEvents\n| project Timestamp, ReportId, DeviceId\n");
+        Assert.DoesNotContain("'kind'", (await Run("kql", "validate", "detections/defender/d.yaml")).Error);
+
+        Assert.Contains("detections/defender/d.yaml:1: error: This is a defender rule, but this command is for sentinel rules.",
+            (await Run("rules", "apply", "--yes", "--file", "detections/defender/d.yaml")).Error);
+    }
+
+    [Fact]
+    public async Task Query_must_stay_in_the_detection_folders_or_beside_a_rule_kept_elsewhere()
+    {
+        _repo.Write("notes.kql", "SigninLogs\n");
+        Rule("detections/sentinel/in.yaml", "../../notes.kql");
+        Assert.Contains("detections/sentinel/in.yaml:", (await Run("kql", "validate", "detections/sentinel/in.yaml")).Error);
+
+        Rule("exported/out.yaml", "../notes.kql");
+        Assert.Contains("'queryFile' must stay inside", (await Run("kql", "validate", "exported/out.yaml")).Error);
+        Rule("exported/out.yaml", "out.kql");
+        _repo.Write("exported/out.kql", "SigninLogs\n| project TimeGenerated, IPAddress\n");
+        var full = Path.Combine(_repo.Root, "exported", "out.yaml");
+        Assert.Equal(0, (await Run("kql", "validate", full)).ExitCode);
+        _repo.Write("exported/out.kql", "SigninLogs | takee 5\n");
+        Assert.StartsWith(Path.ChangeExtension(full, ".kql").Replace('\\', '/') + ":1: error:", (await Run("kql", "validate", full)).Error);
+    }
+
+    [Fact]
+    public async Task Linked_query_files_are_refused()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        _repo.Write("secret.txt", "TOP SECRET");
+        foreach (var folder in new[] { "detections/sentinel", "exported" })
+        {
+            Rule($"{folder}/r.yaml", "r.kql");
+            File.CreateSymbolicLink(Path.Combine(_repo.Root, folder, "r.kql"), Path.Combine(_repo.Root, "secret.txt"));
+            var error = (await Run("kql", "validate", $"{folder}/r.yaml")).Error;
+            Assert.Contains("Symbolic links", error);
+            Assert.DoesNotContain("TOP", error);
+        }
+    }
+}
+
 public sealed class ScaffolderTests
 {
     [Theory]
