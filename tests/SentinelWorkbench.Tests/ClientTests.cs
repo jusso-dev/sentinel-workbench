@@ -26,15 +26,18 @@ public sealed class SentinelClientTests
             "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws/providers/Microsoft.SecurityInsights/alertRules?api-version=2025-09-01");
     }
 
-    [Fact]
-    public async Task List_warns_when_only_the_preview_version_fails()
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "Set workspace.previewApiVersion")]
+    [InlineData(HttpStatusCode.InternalServerError, "Try again")]
+    public async Task List_warns_when_only_the_preview_version_fails(HttpStatusCode status, string advice)
     {
-        var http = new FakeHttp(r => r.Url.Query.Contains("preview") ? Make.Error(HttpStatusCode.BadRequest) : List(Make.Scheduled()));
+        var http = new FakeHttp(r => r.Url.Query.Contains("preview") ? Make.Error(status) : List(Make.Scheduled()));
 
         var list = await new SentinelClient(Make.Api(http), Make.Workspace).ListAsync(default);
 
         Assert.Single(list.Rules);
         Assert.Contains("NRT", list.Warning);
+        Assert.Contains(advice, list.Warning);
     }
 
     [Theory]

@@ -8,6 +8,12 @@ public sealed record LiveRule(RuleDocument Document, bool AutoDisabled, string? 
 /// <summary>Everything currently deployed for the chosen sources.</summary>
 public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<string> Warnings)
 {
+    /// <summary>Why the NRT, ML and Threat Intelligence rules are missing from <see cref="Rules"/>, or null when they are all there.</summary>
+    public string? PreviewRulesUnread { get; init; }
+
+    /// <summary>True when this rule may exist in the tenant even though it is not in <see cref="Rules"/>.</summary>
+    public bool MayHaveMissed(RuleDocument rule) => PreviewRulesUnread is not null && rule.Source == RuleSource.Sentinel && RuleKinds.IsPreviewOnly(rule.Kind ?? "");
+
     /// <summary>Any failure is thrown, never treated as an empty tenant, so a plan cannot be built on missing data.</summary>
     public static async Task<LiveRules> FetchAsync(SentinelClient sentinel, DefenderClient defender, IReadOnlyList<RuleSource> sources, CancellationToken cancellationToken)
     {
@@ -15,6 +21,7 @@ public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<stri
         var defenderRules = sources.Contains(RuleSource.Defender) ? defender.ListAsync(cancellationToken) : null;
         var rules = new List<LiveRule>();
         var warnings = new List<string>();
+        string? unread = null;
         if (sentinelRules is not null)
         {
             var list = await sentinelRules;
@@ -22,6 +29,7 @@ public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<stri
             if (list.Warning is not null)
             {
                 warnings.Add(list.Warning);
+                unread = list.Warning;
             }
         }
 
@@ -30,6 +38,6 @@ public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<stri
             rules.AddRange((await defenderRules).Select(r => new LiveRule(RuleDocument.From(r), r.IsAutoDisabled, null)));
         }
 
-        return new LiveRules(rules, warnings);
+        return new LiveRules(rules, warnings) { PreviewRulesUnread = unread };
     }
 }

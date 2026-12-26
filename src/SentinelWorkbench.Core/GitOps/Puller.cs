@@ -57,7 +57,8 @@ public static class Puller
                     : "AUTO DISABLED in the tenant. Saved as disabled."));
         }
 
-        results.AddRange(existing.Values.Select(r => new PullResult(PullOutcome.OnlyInGit, r.Source, r.DisplayName, r.File!, "Not in the tenant. The file was left alone.")));
+        results.AddRange(existing.Values.Select(r => new PullResult(PullOutcome.OnlyInGit, r.Source, r.DisplayName, r.File!,
+            live.MayHaveMissed(r) ? "Could not be read from the tenant. The file was left alone." : "Not in the tenant. The file was left alone.")));
         return results;
     }
 

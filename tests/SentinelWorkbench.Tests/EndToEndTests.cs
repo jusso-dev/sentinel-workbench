@@ -73,6 +73,45 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Rules_that_could_not_be_read_are_never_planned_as_new()
+    {
+        await Run("gitops", "pull");
+        FixSeededRule();
+        var nrt = _repo.Read("detections/sentinel/break-glass-account-used.yaml");
+        _tenant.PreviewListFailure = 500;
+        _tenant.Calls.Clear();
+
+        foreach (var command in new string[][] { ["gitops", "plan"], ["gitops", "apply", "--yes"], ["rules", "apply", "--yes", "--file", "detections/sentinel/break-glass-account-used.yaml"] })
+        {
+            var result = await Run(command);
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains("'Break glass account used' (NRT)", result.Error);
+            Assert.Contains("fix:   NRT, ML and Threat Intelligence rules may be missing", result.Error);
+        }
+
+        Assert.All(_tenant.Calls, c => Assert.DoesNotMatch("^(PUT|PATCH|POST /v1.0/security/rules|DELETE)", c));
+
+        // Pull must not claim that the rule is gone, and must keep the file.
+        var pull = await Run("gitops", "pull");
+        Assert.Contains("Could not be read from the tenant", pull.Out);
+        Assert.Equal(nrt, _repo.Read("detections/sentinel/break-glass-account-used.yaml"));
+
+        // A repository without those kinds can still be planned, with the warning.
+        FixSeededRule();
+        File.Delete(Path.Combine(_repo.Root, "detections/sentinel/break-glass-account-used.yaml"));
+        var plan = await Run("gitops", "plan");
+        Assert.Equal(0, plan.ExitCode);
+        Assert.Contains("may be missing", plan.Out + plan.Error);
+
+        // One seeded rule looks back less than it runs, which stops any plan.
+        void FixSeededRule()
+        {
+            const string File = "detections/sentinel/mass-download-from-sharepoint.yaml";
+            _repo.Write(File, _repo.Read(File).Replace("queryPeriod: PT30M", "queryPeriod: PT1H"));
+        }
+    }
+
+    [Fact]
     public async Task Rules_health_and_enable()
     {
         var health = await Run("rules", "health", "--fail-on-issues");

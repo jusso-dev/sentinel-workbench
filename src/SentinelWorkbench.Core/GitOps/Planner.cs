@@ -1,3 +1,4 @@
+using SentinelWorkbench.Common;
 using SentinelWorkbench.Defender;
 using SentinelWorkbench.Sentinel;
 
@@ -59,6 +60,14 @@ public static class Planner
     /// </summary>
     public static Plan Build(IReadOnlyList<RuleDocument> desired, LiveRules live, IReadOnlyList<RuleDocument>? baseRules)
     {
+        // A live rule that was not read would look new, and applying it would overwrite the tenant without any check.
+        if (desired.Where(live.MayHaveMissed).ToList() is { Count: > 0 } unknown)
+        {
+            throw new WorkbenchException(
+                $"No plan was made, because Git has {unknown.Count} rule(s) whose live version could not be read, such as '{unknown[0].DisplayName}' ({unknown[0].Kind}). " +
+                "Applying them could overwrite changes in the tenant.", fix: live.PreviewRulesUnread);
+        }
+
         var liveByKey = live.Rules.ToDictionary(r => r.Document.Key);
         var baseByKey = (baseRules ?? []).DistinctBy(r => r.Key).ToDictionary(r => r.Key);
         var items = new List<PlanItem>();

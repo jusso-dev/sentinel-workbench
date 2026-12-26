@@ -6,6 +6,7 @@ using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Sentinel;
 
+/// <param name="Warning">Set when the NRT, ML and Threat Intelligence rules could not be read, so <paramref name="Rules"/> is incomplete.</param>
 public sealed record AlertRuleList(IReadOnlyList<AlertRule> Rules, string? Warning);
 
 public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
@@ -36,7 +37,7 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
         catch (ApiException ex)
         {
             warning = $"NRT, ML and Threat Intelligence rules may be missing: API version {workspace.PreviewApiVersion} failed with HTTP {(int)ex.Status}. " +
-                "Set workspace.previewApiVersion to a version your region supports.";
+                (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound ? "Set workspace.previewApiVersion to a version your region supports." : "Try again in a few minutes.");
         }
 
         return new AlertRuleList([.. rules.Values.OrderBy(r => r.CleanDisplayName, StringComparer.OrdinalIgnoreCase)], warning);

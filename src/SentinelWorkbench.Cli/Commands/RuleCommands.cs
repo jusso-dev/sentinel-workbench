@@ -106,7 +106,7 @@ internal static class RuleCommands
         var live = await workbench.Sentinel.ListAsync(cancellationToken);
         var matching = live.Rules.Where(r => r.Id.Equals(document.Id, StringComparison.OrdinalIgnoreCase))
             .Select(r => new LiveRule(RuleDocument.From(r), r.IsAutoDisabled, r.Etag)).ToList();
-        return Planner.Build([document], new LiveRules(matching, live.Warning is null ? [] : [live.Warning]), null);
+        return Planner.Build([document], new LiveRules(matching, live.Warning is null ? [] : [live.Warning]) { PreviewRulesUnread = live.Warning }, null);
     }
 
     private static Command Diff(CommandContext context)

@@ -284,7 +284,7 @@ Safety checks in `apply`:
 - `--dry-run` shows each step and changes nothing.
 - `--prune` is off by default. It stops if more than 10 rules would be deleted (`--max-prune`), or if Git has no rules for that source. It never deletes Fusion, ML or Threat Intelligence rules.
 - If a Sentinel rule changes while `apply` is running, Azure rejects the write instead of losing the other person's change.
-- If either API cannot be read, the plan fails. It never treats a permission error as an empty tenant.
+- If either API cannot be read, the plan fails. It never treats a permission error as an empty tenant. NRT, ML and Threat Intelligence rules are read separately, so if only they cannot be read, the plan fails when Git has any of them and shows a warning when it does not.
 - `--reenable-auto-disabled` turns failing rules back on. Fix the cause first.
 
 ### GitHub Actions

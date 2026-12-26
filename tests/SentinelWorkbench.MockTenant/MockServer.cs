@@ -19,6 +19,9 @@ public sealed class MockServer : IAsyncDisposable
 
     public Dictionary<string, JsonObject> Incidents { get; } = Seed("incidents.json", "id");
 
+    /// <summary>Status the preview version of the rule list fails with, or null when it works.</summary>
+    public int? PreviewListFailure { get; set; }
+
     /// <summary>App registrations by object ID, and the app IDs that have a service principal.</summary>
     public Dictionary<string, JsonObject> Apps { get; } = [];
 
@@ -92,7 +95,7 @@ public sealed class MockServer : IAsyncDisposable
         _app.MapGet(Workspace, () => Json(new JsonObject { ["properties"] = new JsonObject { ["customerId"] = "11111111-2222-3333-4444-555555555555" } }));
         _app.MapGet(Workspace + "/providers/Microsoft.Authorization/permissions", () =>
             Json(List(new JsonObject { ["actions"] = new JsonArray("*/read", "Microsoft.SecurityInsights/*"), ["notActions"] = new JsonArray() })));
-        _app.MapGet(Rules, (HttpRequest request) => Json(List([.. AlertRules.Values.Where(r => IsPreview(request) || !IsPreviewKind(r))])));
+        _app.MapGet(Rules, (HttpRequest request) => IsPreview(request) && PreviewListFailure is { } status ? Error(status, "Failed", "Try later.") : Json(List([.. AlertRules.Values.Where(r => IsPreview(request) || !IsPreviewKind(r))])));
         _app.MapGet(Rules + "/{id}", (string id, HttpRequest request) =>
             AlertRules.TryGetValue(id, out var rule) && (IsPreview(request) || !IsPreviewKind(rule)) ? Json(rule) : Error(404, "NotFound", $"Rule {id} was not found."));
         _app.MapPut(Rules + "/{id}", async (string id, HttpRequest request) =>
