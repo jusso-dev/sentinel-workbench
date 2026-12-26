@@ -56,11 +56,12 @@ internal static class GitOpsCommands
         var resourceGroup = new Option<string?>("--resource-group") { Description = "Resource group of the workspace." };
         var workspace = new Option<string?>("--workspace") { Description = "Log Analytics workspace name." };
         var workspaceId = new Option<string?>("--workspace-id") { Description = "Log Analytics Workspace ID (GUID)." };
-        var command = new Command("init", "Create the folder layout, config file and pipelines.") { provider, directory, force, tenant, subscription, resourceGroup, workspace, workspaceId };
+        var clientId = new Option<string?>("--client-id") { Description = "App registration for desktop sign-in. 'auth setup' creates one." };
+        var command = new Command("init", "Create the folder layout, config file and pipelines.") { provider, directory, force, tenant, subscription, resourceGroup, workspace, workspaceId, clientId };
         context.Handle(command, (parse, _) =>
         {
             var config = Scaffolder.ConfigTemplate(
-                parse.GetValue(tenant), parse.GetValue(subscription), parse.GetValue(resourceGroup), parse.GetValue(workspace), parse.GetValue(workspaceId));
+                parse.GetValue(tenant), parse.GetValue(subscription), parse.GetValue(resourceGroup), parse.GetValue(workspace), parse.GetValue(workspaceId), parse.GetValue(clientId));
             var root = Path.GetFullPath(parse.GetValue(directory)!, context.Host.WorkingDirectory);
             foreach (var result in Scaffolder.Write(root, Scaffolder.Files(parse.GetValue(provider)!, config, EmbeddedFiles.Template), parse.GetValue(force)))
             {

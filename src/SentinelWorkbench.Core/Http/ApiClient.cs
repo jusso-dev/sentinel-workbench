@@ -65,7 +65,8 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             }
             catch (HttpRequestException ex)
             {
-                throw new WorkbenchException($"Could not {operation.Description}: could not reach {url.Host} ({ex.Message}).", ex);
+                var (reason, fix) = ConnectionFailure.Explain(ex);
+                throw new WorkbenchException($"Could not {operation.Description}: could not reach {url.Host}: {reason}.", ex, fix);
             }
             catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {

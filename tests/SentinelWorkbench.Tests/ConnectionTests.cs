@@ -1,0 +1,118 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using SentinelWorkbench.Auth;
+using SentinelWorkbench.Cli;
+using SentinelWorkbench.Http;
+
+namespace SentinelWorkbench.Tests;
+
+/// <summary>Real sockets, so the errors are the ones .NET raises on each platform.</summary>
+public sealed class ConnectionTests
+{
+    private static async Task<WorkbenchException> FailAsync(HttpMessageHandler handler, string url)
+    {
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+        var root = new Uri(url);
+        var api = new ApiClient(http, new FakeTokens(), new Endpoints(root, root, root, root));
+        return await Assert.ThrowsAsync<WorkbenchException>(() => api.SendAsync(Operations.ReadAlertRules, HttpMethod.Get, "/", null, default));
+    }
+
+    private static X509Certificate2 Certificate(string host, DateTimeOffset expires)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Example Inspection CA", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName(host);
+        request.CertificateExtensions.Add(names.Build());
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-30), expires);
+
+        // Windows cannot serve TLS with the in-memory key, so it goes through a PFX.
+        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null);
+    }
+
+    private static async Task<WorkbenchException> FailTlsAsync(string certificateHost)
+    {
+        using var certificate = Certificate(certificateHost, DateTimeOffset.UtcNow.AddDays(30));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            await using var tls = new SslStream(client.GetStream());
+            try
+            {
+                await tls.AuthenticateAsServerAsync(certificate);
+                await tls.ReadAtLeastAsync(new byte[1], 1, throwOnEndOfStream: false);
+            }
+            catch (Exception ex) when (ex is IOException or System.Security.Authentication.AuthenticationException)
+            {
+                // The client hangs up when it rejects the certificate, which is the point.
+            }
+        });
+
+        // The handler the real program uses, so this also proves that untrusted certificates are still refused.
+        var handler = (SocketsHttpHandler)CliHost.System().Handler;
+        handler.UseProxy = false;
+        var error = await FailAsync(handler, $"https://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}");
+        await server;
+        return error;
+    }
+
+    [Fact]
+    public async Task Untrusted_certificate_names_its_issuer()
+    {
+        var error = await FailTlsAsync("localhost");
+        Assert.Contains("could not reach localhost: its certificate was issued by 'Example Inspection CA', which this computer does not trust.", error.Message);
+        Assert.Contains("inspecting HTTPS", error.Fix);
+    }
+
+    [Fact]
+    public async Task Certificate_for_another_host_is_a_different_error()
+    {
+        var error = await FailTlsAsync("other.example");
+        Assert.Contains("is for another host", error.Message);
+    }
+
+    [Theory]
+    [InlineData(429, "limiting how many requests")]
+    [InlineData(403, "refused the connection (HTTP 403)")]
+    public async Task Proxy_failure_never_shows_the_proxy_password(int status, string expected)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            await stream.ReadAtLeastAsync(new byte[4096], 1, throwOnEndOfStream: false);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        });
+        var proxy = new Uri($"http://alex:s3cret@127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
+
+        var error = await FailAsync(new SocketsHttpHandler { Proxy = new FixedProxy(proxy) }, "https://management.example");
+        await server;
+
+        Assert.Contains(expected, error.Message);
+        Assert.DoesNotContain("s3cret", error.Message + error.Fix);
+    }
+
+    /// <summary>Returns the address as it was given, as .NET does for HTTPS_PROXY.</summary>
+    private sealed class FixedProxy(Uri address) : IWebProxy
+    {
+        public ICredentials? Credentials { get; set; }
+
+        public Uri GetProxy(Uri destination) => address;
+
+        public bool IsBypassed(Uri host) => false;
+    }
+
+    [Theory]
+    [InlineData("cannot connect to http://alex:s3cret@proxy.example:8080/ now", "cannot connect to http://proxy.example:8080/ now")]
+    [InlineData("see https://learn.microsoft.com/a@b", "see https://learn.microsoft.com/a@b")]
+    [InlineData("no address", "no address")]
+    public void Credentials_are_removed_from_addresses(string text, string expected) => Assert.Equal(expected, ConnectionFailure.WithoutCredentials(text));
+}

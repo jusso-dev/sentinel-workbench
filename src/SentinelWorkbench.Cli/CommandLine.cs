@@ -79,7 +79,7 @@ public sealed class CommandContext(CliHost host)
 
                 return 1;
             }
-            catch (AuthException ex)
+            catch (WorkbenchException ex)
             {
                 host.Error.WriteLine($"error: {Text.Printable(ex.Message)}");
                 if (ex.Fix is not null)
@@ -87,11 +87,6 @@ public sealed class CommandContext(CliHost host)
                     host.Error.WriteLine($"fix:   {ex.Fix}");
                 }
 
-                return 1;
-            }
-            catch (WorkbenchException ex)
-            {
-                host.Error.WriteLine($"error: {Text.Printable(ex.Message)}");
                 return 1;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

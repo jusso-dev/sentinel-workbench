@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
+using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Auth;
 
@@ -25,7 +26,8 @@ public sealed class EntraTokenClient(HttpClient http, Endpoints endpoints, strin
         }
         catch (HttpRequestException ex)
         {
-            throw new AuthException($"Could not reach {endpoints.Login.Host} to sign in ({ex.Message}).", "Check your network and proxy settings.", ex);
+            var (reason, fix) = ConnectionFailure.Explain(ex);
+            throw new AuthException($"Could not reach {endpoints.Login.Host} to sign in: {reason}.", fix, ex);
         }
     }
 

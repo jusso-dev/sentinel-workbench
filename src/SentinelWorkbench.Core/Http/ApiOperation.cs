@@ -103,4 +103,16 @@ public static class Operations
         DefenderPermission = "Security data basics (Read)",
         EntraRoles = "Security Reader",
     };
+
+    public static readonly ApiOperation ReadApps = new(ApiResource.Graph, "read app registrations")
+    {
+        GraphPermissions = ["Application.Read.All", "Application.ReadWrite.All"],
+        EntraRoles = "Application Developer",
+    };
+
+    public static readonly ApiOperation WriteApps = new(ApiResource.Graph, "create or change an app registration")
+    {
+        GraphPermissions = ["Application.ReadWrite.All"],
+        EntraRoles = "Application Developer",
+    };
 }

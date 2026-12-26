@@ -40,7 +40,7 @@ public static class Scaffolder
         return files;
     }
 
-    public static string ConfigTemplate(string? tenantId, string? subscriptionId, string? resourceGroup, string? workspace, string? workspaceId)
+    public static string ConfigTemplate(string? tenantId, string? subscriptionId, string? resourceGroup, string? workspace, string? workspaceId, string? clientId = null)
     {
         var none = Guid.Empty.ToString();
         string Value(string? value, string fallback) => value is { Length: > 0 } ? System.Text.Json.Nodes.JsonValue.Create(value).ToText() : fallback;
@@ -58,6 +58,7 @@ public static class Scaffolder
             auth:
               # auto, azure-cli, browser, device-code, client-secret or oidc
               mode: auto
+              {(clientId is { Length: > 0 } ? $"clientId: {Value(clientId, "")}" : "# Defender data also needs clientId. 'sentinel-workbench auth setup' creates the app and sets it.")}
 
             gitops:
               sentinelPath: detections/sentinel

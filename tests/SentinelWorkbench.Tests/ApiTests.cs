@@ -91,7 +91,7 @@ public sealed class ApiTests
 
         Assert.Equal(AccessProblem.MissingGraphPermission, diagnosis.Problem);
         Assert.Contains("CustomDetection.Read.All", diagnosis.Summary);
-        Assert.Contains("auth login --client-id", diagnosis.Fix);
+        Assert.Contains("auth setup", diagnosis.Fix);
     }
 
     [Fact]

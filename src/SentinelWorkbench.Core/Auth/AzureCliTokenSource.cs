@@ -1,4 +1,5 @@
 using SentinelWorkbench.Common;
+using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Auth;
 
@@ -24,9 +25,10 @@ public sealed class AzureCliTokenSource(IProcessRunner processes, string? tenant
         {
             var error = result.Error.Trim();
             throw new AuthException(
-                $"The Azure CLI could not issue a token for {Endpoints.Audience(resource)}: {FirstLine(error)}",
+                $"The Azure CLI could not issue a token for {Endpoints.Audience(resource)}: {Cause(error)}",
                 error.Contains("az login", StringComparison.OrdinalIgnoreCase) || error.Contains("AADSTS", StringComparison.Ordinal)
                     ? $"Run 'az login{(tenantId is null ? "" : " --tenant " + tenantId)}' and try again."
+                    : error.Contains("Max retries exceeded", StringComparison.Ordinal) ? "The Azure CLI could not reach Entra ID. Check your network and proxy settings, then try again."
                     : null);
         }
 
@@ -38,5 +40,11 @@ public sealed class AzureCliTokenSource(IProcessRunner processes, string? tenant
         return new AccessToken(token, expires);
     }
 
-    private static string FirstLine(string text) => text.Split('\n', 2)[0].Trim();
+    /// <summary>When the CLI crashes, its first line only announces a traceback. The error itself is on the second.</summary>
+    private static string Cause(string error)
+    {
+        var lines = error.Split('\n', 3, StringSplitOptions.TrimEntries);
+        var line = lines.Length > 1 && lines[0].Contains("traceback", StringComparison.OrdinalIgnoreCase) ? lines[1] : lines[0];
+        return ConnectionFailure.WithoutCredentials(line.StartsWith("ERROR: ", StringComparison.Ordinal) ? line["ERROR: ".Length..] : line);
+    }
 }

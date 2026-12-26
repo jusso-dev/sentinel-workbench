@@ -157,8 +157,7 @@ internal static class WebApi
     private static ErrorResponse Describe(WorkbenchException ex) => ex switch
     {
         ApiException api when AccessDiagnosis.For(api) is { } diagnosis => new($"{ex.Message} {diagnosis.Summary}", diagnosis.Fix),
-        AuthException auth => new(ex.Message, auth.Fix),
-        _ => new(ex.Message, null),
+        _ => new(ex.Message, ex.Fix),
     };
 
     /// <summary>If one source fails the other is still shown, because the two use separate permission systems.</summary>

@@ -37,7 +37,13 @@ public sealed record CliHost(
         Directory.GetCurrentDirectory(),
         Environment.GetEnvironmentVariable,
         // Redirects are off so a bearer token can never follow one to another host.
-        new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), ConnectTimeout = TimeSpan.FromSeconds(15), AllowAutoRedirect = false },
+        new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+            AllowAutoRedirect = false,
+            SslOptions = { RemoteCertificateValidationCallback = CertificateRejectedException.Validate },
+        },
         new ProcessRunner(),
         Browser.Open,
         TimeProvider.System);
@@ -73,6 +79,7 @@ public sealed class Workbench
         Sessions = SessionStore.Default(host.Env);
         Tokens = TokenBroker.Create(new AuthSettings(config.AuthMode, config.TenantId, config.ClientId), http, endpoints, host.Processes, Sessions, host.Env, host.Time);
         Entra = tenant => new EntraTokenClient(http, endpoints, tenant, host.Time);
+        AzureCliApi = tenant => new ApiClient(http, new TokenBroker(_ => new AzureCliTokenSource(host.Processes, tenant), host.Time), endpoints);
         Api = new ApiClient(http, Tokens, endpoints);
         Sentinel = new SentinelClient(Api, config.Workspace);
         Defender = new DefenderClient(Api);
@@ -89,6 +96,9 @@ public sealed class Workbench
 
     public Func<string, EntraTokenClient> Entra { get; }
 
+    /// <summary>Calls made as the Azure CLI user whatever auth.mode is, for creating the app the other modes need.</summary>
+    public Func<string?, ApiClient> AzureCliApi { get; }
+
     /// <summary>Desktop single sign-on through the system browser, using the configured app registration.</summary>
     public async Task<AccessToken> SignInAsync(string? tenantId, string? clientId, Action<string> openBrowser, CancellationToken cancellationToken)
     {
@@ -99,7 +109,7 @@ public sealed class Workbench
 
     public UserSignIn UserSignIn(string? tenantId, string? clientId) => new(
         Entra(tenantId ?? Config.TenantId ?? throw new AuthException("No tenant was given.", "Pass --tenant, or set tenantId in sentinel-workbench.yaml.")),
-        clientId ?? Config.ClientId ?? throw new AuthException("No app registration was given.", "Pass --client-id, or set auth.clientId. The README shows how to create one."),
+        clientId ?? Config.ClientId ?? throw new AuthException("No app registration was given.", "Run 'sentinel-workbench auth setup' to create one, or pass --client-id."),
         Sessions);
 
     public ApiClient Api { get; }

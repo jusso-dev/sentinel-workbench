@@ -49,6 +49,24 @@ public sealed class AuthTests : IDisposable
     }
 
     [Fact]
+    public async Task Azure_cli_crash_shows_the_cause_and_not_the_traceback()
+    {
+        const string Crash = """
+            ERROR: The command failed with an unexpected error. Here is the traceback:
+            ERROR: HTTPSConnectionPool(host='login.microsoftonline.com', port=443): Max retries exceeded with url: /t (Caused by ProxyError('http://alex:s3cret@proxy.example'))
+            Traceback (most recent call last):
+              File "connection.py", line 204, in _new_conn
+            """;
+        var crashed = new FakeProcesses((_, _) => new ProcessResult(1, [], Crash));
+        var error = await Assert.ThrowsAsync<AuthException>(() => new AzureCliTokenSource(crashed, "t").GetTokenAsync(ApiResource.Arm, default));
+
+        Assert.Contains("management.azure.com: HTTPSConnectionPool(host='login.microsoftonline.com'", error.Message);
+        Assert.DoesNotContain("raceback", error.Message);
+        Assert.DoesNotContain("s3cret", error.Message);
+        Assert.Contains("proxy settings", error.Fix);
+    }
+
+    [Fact]
     public async Task Client_secret_is_used_when_set()
     {
         var http = new FakeHttp(_ => Make.Json(TokenJson));

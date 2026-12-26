@@ -10,6 +10,7 @@ public enum AccessProblem
     AzureRbac,
     MissingGraphPermission,
     DefenderRbac,
+    EntraRole,
     TenantOrLicence,
 }
 
@@ -45,8 +46,8 @@ public sealed record AccessDiagnosis(AccessProblem Problem, string Summary, stri
         {
             var kind = claims.IsAppOnly ? "application" : "delegated";
             var fix = claims.IsAzureCli && !claims.IsAppOnly
-                ? $"The Azure CLI's own app cannot be granted {needed}. Create an app registration with that delegated permission and run " +
-                  "'sentinel-workbench auth login --client-id <app id>'. Azure roles such as Microsoft Sentinel Contributor do not help here."
+                ? $"The Azure CLI's own app cannot be granted {needed}. Run 'sentinel-workbench auth setup' to create an app registration that asks for it, " +
+                  "then 'sentinel-workbench auth login'. Azure roles such as Microsoft Sentinel Contributor do not help here."
                 : $"Add the {kind} Graph permission {needed} to app {claims.AppName ?? claims.AppId ?? "(unknown)"} and grant admin consent.";
             return new(AccessProblem.MissingGraphPermission, $"The Graph token does not carry {string.Join(" or ", operation.GraphPermissions)}.", fix);
         }
@@ -54,6 +55,13 @@ public sealed record AccessDiagnosis(AccessProblem Problem, string Summary, stri
         if (error.Status == HttpStatusCode.Unauthorized)
         {
             return new(AccessProblem.TokenRejected, "Microsoft Graph rejected the access token.", "Check tenantId, then sign in again.");
+        }
+
+        if (operation.DefenderPermission is null)
+        {
+            return new(AccessProblem.EntraRole,
+                $"This tenant does not let {claims?.User ?? "the signed-in user"} {operation.Description}.",
+                $"Ask for the Entra role {operation.EntraRoles}, or ask someone who has it to do this step. Azure roles do not grant this.");
         }
 
         if (claims?.IsAppOnly == true)

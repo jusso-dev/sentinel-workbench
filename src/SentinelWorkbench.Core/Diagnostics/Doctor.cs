@@ -202,7 +202,7 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
         }
         catch (WorkbenchException ex)
         {
-            return new(area, name, CheckStatus.Fail, ex.Message);
+            return new(area, name, CheckStatus.Fail, ex.Message, ex.Fix);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

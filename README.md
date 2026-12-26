@@ -58,7 +58,7 @@ Two more limits to know about:
    sentinel-workbench serve --open
    ```
 
-Sentinel rules and Log Analytics queries work straight away with `az login`. Defender data (custom detections, incidents, alerts and advanced hunting) needs one more step, described next.
+Sentinel rules and Log Analytics queries work straight away with `az login`. Defender data (custom detections, incidents, alerts and advanced hunting) needs one more step: run `auth setup`, then `auth login`, as described next.
 
 ## Sign-in and permissions
 
@@ -68,7 +68,23 @@ Sentinel rules and Log Analytics queries work straight away with `az login`. Def
 
 ### Create an app registration once per tenant
 
-Someone who can grant admin consent runs this:
+```bash
+sentinel-workbench auth setup
+```
+
+This uses your Azure CLI session to create an app called "Sentinel Workbench" and saves its ID under `auth.clientId` in `sentinel-workbench.yaml`. It shows what it will create and asks first. Use `--dry-run` to only look, or `--read-only` for an app that cannot change anything.
+
+The app is for your tenant only and has no secret. Its permissions are delegated, so it can only do what the person signed in can do. Running the command again reuses the same app and adds anything missing.
+
+| Step | Who can do it |
+| --- | --- |
+| Create the app | Anyone, unless your tenant restricts app registration. Then you need the Application Developer role |
+| Approve its permissions, once | Cloud Application Administrator, Application Administrator or Privileged Role Administrator |
+
+`auth setup` never approves permissions itself. It prints a link you can send to an administrator. An administrator can also approve them during their first `auth login`.
+
+<details>
+<summary>Create it with the Azure CLI instead</summary>
 
 ```bash
 APP_ID=$(az ad app create --display-name "Sentinel Workbench" --sign-in-audience AzureADMyOrg \
@@ -84,9 +100,9 @@ az ad app permission admin-consent --id "$APP_ID"
 echo "$APP_ID"
 ```
 
-For read-only use, swap in `CustomDetection.Read.All` and `SecurityIncident.Read.All`.
+Put the ID in `sentinel-workbench.yaml` under `auth.clientId`, or pass it to `gitops init --client-id`. It is not a secret.
 
-Put the ID in `sentinel-workbench.yaml` under `auth.clientId`. It is not a secret.
+</details>
 
 ### Sign in with desktop single sign-on
 
@@ -147,6 +163,18 @@ Defender (Graph)
         Fix: Assign the Defender Unified RBAC permission 'Security data basics (Read)' in the Defender portal, or the Entra role Security Reader. Azure roles such as Microsoft Sentinel Contributor do not grant this.
 ```
 
+### Proxies that inspect HTTPS
+
+Some company networks decrypt HTTPS and sign it again with their own certificate. If this computer does not trust that certificate, the tool stops and names the issuer:
+
+```text
+error: Could not read Sentinel analytics rules: could not reach management.azure.com: its certificate was issued by 'Example Inspection CA', which this computer does not trust.
+```
+
+If you recognise the issuer, add its root certificate to the macOS System keychain or the Windows Trusted Root store. On Linux, add it to the system certificates or set `SSL_CERT_FILE`. The Azure CLI can work without this because it reads `REQUESTS_CA_BUNDLE`, which this tool does not. There is no option to skip certificate checks.
+
+The tool uses `HTTPS_PROXY` and `NO_PROXY`. It removes proxy user names and passwords from its error messages.
+
 ## Web workbench
 
 ```bash
@@ -174,6 +202,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | Command | What it does |
 | --- | --- |
 | `auth doctor` | Test every API and name missing roles |
+| `auth setup` | Create the app registration for desktop sign-in |
 | `auth login`, `auth logout` | Sign in through the browser or with a device code, or remove the saved sign-in |
 | `rules list`, `rules get <id>` | Show Sentinel analytics rules |
 | `rules health` | Find `AUTO DISABLED`, disabled and misconfigured rules. Add `--fail-on-issues` for scheduled checks |

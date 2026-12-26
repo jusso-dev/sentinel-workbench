@@ -19,6 +19,14 @@ public sealed class MockServer : IAsyncDisposable
 
     public Dictionary<string, JsonObject> Incidents { get; } = Seed("incidents.json", "id");
 
+    /// <summary>App registrations by object ID, and the app IDs that have a service principal.</summary>
+    public Dictionary<string, JsonObject> Apps { get; } = [];
+
+    public HashSet<string> ServicePrincipals { get; } = [];
+
+    /// <summary>How many times creating a service principal fails first, as Entra ID does while a new app replicates.</summary>
+    public int ServicePrincipalFailures { get; set; }
+
     /// <summary>Method and path of each API call, in order.</summary>
     public List<string> Calls { get; } = [];
 
@@ -147,6 +155,37 @@ public sealed class MockServer : IAsyncDisposable
             ["schema"] = new JsonArray(Column("Timestamp", "DateTime"), Column("DeviceName", "String"), Column("FileName", "String")),
             ["results"] = new JsonArray(new JsonObject { ["timestamp"] = "2026-12-26T01:15:00Z", ["deviceName"] = "ws-042", ["fileName"] = "powershell.exe" }),
         }));
+
+        _app.MapGet("/v1.0/applications", (HttpRequest request) => Json(List([.. Filter(Apps.Values, request)])));
+        _app.MapPost("/v1.0/applications", async (HttpRequest request) =>
+        {
+            var body = (await JsonNode.ParseAsync(request.Body))!.AsObject();
+            body["id"] = Guid.NewGuid().ToString();
+            body["appId"] = Guid.NewGuid().ToString();
+            Apps[(string)body["id"]!] = body;
+            return Json(body, 201);
+        });
+        _app.MapPatch("/v1.0/applications/{id}", async (string id, HttpRequest request) => await PatchAsync(Apps, id, request));
+        _app.MapGet("/v1.0/servicePrincipals", (HttpRequest request) =>
+        {
+            JsonObject[] scopes = [.. new[] { "CustomDetection", "SecurityIncident", "SecurityAlert", "ThreatHunting" }
+                .SelectMany(name => new[] { $"{name}.Read.All", $"{name}.ReadWrite.All" })
+                .Select(name => new JsonObject { ["id"] = $"id-of-{name}", ["value"] = name, ["type"] = "Admin" })];
+            var graph = new JsonObject { ["appId"] = "00000003-0000-0000-c000-000000000000", ["oauth2PermissionScopes"] = new JsonArray([.. scopes]) };
+            return Json(List([.. Filter([graph, .. ServicePrincipals.Select(id => new JsonObject { ["id"] = $"sp-{id}", ["appId"] = id })], request)]));
+        });
+        _app.MapPost("/v1.0/servicePrincipals", async (HttpRequest request) =>
+        {
+            var id = (string)(await JsonNode.ParseAsync(request.Body))!["appId"]!;
+            if (ServicePrincipalFailures > 0)
+            {
+                ServicePrincipalFailures--;
+                return Error(400, "Request_BadRequest", "The appId does not reference a valid application object.");
+            }
+
+            ServicePrincipals.Add(id);
+            return Json(new JsonObject { ["id"] = $"sp-{id}", ["appId"] = id }, 201);
+        });
 
         _app.MapGet("/v1.0/security/incidents", (HttpRequest request) => Allowed("SecurityIncident") ?? Json(List([.. Filter(Incidents.Values, request)])));
         _app.MapGet("/v1.0/security/alerts_v2", (HttpRequest request) =>

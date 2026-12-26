@@ -174,8 +174,8 @@ public sealed class ScaffolderTests
         await Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, "gitops", "init", "--provider", "github");
         Assert.Equal("mine", repo.Read(".github/workflows/sentinel-plan.yml"));
 
-        await Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, "gitops", "init", "--force", "--resource-group", "rg: odd", "--workspace", "ws-1", "--tenant-id", "contoso.example");
-        Assert.Equal(("contoso.example", "rg: odd", "ws-1"), (repo.Config.TenantId, repo.Config.Workspace.ResourceGroup, repo.Config.Workspace.Name));
+        await Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, "gitops", "init", "--force", "--resource-group", "rg: odd", "--workspace", "ws-1", "--tenant-id", "contoso.example", "--client-id", "app-1");
+        Assert.Equal(("contoso.example", "rg: odd", "ws-1", "app-1"), (repo.Config.TenantId, repo.Config.Workspace.ResourceGroup, repo.Config.Workspace.Name, repo.Config.ClientId));
         Assert.NotEqual("mine", repo.Read(".github/workflows/sentinel-plan.yml"));
     }
 

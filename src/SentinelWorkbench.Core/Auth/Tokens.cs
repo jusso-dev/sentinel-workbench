@@ -17,10 +17,7 @@ public interface ITokenSource
 }
 
 /// <summary>Raised when no usable token could be obtained, as opposed to an API rejecting a token.</summary>
-public sealed class AuthException(string message, string? fix = null, Exception? inner = null) : WorkbenchException(message, inner)
-{
-    public string? Fix { get; } = fix;
-}
+public sealed class AuthException(string message, string? fix = null, Exception? inner = null) : WorkbenchException(message, inner, fix);
 
 /// <summary>
 /// Claims read from an access token for diagnostics only. The signature is not checked, and nothing in this
