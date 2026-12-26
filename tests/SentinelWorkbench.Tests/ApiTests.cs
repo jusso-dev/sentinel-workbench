@@ -44,6 +44,39 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task Throttling_without_a_time_to_wait_is_ridden_out_for_more_than_a_minute()
+    {
+        var waits = new List<double>();
+        var http = new FakeHttp(_ => waits.Count < 3 ? Make.Error(HttpStatusCode.TooManyRequests) : Make.Json("{}"));
+        var api = new ApiClient(new HttpClient(http), new FakeTokens(), Endpoints.Public, (wait, _) =>
+        {
+            waits.Add(wait.TotalSeconds);
+            return Task.CompletedTask;
+        });
+
+        await api.SendAsync(Operations.WriteDetections, HttpMethod.Post, "/x", new JsonObject(), default);
+
+        Assert.Equal([10, 20, 40], waits);
+    }
+
+    [Fact]
+    public async Task Each_operation_has_its_own_time_limit()
+    {
+        var api = new ApiClient(new HttpClient(new HangingHandler()) { Timeout = Timeout.InfiniteTimeSpan }, new FakeTokens(), Endpoints.Public);
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() =>
+            api.SendAsync(Operations.ReadIncidents with { Patience = TimeSpan.FromMilliseconds(50) }, HttpMethod.Get, "/x", null, default).WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Contains("did not answer in time", error.Message);
+
+        // Stopping a query is not a time-out.
+        using var stop = new CancellationTokenSource(50);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => api.SendAsync(Operations.QueryLogs, HttpMethod.Post, "/x", new JsonObject(), stop.Token).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        // Longer than the service takes to give up, so that its own answer is the one that is shown.
+        Assert.True(Operations.QueryLogs.Patience > Operations.QueryLogs.ServerWait);
+        Assert.True(Operations.Hunt.Patience > TimeSpan.FromMinutes(3));
+    }
+
+    [Fact]
     public async Task Gateway_errors_are_retried_only_when_repeating_is_safe()
     {
         var http = new FakeHttp(_ => Make.Error(HttpStatusCode.ServiceUnavailable));

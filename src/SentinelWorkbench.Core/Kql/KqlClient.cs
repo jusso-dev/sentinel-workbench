@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
@@ -110,7 +111,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
         }
 
         var id = await workspaceId(cancellationToken);
-        var response = await api.SendAsync(Operations.QueryLogs, HttpMethod.Post, $"/v1/workspaces/{Uri.EscapeDataString(id)}/query", body, cancellationToken);
+        var response = await SendAsync(Operations.QueryLogs, $"/v1/workspaces/{Uri.EscapeDataString(id)}/query", body, "10 minutes, the most that Log Analytics allows", cancellationToken);
         if (response.Arr("tables") is not { Count: > 0 } tables)
         {
             throw new WorkbenchException("Log Analytics returned no result table.");
@@ -133,7 +134,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
             body["Timespan"] = Durations.ToIso(span);
         }
 
-        var response = await api.SendAsync(Operations.Hunt, HttpMethod.Post, "/v1.0/security/runHuntingQuery", body, cancellationToken);
+        var response = await SendAsync(Operations.Hunt, "/v1.0/security/runHuntingQuery", body, "3 minutes, the most that Defender allows", cancellationToken);
         var columns = Columns(response.Arr("schema"));
         var rows = new List<JsonNode?[]>();
         foreach (var item in response.Arr("results") ?? [])
@@ -152,6 +153,19 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
         }
 
         return new KqlResult(columns, rows, null);
+    }
+
+    private async Task<JsonObject> SendAsync(ApiOperation operation, string path, JsonObject body, string limit, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await api.SendAsync(operation, HttpMethod.Post, path, body, cancellationToken);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.GatewayTimeout)
+        {
+            throw new WorkbenchException($"The query was stopped. It ran for longer than {limit}.", ex,
+                "Use a shorter time range, or filter on the time and on the columns that rule out the most rows before any join or summarize.");
+        }
     }
 
     private static List<KqlColumn> Columns(JsonArray? columns) =>

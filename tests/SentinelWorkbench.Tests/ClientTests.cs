@@ -484,6 +484,30 @@ public sealed class KqlClientTests
         Assert.Equal(warning, (await Client(http).RunAsync(engine, query, TimeSpan.FromDays(days), default)).Warning);
     }
 
+    [Theory]
+    [InlineData(KqlEngine.LogAnalytics, "wait=600", "longer than 10 minutes, the most that Log Analytics allows.")]
+    [InlineData(KqlEngine.Hunting, "include-unknown-enum-members", "longer than 3 minutes, the most that Defender allows.")]
+    public async Task Slow_query_gets_all_the_time_the_service_allows(KqlEngine engine, string prefer, string message)
+    {
+        var handler = new Preferences();
+        var client = new KqlClient(new Http.ApiClient(new HttpClient(handler), new FakeTokens(), Auth.Endpoints.Public), _ => Task.FromResult("ws-guid"), new FixedTime());
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() => client.RunAsync(engine, "T", null, default));
+        Assert.EndsWith(message, error.Message);
+        Assert.Contains("shorter time range", error.Fix);
+        Assert.Equal([prefer], handler.Sent);
+    }
+
+    private sealed class Preferences : HttpMessageHandler
+    {
+        public List<string> Sent { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Sent.AddRange(request.Headers.GetValues("Prefer"));
+            return Task.FromResult(Make.Error(HttpStatusCode.GatewayTimeout, "GatewayTimeout", "The query timed out."));
+        }
+    }
+
     [Fact]
     public async Task Hunting_result_that_was_cut_off_says_so()
     {

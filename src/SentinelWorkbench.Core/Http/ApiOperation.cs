@@ -20,6 +20,12 @@ public sealed record ApiOperation(ApiResource Resource, string Description)
     public string? DefenderPermission { get; init; }
 
     public string? EntraRoles { get; init; }
+
+    /// <summary>How long to ask the service to keep working, for one that stops sooner unless it is asked.</summary>
+    public TimeSpan? ServerWait { get; init; }
+
+    /// <summary>How long to wait for an answer. A little more than the services' own limits, so that theirs are the ones reported.</summary>
+    public TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(200);
 }
 
 public static class Operations
@@ -56,8 +62,11 @@ public static class Operations
         AzureRole = "Microsoft Sentinel Contributor",
     };
 
+    /// <summary>Three minutes unless asked, and ten at most: https://learn.microsoft.com/azure/azure-monitor/logs/api/timeouts.</summary>
     public static readonly ApiOperation QueryLogs = new(ApiResource.LogAnalytics, "query the Log Analytics workspace")
     {
+        ServerWait = TimeSpan.FromMinutes(10),
+        Patience = TimeSpan.FromSeconds(620),
         AzureAction = "Microsoft.OperationalInsights/workspaces/query/read",
         AzureRole = "Microsoft Sentinel Reader or Log Analytics Reader",
     };

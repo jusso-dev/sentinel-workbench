@@ -28,6 +28,7 @@ public sealed class ApiException(ApiOperation operation, HttpStatusCode status, 
 }
 
 /// <summary>Sends JSON requests with a bearer token, retries throttling, and turns errors into <see cref="ApiException"/>.</summary>
+/// <param name="http">Should have no time limit of its own, because each <see cref="ApiOperation"/> has one.</param>
 public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints endpoints, Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
     private const int MaxAttempts = 4;
@@ -47,14 +48,14 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             HttpResponseMessage response;
             try
             {
-                response = await ConnectionRetry.SendAsync(() => SendOnceAsync(operation.Resource, method, url, content, token, cancellationToken), method == HttpMethod.Get, _delay, cancellationToken);
+                response = await ConnectionRetry.SendAsync(() => SendOnceAsync(operation, method, url, content, token, cancellationToken), method == HttpMethod.Get, _delay, cancellationToken);
             }
             catch (HttpRequestException ex)
             {
                 var (reason, fix) = ConnectionFailure.Explain(ex);
                 throw new WorkbenchException($"Could not {operation.Description}: could not reach {url.Host}: {reason}.", ex, fix);
             }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new WorkbenchException($"Could not {operation.Description}: {url.Host} did not answer in time.", ex);
             }
@@ -78,15 +79,20 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
         }
     }
 
-    private async Task<HttpResponseMessage> SendOnceAsync(ApiResource resource, HttpMethod method, Uri url, string? content, AccessToken token, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendOnceAsync(ApiOperation operation, HttpMethod method, Uri url, string? content, AccessToken token, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (resource == ApiResource.Graph)
+        if (operation.Resource == ApiResource.Graph)
         {
             // Without this, newer enum members such as awaitingAction come back as unknownFutureValue.
             request.Headers.TryAddWithoutValidation("Prefer", "include-unknown-enum-members");
+        }
+
+        if (operation.ServerWait is { } wait)
+        {
+            request.Headers.TryAddWithoutValidation("Prefer", $"wait={wait.TotalSeconds:0}");
         }
 
         if (content is not null)
@@ -94,7 +100,9 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             request.Content = new StringContent(content, Encoding.UTF8, "application/json");
         }
 
-        return await http.SendAsync(request, cancellationToken);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(operation.Patience);
+        return await http.SendAsync(request, limit.Token);
     }
 
     /// <summary>Follows nextLink (ARM) and @odata.nextLink (Graph), and refuses to leave the original host.</summary>
@@ -141,9 +149,11 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
 
     private static TimeSpan RetryDelay(HttpResponseMessage response, int attempt)
     {
+        // Microsoft counts most requests by the minute, such as 10 new detections. So without a time to wait, the
+        // attempts have to stretch over more than one.
+        var fallback = TimeSpan.FromSeconds((response.StatusCode == HttpStatusCode.TooManyRequests ? 5 : 1) * Math.Pow(2, attempt));
         var retryAfter = response.Headers.RetryAfter;
-        var wait = retryAfter?.Delta
-            ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : TimeSpan.FromSeconds(Math.Pow(2, attempt)));
+        var wait = retryAfter?.Delta ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : fallback);
         return wait < TimeSpan.Zero ? TimeSpan.Zero : wait > MaxRetryDelay ? MaxRetryDelay : wait;
     }
 

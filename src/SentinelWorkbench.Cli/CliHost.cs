@@ -90,14 +90,21 @@ public sealed class Workbench
     public Workbench(CliHost host, WorkbenchConfig config)
     {
         Config = config;
-        var http = new HttpClient(host.Handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(200) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd($"sentinel-workbench/{CliHost.Version}");
+        HttpClient Client(TimeSpan timeout)
+        {
+            var client = new HttpClient(host.Handler, disposeHandler: false) { Timeout = timeout };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd($"sentinel-workbench/{CliHost.Version}");
+            return client;
+        }
+
+        var http = Client(TimeSpan.FromSeconds(200));
+        var api = Client(Timeout.InfiniteTimeSpan);
         var endpoints = Endpoints.FromEnvironment(host.Env);
         Sessions = SessionStore.Default(host.Env);
         Tokens = TokenBroker.Create(new AuthSettings(config.AuthMode, config.TenantId, config.ClientId), http, endpoints, host.Processes, Sessions, host.Env, host.Time);
         Entra = tenant => new EntraTokenClient(http, endpoints, tenant, host.Time);
-        AzureCliApi = tenant => new ApiClient(http, new TokenBroker(_ => new AzureCliTokenSource(host.Processes, tenant), host.Time), endpoints);
-        Api = new ApiClient(http, Tokens, endpoints);
+        AzureCliApi = tenant => new ApiClient(api, new TokenBroker(_ => new AzureCliTokenSource(host.Processes, tenant), host.Time), endpoints);
+        Api = new ApiClient(api, Tokens, endpoints);
         Sentinel = new SentinelClient(Api, config.Workspace);
         Defender = new DefenderClient(Api);
         Incidents = new IncidentClient(Api, host.Time);

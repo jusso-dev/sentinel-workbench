@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.4.3
+
+- A Log Analytics query can now run for 10 minutes, the most that Microsoft allows. It used to end after about 3. A query that takes too long, there or in advanced hunting, is reported as that, with what to try.
+- `gitops apply` waits longer when Microsoft limits requests without saying for how long. Defender accepts 10 new custom detections a minute, so deploying more than that at once could fail part of the way.
+
 ## 0.4.2
 
 - `kql run` searches as far back as the query itself does. Before, a query with `ago(14d)` only searched the last 24 hours unless you added `--since 14d`, and did not say so.
