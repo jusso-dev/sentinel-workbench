@@ -1,4 +1,23 @@
-# Sentinel Workbench
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+    <img src="docs/images/banner-light.svg" alt="Sentinel Workbench: detections and incidents, outside the portal" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp;|&nbsp;
+  <a href="#command-reference">Commands</a> &nbsp;|&nbsp;
+  <a href="#detections-in-git">Detections in Git</a> &nbsp;|&nbsp;
+  <a href="CONTRIBUTING.md">Contributing</a> &nbsp;|&nbsp;
+  <a href="SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/jusso-dev/sentinel-workbench/actions/workflows/ci.yml"><img src="https://github.com/jusso-dev/sentinel-workbench/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+</p>
+
+<p align="center"><em>An independent open source project. Not affiliated with, endorsed by or sponsored by Microsoft.</em></p>
 
 Microsoft Sentinel leaves the Azure portal on **31 March 2027**. After that date you can only use it in the Microsoft Defender portal ([Microsoft's notice](https://learn.microsoft.com/azure/sentinel/move-to-defender)).
 
@@ -329,6 +348,16 @@ The test endpoint must be a loopback address, so this setting cannot send your t
 
 There are two dependencies outside .NET itself: `System.CommandLine` from Microsoft, and `YamlDotNet` for reading YAML. No Azure or Graph SDKs are used. Every API call names the permission it needs in [`ApiOperation.cs`](src/SentinelWorkbench.Core/Http/ApiOperation.cs), which is a good place to start an audit.
 
+## Contributing and security
+
+See the [contributing guide](CONTRIBUTING.md) to report a bug or send a change. Report security problems privately, as described in the [security policy](SECURITY.md).
+
 ## Licence
 
-[MIT](LICENSE). This is an independent project. It is not made or supported by Microsoft.
+[MIT](LICENSE).
+
+## Not a Microsoft product
+
+Sentinel Workbench is an independent project. It is not affiliated with, endorsed by, sponsored by or supported by Microsoft. It uses Microsoft's public APIs, and Microsoft product names appear here only to say what it works with.
+
+Microsoft, Azure, Microsoft Defender, Microsoft Entra and Microsoft Sentinel are trademarks of the Microsoft group of companies.
