@@ -212,7 +212,7 @@ sentinel-workbench serve --open
 
 The server listens on `127.0.0.1` only, and there is no option to change that. The link it prints contains a random key for that session, and every request needs the key. To use it on a remote machine, forward the port over SSH: `ssh -L 5177:127.0.0.1:5177 host`.
 
-Query history stays in your browser's local storage. Use **Clear** on a shared computer.
+Query history stays in your browser's local storage. Use **Clear history** on a shared computer.
 
 ## Command reference
 

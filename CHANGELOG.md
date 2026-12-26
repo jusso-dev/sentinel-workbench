@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.4.0
+
+- The Incidents page can show more than the newest 100. Use **Show 100 more** at the end of the list, up to 1,000. The length is kept when you open an incident and go back.
+
 ## 0.3.6
 
 - `gitops validate` now reports a Sentinel rule that runs more often than once an hour while looking back more than 2 days. Sentinel does not allow that, so the rule passed review and then failed to deploy. For exactly 2 days it is a warning, because Microsoft's pages disagree.

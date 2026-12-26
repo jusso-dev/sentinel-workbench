@@ -626,6 +626,19 @@ public sealed class WebServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Incident_list_can_be_made_longer()
+    {
+        for (var i = 0; i < 250; i++)
+        {
+            _tenant.Incidents[$"n{i}"] = new JsonObject { ["id"] = $"n{i}", ["status"] = "inProgress", ["createdDateTime"] = $"2026-12-20T00:{i / 60:00}:{i % 60:00}Z", ["alerts"] = new JsonArray() };
+        }
+
+        async Task<int> Count(string limit) => (await Send(HttpMethod.Get, "/api/incidents?status=inProgress" + limit)).Body.Arr("incidents")!.Count;
+        Assert.Equal((100, 200, 251), (await Count(""), await Count("&limit=200"), await Count("&limit=300")));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Get, "/api/incidents?limit=1001")).Status);
+    }
+
+    [Fact]
     public async Task Incidents_are_triaged()
     {
         Assert.Equal(2, (await Send(HttpMethod.Get, "/api/incidents?status=active")).Body.Arr("incidents")!.Count);

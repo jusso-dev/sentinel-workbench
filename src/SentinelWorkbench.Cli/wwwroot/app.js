@@ -359,7 +359,9 @@ const fact = (name, value) => h("div", {}, h("dt", {}, name), h("dd", {}, value)
 
 /* ---------- incidents ---------- */
 
-const incidentDefaults = { status: "active", severity: "", owner: "", since: "7d" };
+const incidentDefaults = { status: "active", severity: "", owner: "", since: "7d", limit: "100" };
+// How many more to load at a time, and the most the server returns.
+const INCIDENT_STEP = 100, INCIDENT_MOST = 1000;
 const classifications = [["", "Not set"], ["truePositive", "True positive"], ["falsePositive", "False positive"], ["informationalExpectedActivity", "Informational, expected activity"]];
 const determinations = {
   truePositive: ["multiStagedAttack", "maliciousUserActivity", "compromisedAccount", "phishing", "malware", "unwantedSoftware", "apt", "other"],
@@ -372,8 +374,10 @@ async function incidentsView() {
   const body = h("div");
   const count = h("span", { class: "count" });
   const refresh = h("button", { type: "button", onclick: () => load() }, "Refresh");
-  const pick = (key, options) => filterSelect(filters, key, options, () => load());
-  const owner = h("input", { value: filters.owner, placeholder: "Anyone", list: "owners", onchange: () => { filters.owner = owner.value.trim(); load(); } });
+  // A new search starts from the first page again. The limit is in the address too, so the back button returns to a list of the same length.
+  const search = () => { filters.limit = incidentDefaults.limit; load(); };
+  const pick = (key, options) => filterSelect(filters, key, options, search);
+  const owner = h("input", { value: filters.owner, placeholder: "Anyone", list: "owners", onchange: () => { filters.owner = owner.value.trim(); search(); } });
 
   render(main,
     h("div", { class: "head" }, h("h1", {}, "Incidents"), count, h("span", { class: "grow" }), refresh),
@@ -385,15 +389,19 @@ async function incidentsView() {
     body);
 
   let turn = 0;
-  async function load() {
+  async function load(more) {
     const mine = ++turn;
+    const limit = Math.min(INCIDENT_MOST, Math.max(INCIDENT_STEP, Math.ceil(Number(filters.limit) / INCIDENT_STEP) * INCIDENT_STEP || 0));
+    filters.limit = String(limit);
     writeFilters("incidents", filters, incidentDefaults);
     if (body.querySelector("table")) body.setAttribute("aria-busy", "true"); else render(body, ghost("incidents"));
     const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v && v !== "any"));
     try {
       const { incidents, warning } = await api("/incidents?" + query);
       if (mine !== turn) return;
-      count.textContent = incidents.length === 100 ? "First 100" : `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
+      const full = incidents.length === limit;
+      count.textContent = full ? `First ${limit}` : `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
+      const next = h("button", { type: "button", class: "show-more", onclick: () => { filters.limit = String(limit + INCIDENT_STEP); next.disabled = true; load(true); } }, `Show ${INCIDENT_STEP} more`);
       render(body, warning && h("div", { class: "note warning" }, h("p", {}, warning)), incidents.length === 0
         ? h("p", { class: "empty" }, "No incidents match these filters.")
         : h("div", { class: "table list" }, h("table", {},
@@ -406,7 +414,10 @@ async function incidentsView() {
                 h("td", { class: "more" }, i.assignedTo || h("span", { class: "none" }, "Unassigned")),
                 h("td", { class: "more" }, i.classification && i.classification !== "unknown" ? words(i.classification) : ""),
                 h("td", { class: "more" }, when(i.createdDateTime)));
-            })))));
+            })))),
+        full && (limit < INCIDENT_MOST ? next : h("p", { class: "after" }, `These are the newest ${INCIDENT_MOST.toLocaleString()}. Use the filters to find older ones.`)));
+      // Carry on from the first new row, because the button that had the focus is gone.
+      if (more) body.querySelectorAll("tbody a")[limit - INCIDENT_STEP]?.focus({ preventScroll: true });
     } catch (error) { if (mine === turn) render(body, problem(error)); }
     finally { if (mine === turn) body.removeAttribute("aria-busy"); }
   }
