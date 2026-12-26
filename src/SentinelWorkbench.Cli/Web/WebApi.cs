@@ -35,7 +35,8 @@ public sealed record CommentRequest(string Comment);
 
 public sealed record KqlRequest(string Query, string Engine, string? Since);
 
-public sealed record IncidentRequest(string? AssignedTo, bool Unassign, string? Status, string? Classification, string? Determination, string? ResolvingComment);
+/// <param name="Seen">The incident as the page shows it, so work done by someone else since then is not overwritten.</param>
+public sealed record IncidentRequest(string? AssignedTo, bool Unassign, string? Status, string? Classification, string? Determination, string? ResolvingComment, IncidentState? Seen);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(HealthResponse))]
@@ -105,7 +106,8 @@ internal static class WebApi
         api.MapGet("/incidents/{id}", async (string id, CancellationToken cancellationToken) => Json(WithEvidence(await workbench.Incidents.GetAsync(id, cancellationToken))));
         api.MapPatch("/incidents/{id}", async (string id, IncidentRequest body, CancellationToken cancellationToken) =>
             Json(await workbench.Incidents.UpdateAsync(id, new IncidentUpdate(
-                Blank(body.AssignedTo), body.Unassign, Blank(body.Status), Blank(body.Classification), Blank(body.Determination), Blank(body.ResolvingComment)), cancellationToken)));
+                Blank(body.AssignedTo), body.Unassign, Blank(body.Status), Blank(body.Classification), Blank(body.Determination), Blank(body.ResolvingComment)),
+                body.Seen ?? throw new WorkbenchException("The request did not say which version of the incident was changed."), cancellationToken)));
         api.MapPost("/incidents/{id}/comments", async (string id, CommentRequest body, CancellationToken cancellationToken) =>
         {
             await workbench.Incidents.CommentAsync(id, body.Comment, cancellationToken);
@@ -174,7 +176,7 @@ internal static class WebApi
             var status = ex switch
             {
                 ApiException { IsAccessDenied: true } or AuthException => StatusCodes.Status403Forbidden,
-                RuleChangedException => StatusCodes.Status409Conflict,
+                RuleChangedException or IncidentChangedException => StatusCodes.Status409Conflict,
                 ApiException api => (int)api.Status is >= 400 and < 500 ? (int)api.Status : StatusCodes.Status502BadGateway,
                 _ => StatusCodes.Status400BadRequest,
             };

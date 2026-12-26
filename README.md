@@ -204,7 +204,7 @@ sentinel-workbench serve --open
 | Page | What it does |
 | --- | --- |
 | **Rules** | Search and filter all rules, turn them on or off, and view or edit the query |
-| **Incidents** | A full-width queue. Each incident opens as a full page with its alerts and the users, devices and files involved, where you can assign, classify, comment and close |
+| **Incidents** | A full-width queue. Each incident opens as a full page with its alerts and the users, devices and files involved, where you can assign, classify, comment and close. If a colleague changed the incident after you opened it, nothing is overwritten and you see what they did |
 | **KQL** | Run queries against Log Analytics or advanced hunting, with history and CSV or JSON export |
 | **Library** | Published detections and hunting queries to try, or save to your Git folder |
 | **Drift** | The differences between your Git folder and the tenant |

@@ -183,7 +183,7 @@ internal static class IncidentCommands
 
     private static async Task<int> Update(CommandContext context, ParseResult parse, Argument<string> id, IncidentUpdate update, CancellationToken cancellationToken)
     {
-        JsonObject incident = await context.Open(parse).Incidents.UpdateAsync(parse.GetValue(id)!, update, cancellationToken);
+        JsonObject incident = await context.Open(parse).Incidents.UpdateAsync(parse.GetValue(id)!, update, seen: null, cancellationToken);
         context.Host.Out.WriteLine(
             $"Incident {incident.Str("id")}: status {incident.Str("status")}, owner {Text.Printable(incident.Str("assignedTo") ?? "none")}, classification {incident.Str("classification") ?? "unknown"}, determination {incident.Str("determination") ?? "unknown"}.");
         return 0;

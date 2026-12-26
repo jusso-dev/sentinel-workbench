@@ -53,7 +53,11 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     public Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken) =>
         api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, $"{IncidentPath(id)}?$expand=alerts", null, cancellationToken);
 
-    public Task<JsonObject> UpdateAsync(string id, IncidentUpdate update, CancellationToken cancellationToken)
+    /// <param name="seen">
+    /// The incident as the user last saw it, or null to skip the check. Graph has no version tag for incidents, so it is read
+    /// again and compared first. A change made in the instant between that read and the write can still be missed.
+    /// </param>
+    public async Task<JsonObject> UpdateAsync(string id, IncidentUpdate update, IncidentState? seen, CancellationToken cancellationToken)
     {
         var body = new JsonObject();
         if (update.Unassign)
@@ -78,7 +82,16 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
             throw new WorkbenchException("Nothing to update.");
         }
 
-        return api.SendAsync(Operations.WriteIncidents, HttpMethod.Patch, IncidentPath(id), body, cancellationToken);
+        if (seen is not null)
+        {
+            var current = await api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, IncidentPath(id), null, cancellationToken);
+            if (seen.ChangesIn(IncidentState.Of(current)) is { Count: > 0 } changes)
+            {
+                throw new IncidentChangedException(id, changes);
+            }
+        }
+
+        return await api.SendAsync(Operations.WriteIncidents, HttpMethod.Patch, IncidentPath(id), body, cancellationToken);
 
         void Set(string property, string? value, string[] allowed)
         {

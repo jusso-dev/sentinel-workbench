@@ -346,7 +346,7 @@ public sealed class IncidentClientTests
     public async Task Closing_sends_status_classification_and_reason()
     {
         var http = new FakeHttp(_ => Make.Json("{}"));
-        await Client(http).UpdateAsync("7", new IncidentUpdate(Status: "resolved", Classification: "falsepositive", Determination: "notMalicious", ResolvingComment: "Scanner"), default);
+        await Client(http).UpdateAsync("7", new IncidentUpdate(Status: "resolved", Classification: "falsepositive", Determination: "notMalicious", ResolvingComment: "Scanner"), null, default);
 
         Assert.Equal(HttpMethod.Patch, http.Requests[0].Method);
         Assert.Equal("""{"status":"resolved","classification":"falsePositive","determination":"notMalicious","resolvingComment":"Scanner"}""", http.Requests[0].Body);
@@ -356,8 +356,28 @@ public sealed class IncidentClientTests
     public async Task Clearing_the_owner_sends_null()
     {
         var http = new FakeHttp(_ => Make.Json("{}"));
-        await Client(http).UpdateAsync("7", new IncidentUpdate(Unassign: true), default);
+        await Client(http).UpdateAsync("7", new IncidentUpdate(Unassign: true), null, default);
         Assert.Equal("""{"assignedTo":null}""", http.Requests[0].Body);
+    }
+
+    [Theory]
+    [InlineData("""{"assignedTo":"sam@example.com","status":"active","classification":"unknown"}""", "the owner is now sam@example.com")]
+    [InlineData("""{"status":"inProgress","classification":"truePositive","determination":"compromisedAccount"}""", "the status is now in progress, the classification is now true positive, the determination is now compromised account")]
+    [InlineData("""{"assignedTo":"","status":"active","determination":"unknown","lastUpdateDateTime":"2026-12-26T09:00:00Z","severity":"high"}""", null)]
+    public async Task Work_done_by_someone_else_is_not_overwritten(string now, string? changes)
+    {
+        var http = new FakeHttp(_ => Make.Json(now));
+        var update = Client(http).UpdateAsync("7", new IncidentUpdate(AssignedTo: "alex@example.com"), new IncidentState(null, "active", "unknown", null), default);
+        if (changes is null)
+        {
+            await update;
+            Assert.Equal([HttpMethod.Get, HttpMethod.Patch], http.Requests.Select(r => r.Method));
+            return;
+        }
+
+        var error = await Assert.ThrowsAsync<IncidentChangedException>(() => update);
+        Assert.Equal($"Nothing was saved, because incident 7 was changed after you opened it: {changes}.", error.Message);
+        Assert.Equal(HttpMethod.Get, Assert.Single(http.Requests).Method);
     }
 
     [Fact]
@@ -374,8 +394,8 @@ public sealed class IncidentClientTests
     {
         var http = new FakeHttp(_ => Make.Json("{}"));
         await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).ListAsync(new IncidentFilter(Severity: "critical"), default));
-        await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).UpdateAsync("7", new IncidentUpdate(Status: "redirected"), default));
-        await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).UpdateAsync("7", new IncidentUpdate(), default));
+        await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).UpdateAsync("7", new IncidentUpdate(Status: "redirected"), null, default));
+        await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).UpdateAsync("7", new IncidentUpdate(), null, default));
         Assert.Empty(http.Requests);
     }
 }

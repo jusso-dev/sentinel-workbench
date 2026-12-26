@@ -568,12 +568,19 @@ public sealed class WebServerTests : IAsyncLifetime
     public async Task Incidents_are_triaged()
     {
         Assert.Equal(2, (await Send(HttpMethod.Get, "/api/incidents?status=active")).Body.Arr("incidents")!.Count);
-        await Send(HttpMethod.Patch, "/api/incidents/4821", """{"assignedTo":"sam@example.com","unassign":false}""");
-        await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"resolved","classification":"truePositive","determination":"phishing"}""");
+        await Send(HttpMethod.Patch, "/api/incidents/4821", """{"assignedTo":"sam@example.com","unassign":false,"seen":{"status":"active"}}""");
+
+        // A page that was opened before Sam took the incident.
+        var (late, answer) = await Send(HttpMethod.Patch, "/api/incidents/4821", """{"assignedTo":"alex@example.com","unassign":false,"seen":{"status":"active"}}""");
+        Assert.Equal(HttpStatusCode.Conflict, late);
+        Assert.Contains("the owner is now sam@example.com", answer.Str("error"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":true}""")).Status);
+
+        await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"resolved","classification":"truePositive","determination":"phishing","seen":{"assignedTo":"sam@example.com","status":"active"}}""");
         var (_, incident) = await Send(HttpMethod.Post, "/api/incidents/4821/comments", """{"comment":"Done"}""");
         Assert.Equal(("resolved", "sam@example.com", "phishing"), (incident.Str("status"), incident.Str("assignedTo"), incident.Str("determination")));
         Assert.Equal("Done", incident.Arr("comments")![0].Str("comment"));
-        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"nope"}""")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"nope","seen":{}}""")).Status);
     }
 
     [Fact]

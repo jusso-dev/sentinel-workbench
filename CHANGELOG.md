@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.3.1
+
+- The incident page no longer overwrites a colleague's work. If someone else assigned, classified or closed the incident after you opened it, nothing is saved. The page shows their change and says what it was.
+
 ## 0.3.0
 
 - `detections update` now shows what will change and asks before it writes, as `rules apply` does. **Scripts need `--yes`.** Use `--dry-run` to only see the change. It also refuses to overwrite a change made by someone else in the meantime, and says when it turns an AUTO DISABLED detection back on.

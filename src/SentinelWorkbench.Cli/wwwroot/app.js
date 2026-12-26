@@ -427,8 +427,15 @@ async function incidentView(id) {
   draw();
 
   async function update(button, change, message, saved) {
+    const { assignedTo, status, classification, determination } = incident;
     await busy(button, async () => {
-      await api(`/incidents/${encodeURIComponent(id)}`, { method: "PATCH", body: { unassign: false, ...change } });
+      try {
+        await api(`/incidents/${encodeURIComponent(id)}`, { method: "PATCH", body: { unassign: false, ...change, seen: { assignedTo, status, classification, determination } } });
+      } catch (error) {
+        // Someone else got there first, so show what they did next to the message.
+        if (error.status === 409) { incident = await api(`/incidents/${encodeURIComponent(id)}`).catch(() => incident); draw(); }
+        throw error;
+      }
       saved?.();
       incident = await api(`/incidents/${encodeURIComponent(id)}`);
       draw();
