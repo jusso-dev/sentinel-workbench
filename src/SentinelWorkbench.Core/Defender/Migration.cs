@@ -85,7 +85,7 @@ public static class Migration
                 Add(GapLevel.Manual, "Frequency", $"This query reads Defender XDR tables, so it can only run every 1, 3, 12 or 24 hours. {properties.Str("queryFrequency")} becomes {frequency}.");
             }
 
-            var (level, detail) = Lookback(properties, frequency, analysis);
+            var (level, detail) = Lookback(rule.Query, properties, frequency, analysis);
             Add(level, "Lookback", detail);
         }
         else if (RuleValidator.ContinuousBlockers(analysis) is { Count: > 0 } blockers)
@@ -228,26 +228,29 @@ public static class Migration
     }
 
     /// <summary>The time a rule reads does not carry over. When Defender reads less, the converted rule misses what the original found.</summary>
-    private static (GapLevel Level, string Detail) Lookback(JsonObject properties, string frequency, KqlAnalysis analysis)
+    private static (GapLevel Level, string Detail) Lookback(string query, JsonObject properties, string frequency, KqlAnalysis analysis)
     {
         var runs = XmlConvert.ToTimeSpan(frequency);
         var wanted = Durations.TryParseIso(properties.Str("queryPeriod"), out var period) ? period : runs;
         var now = $"Sentinel gives this query the last {KqlLookback.Describe(wanted)}.";
+
+        // Every schedule reads at least the time since the last run, so a query that looks at each event by itself loses nothing.
+        var matters = KqlLookback.CombinesEvents(query);
         if (RuleValidator.DefenderLookback(runs, analysis) is { } covered)
         {
             var reads = $"{now} Running every {KqlLookback.Describe(runs)}, Defender gives it {KqlLookback.Describe(covered)}, which cannot be changed for Defender XDR tables.";
-            if (wanted <= covered)
+            if (wanted <= covered || !matters)
             {
                 return (GapLevel.Info, reads);
             }
 
             // The most frequent schedule that reads enough. A day reads the most, 30 days.
             var enough = new[] { 3, 12, 24 }.Select(h => TimeSpan.FromHours(h)).First(t => RuleValidator.DefenderLookback(t, analysis) >= wanted);
-            return (GapLevel.Manual, $"{reads} Older events are not seen, so a comparison with them breaks. Every {KqlLookback.Describe(enough)} it gets {KqlLookback.Describe(RuleValidator.DefenderLookback(enough, analysis)!.Value)}.");
+            return (GapLevel.Manual, $"{reads} This query counts or compares events over time, so its result would change. Every {KqlLookback.Describe(enough)} it gets {KqlLookback.Describe(RuleValidator.DefenderLookback(enough, analysis)!.Value)}.");
         }
 
         // Without a setting in Graph, all that is certain is that the default covers the time between two runs.
-        return wanted <= runs
+        return wanted <= runs || !matters
             ? (GapLevel.Info, $"{now} Graph v1.0 has no lookback setting, so Defender picks a default from the frequency.")
             : (GapLevel.Manual, $"{now} Graph v1.0 has no lookback setting, so set it to {KqlLookback.Describe(wanted)} in the Defender portal after you create the detection.");
     }

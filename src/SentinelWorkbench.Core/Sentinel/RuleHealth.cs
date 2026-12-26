@@ -74,7 +74,7 @@ public static class RuleHealth
     private const string LookbackIssue = "Lookback too short";
 
     private static string LookbackDetail(TimeSpan back, TimeSpan covered) =>
-        $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(covered)}. A comparison with older events cannot work.";
+        $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(covered)}. It counts or compares events over that time, so its result is wrong.";
 
     private static void CheckQueryRule(AlertRule rule, Action<HealthLevel, string, string> add)
     {

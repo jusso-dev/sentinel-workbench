@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.5.2
+
+- The warning about a lookback that is too short, on the Rules page and in `rules health` and `gitops validate`, is now only given when the query counts or compares events over time. A rule that looks at each event by itself loses nothing, and was reported by mistake.
+- For the same reason, `detections migrate` no longer asks for changes when only the lookback of such a rule differs.
+
 ## 0.5.1
 
 - `detections migrate` no longer calls a rule ready when the converted detection would read less data than the original. For example, an hourly rule that compares with the last 14 days would only get 4 hours in Defender, and report almost everything as new. The rule now needs changes, and the report says how often it would have to run to read enough.

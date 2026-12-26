@@ -189,7 +189,7 @@ public sealed class MigrationTests
     }
 
     [Theory]
-    [InlineData("DeviceEvents", "PT1H", "P14D", "needs changes", "Defender gives it 4 hours, which cannot be changed for Defender XDR tables. Older events are not seen, so a comparison with them breaks. Every 24 hours it gets 30 days.")]
+    [InlineData("DeviceEvents", "PT1H", "P14D", "needs changes", "Defender gives it 4 hours, which cannot be changed for Defender XDR tables. This query counts or compares events over time, so its result would change. Every 24 hours it gets 30 days.")]
     [InlineData("DeviceEvents", "PT1H", "P1D", "needs changes", "Every 12 hours it gets 2 days.")]
     [InlineData("DeviceEvents", "PT1H", "PT5H", "needs changes", "Every 3 hours it gets 12 hours.")]
     [InlineData("DeviceEvents", "PT1H", "PT4H", "ready", "Defender gives it 4 hours")]
@@ -198,13 +198,20 @@ public sealed class MigrationTests
     [InlineData("SigninLogs", "PT1H", "PT1H", "ready", "Defender picks a default")]
     public void Rule_that_would_read_less_in_defender_is_not_ready(string table, string frequency, string period, string verdict, string detail)
     {
-        var result = Assess(Make.Scheduled(query: $"{table} | where x").With("queryFrequency", frequency).With("queryPeriod", period));
+        var result = Assess(Make.Scheduled(query: $"{table} | summarize count() by x").With("queryFrequency", frequency).With("queryPeriod", period));
 
         Assert.Equal(verdict, result.Verdict);
         var gap = Assert.Single(result.Gaps, g => g.Title == "Lookback");
         Assert.Contains(detail, gap.Detail);
         Assert.Equal(verdict == "ready" ? GapLevel.Info : GapLevel.Manual, gap.Level);
     }
+
+    [Theory]
+    [InlineData("DeviceEvents | where ActionType == 'x'", "ready")]
+    [InlineData("SigninLogs | where ResultType == 0", "ready")]
+    [InlineData("let known = DeviceEvents | distinct FileName; DeviceEvents | where FileName !in (known)", "needs changes")]
+    public void Query_that_looks_at_each_event_by_itself_does_not_depend_on_the_lookback(string query, string verdict) =>
+        Assert.Equal(verdict, Assess(Make.Scheduled(query: query).With("queryFrequency", "PT1H").With("queryPeriod", "P1D")).Verdict);
 
     [Fact]
     public void Kinds_without_a_query_are_not_eligible()

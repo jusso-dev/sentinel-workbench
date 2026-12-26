@@ -531,7 +531,7 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal("Coverage gap, Alerts hidden in Defender", Problems("Mass download from SharePoint"));
         Assert.Equal(("", ""), (Problems("Rare process on domain controllers"), Problems("Advanced Multistage Attack Detection")));
 
-        const string Query = "DeviceEvents | where Timestamp > ago(7d)";
+        const string Query = "DeviceEvents | where Timestamp > ago(7d) | summarize count() by DeviceId";
         var (saved, answer) = await Send(HttpMethod.Put, "/api/rules/defender/mailbox-forwarding-external/query", new JsonObject { ["query"] = Query, ["original"] = rules.Single(r => r.Str("id") == "mailbox-forwarding-external").Str("query") }.ToText());
         Assert.Equal((HttpStatusCode.OK, "Lookback too short"), (saved, answer.Arr("problems")![0].Str("title")));
 

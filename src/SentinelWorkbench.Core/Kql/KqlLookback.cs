@@ -53,13 +53,15 @@ public static class KqlLookback
     /// <summary>
     /// How far back a rule's query filters the time of its events, when that is further than the rule reads. Null when the
     /// rule covers it. Only TimeGenerated and Timestamp count, because "AccountCreated > ago(90d)" needs no old events.
+    /// Also null when the query looks at each event by itself, because then the filter is only wider than it has to be.
     /// </summary>
     public static TimeSpan? BeyondRule(string query, TimeSpan covered)
     {
         var tokens = KqlLexer.Tokenise(query, []).Where(t => t.Kind != KqlTokenKind.Comment).ToList();
         var lengths = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         var moments = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
-        TimeSpan? longest = null;
+        var filters = new HashSet<TimeSpan>();
+        var end = -1;
         for (var i = 0; i < tokens.Count; i++)
         {
             var declared = i > 2 && tokens[i - 1].Is("=") && tokens[i - 3].Is("let") ? tokens[i - 2].Text : null;
@@ -69,7 +71,8 @@ public static class KqlLookback
                 continue;
             }
 
-            TimeSpan? back = tokens[i].Is("ago") && i + 3 < tokens.Count && tokens[i + 1].Is("(") && tokens[i + 3].Is(")")
+            var isAgo = tokens[i].Is("ago") && i + 3 < tokens.Count && tokens[i + 1].Is("(") && tokens[i + 3].Is(")");
+            TimeSpan? back = isAgo
                 ? Length(tokens[i + 2]) ?? (lengths.TryGetValue(tokens[i + 2].Text, out var known) ? known : null)
                 : moments.TryGetValue(tokens[i].Text, out var moment) ? moment : null;
             if (back is null)
@@ -82,15 +85,24 @@ public static class KqlLookback
                 // let start = ago(14d);
                 moments[declared] = back.Value;
             }
-            else if (FiltersEventTime(tokens, i) && !(back <= longest))
+            else if (FiltersEventTime(tokens, i) || (end >= 0 && i == end + 3 && tokens[i - 1].Is(".") && tokens[i - 2].Is(".")))
             {
-                longest = back;
+                // The second part is the other end of "between (ago(7d) .. ago(1d))".
+                filters.Add(back.Value);
+                end = isAgo ? i + 3 : i;
             }
         }
 
         // Sentinel runs rules 5 minutes late to allow for slow data, so a difference that small is on purpose.
-        return longest > covered + TimeSpan.FromMinutes(5) ? longest : null;
+        return filters.Count > 0 && filters.Max() is var longest && longest > covered + TimeSpan.FromMinutes(5) && (filters.Count > 1 || Combines(tokens)) ? longest : null;
     }
+
+    /// <summary>True when the answer depends on which events are read together, and not on each event by itself.</summary>
+    public static bool CombinesEvents(string query) => Combines(KqlLexer.Tokenise(query, []));
+
+    private static bool Combines(List<KqlToken> tokens) => tokens.Any(t => t.Kind == KqlTokenKind.Word && Combining.Contains(t.Text));
+
+    private static readonly HashSet<string> Combining = ["summarize", "make-series", "distinct", "join", "lookup", "scan", "evaluate", "count", "top", "prev", "next"];
 
     /// <summary>True for TimeGenerated > ago(1d), TimeGenerated between (ago(1d) .. now()) and on TimeGenerated from ago(1d).</summary>
     private static bool FiltersEventTime(List<KqlToken> tokens, int at)

@@ -196,16 +196,19 @@ public sealed class RepositoryTests
     }
 
     [Theory]
-    [InlineData("T | where TimeGenerated > ago(14d)", "14 days")]
-    [InlineData("T | where TimeGenerated >= ago(25h)", "25 hours")]
+    [InlineData("T | where TimeGenerated > ago(14d) | summarize N = count() by User", "14 days")]
+    [InlineData("T | where TimeGenerated >= ago(25h) | join U on Id", "25 hours")]
+    [InlineData("T | where TimeGenerated > ago(14d) | where Name == 'summarize'", null)]
     [InlineData("let start = 7d;\nlet end = 1d;\nT | where TimeGenerated between(ago(start)..ago(end))", "7 days")]
-    [InlineData("let start = ago(3d);\nT | where TimeGenerated > start", "3 days")]
+    [InlineData("let start = ago(3d);\nT | where TimeGenerated > start | distinct User", "3 days")]
     [InlineData("T | make-series N = count() on TimeGenerated from ago(10d) to now() step 1d", "10 days")]
     [InlineData("T | where TimeGenerated > ago(1d)", null)]
     [InlineData("T | where TimeGenerated > ago(1h)", null)]
     [InlineData("T | where TimeGenerated > ago(1443m)", null)]
     [InlineData("T | where TimeGenerated > ago(1d) and AccountCreated > ago(90d)", null)]
     [InlineData("T | extend IsNew = FirstSeen > ago(7d)", null)]
+    [InlineData("T | where TimeGenerated > ago(1d) and AccountCreated between (ago(90d) .. ago(30d))", null)]
+    [InlineData("let a = ago(9d);\nlet b = ago(2d);\nT | where TimeGenerated between (a .. b)", "9 days")]
     [InlineData("T | where Name has 'TimeGenerated > ago(14d)' // TimeGenerated > ago(30d)", null)]
     public void Rule_that_reads_less_than_its_query_needs_is_a_warning(string query, string? needs)
     {
@@ -220,9 +223,10 @@ public sealed class RepositoryTests
     }
 
     [Theory]
-    [InlineData("PT1H", "DeviceEvents | where Timestamp > ago(7d)", "The query looks back 7 days, but at this frequency Defender only gives it the last 4 hours.")]
-    [InlineData("P1D", "DeviceEvents | where Timestamp > ago(7d)", null)]
-    [InlineData("PT1H", "SigninLogs | where TimeGenerated > ago(7d)", null)]
+    [InlineData("PT1H", "DeviceEvents | where Timestamp > ago(7d) | summarize count() by DeviceId", "The query looks back 7 days, but at this frequency Defender only gives it the last 4 hours.")]
+    [InlineData("PT1H", "DeviceEvents | where Timestamp > ago(7d)", null)]
+    [InlineData("P1D", "DeviceEvents | where Timestamp > ago(7d) | summarize count() by DeviceId", null)]
+    [InlineData("PT1H", "SigninLogs | where TimeGenerated > ago(7d) | summarize count() by UserId", null)]
     [InlineData("PT0S", "DeviceEvents | where Timestamp > ago(7d)", null)]
     public void Detection_that_reads_less_than_its_query_needs_is_a_warning(string frequency, string query, string? message)
     {
