@@ -25,6 +25,7 @@ public static class CommandLine
             IncidentCommands.Build(context),
             KqlCommands.Build(context),
             GitOpsCommands.Build(context),
+            LibraryCommands.Build(context),
             ServeCommand.Build(context),
         };
         return root.Parse(args).InvokeAsync(

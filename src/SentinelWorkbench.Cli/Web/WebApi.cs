@@ -13,6 +13,7 @@ using SentinelWorkbench.GitOps;
 using SentinelWorkbench.Http;
 using SentinelWorkbench.Incidents;
 using SentinelWorkbench.Kql;
+using SentinelWorkbench.Library;
 using SentinelWorkbench.Output;
 using SentinelWorkbench.Sentinel;
 
@@ -23,6 +24,9 @@ public sealed record HealthResponse(string Status, string Version);
 public sealed record ErrorResponse(string Error, string? Fix);
 
 public sealed record EnabledRequest(bool Enabled);
+
+/// <param name="Target">sentinel or defender. Left out for a hunting query.</param>
+public sealed record LibraryImportRequest(string Id, string? Target);
 
 /// <param name="Original">The query the edit started from, so a change made by someone else is noticed.</param>
 public sealed record QueryRequest(string Query, string? Etag, string? Original);
@@ -37,6 +41,7 @@ public sealed record IncidentRequest(string? AssignedTo, bool Unassign, string? 
 [JsonSerializable(typeof(HealthResponse))]
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(EnabledRequest))]
+[JsonSerializable(typeof(LibraryImportRequest))]
 [JsonSerializable(typeof(QueryRequest))]
 [JsonSerializable(typeof(CommentRequest))]
 [JsonSerializable(typeof(KqlRequest))]
@@ -104,6 +109,26 @@ internal static class WebApi
         {
             await workbench.Incidents.CommentAsync(id, body.Comment, cancellationToken);
             return Json(WithEvidence(await workbench.Incidents.GetAsync(id, cancellationToken)));
+        });
+
+        // Kept in memory while the server runs, so moving between pages does not download the library again.
+        LibrarySnapshot? library = null;
+        async Task<LibrarySnapshot> LibraryAsync(bool refresh, CancellationToken cancellationToken) =>
+            library = refresh || library is null ? await workbench.Library.LoadAsync(null, null, cancellationToken) : library;
+        api.MapGet("/library", async (bool? refresh, CancellationToken cancellationToken) => Json(LibraryPage(workbench, await LibraryAsync(refresh == true, cancellationToken))));
+        api.MapPost("/library/import", async (LibraryImportRequest body, CancellationToken cancellationToken) =>
+        {
+            LibraryCommands.RequireRepository(workbench.Config);
+            var snapshot = await LibraryAsync(false, cancellationToken);
+            var importer = new LibraryImporter(workbench.Config, snapshot);
+            var change = importer.Plan([snapshot.Find(body.Id)], LibraryCommands.ParseTargets(Blank(body.Target)), new()).Single();
+            if (change.Outcome is LibraryOutcome.Skipped or LibraryOutcome.Edited)
+            {
+                throw new WorkbenchException($"'{change.Item.Name}' was not saved. {change.Note}");
+            }
+
+            importer.Write(change);
+            return Json(Local(change));
         });
 
         api.MapPost("/kql", async (KqlRequest body, CancellationToken cancellationToken) =>
@@ -229,6 +254,44 @@ internal static class WebApi
         ["modified"] = rule.LastModified?.ToString("O"),
         ["query"] = rule.Query,
         ["automatedActions"] = rule.AutomatedActions.ToJsonArray(),
+    };
+
+    private static JsonObject LibraryPage(Workbench workbench, LibrarySnapshot library)
+    {
+        var problems = library.Problems.ToList();
+        LibraryImporter? importer = null;
+        try
+        {
+            importer = new LibraryImporter(workbench.Config, library);
+        }
+        catch (WorkbenchException ex)
+        {
+            // The library can still be browsed. Only the comparison with local files is missing.
+            problems.Add(ex.Message);
+        }
+
+        return new JsonObject
+        {
+            ["name"] = LibrarySource.Name,
+            ["reference"] = library.Reference,
+            ["commit"] = library.Commit,
+            ["problems"] = problems.ToJsonArray(),
+            ["items"] = CommandContext.ToArray(library.Items.Select(item =>
+            {
+                var row = LibraryCommands.ToJson(item);
+                var targets = item.Kind == LibraryKind.Hunting ? new RuleSource?[] { null } : [.. item.Targets.Select(t => (RuleSource?)t)];
+                row["local"] = CommandContext.ToArray(targets.Select(t => importer?.Local(item, t)).OfType<LibraryChange>().Select(Local));
+                return row;
+            })),
+        };
+    }
+
+    private static JsonObject Local(LibraryChange change) => new()
+    {
+        ["target"] = change.Target?.Key(),
+        ["file"] = change.File,
+        ["state"] = change.Outcome switch { LibraryOutcome.Update => "update", LibraryOutcome.Edited => "edited", _ => "current" },
+        ["note"] = change.Note,
     };
 
     /// <summary>Adds one merged list for the page to show, and drops the copies in each alert, which can be very large.</summary>

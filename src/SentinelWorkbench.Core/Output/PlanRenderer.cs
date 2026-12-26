@@ -40,21 +40,7 @@ public static class PlanRenderer
                 output.AppendLine($"    note: {note}");
             }
 
-            foreach (var field in item.Fields)
-            {
-                if (IsQuery(field))
-                {
-                    output.AppendLine("    query:");
-                    foreach (var line in LineDiff.Between(field.Live ?? "", field.Desired ?? ""))
-                    {
-                        output.AppendLine("      " + Output.Text.Printable(line));
-                    }
-                }
-                else
-                {
-                    output.AppendLine($"    {field.Path}: {Value(field.Live)} -> {Value(field.Desired)}");
-                }
-            }
+            output.Append(Fields(item.Fields));
         }
 
         foreach (var warning in plan.Warnings)
@@ -63,6 +49,28 @@ public static class PlanRenderer
         }
 
         output.AppendLine(Summary(plan));
+        return output.ToString();
+    }
+
+    /// <summary>One line for each setting, and a line-by-line difference for queries.</summary>
+    public static string Fields(IEnumerable<FieldChange> fields)
+    {
+        var output = new StringBuilder();
+        foreach (var field in fields)
+        {
+            if (!IsQuery(field))
+            {
+                output.AppendLine($"    {field.Path}: {Value(field.Live)} -> {Value(field.Desired)}");
+                continue;
+            }
+
+            output.AppendLine("    query:");
+            foreach (var line in LineDiff.Between(field.Live ?? "", field.Desired ?? ""))
+            {
+                output.AppendLine("      " + Output.Text.Printable(line));
+            }
+        }
+
         return output.ToString();
     }
 

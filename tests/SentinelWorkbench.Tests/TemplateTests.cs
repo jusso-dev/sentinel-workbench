@@ -62,7 +62,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
         foreach (var step in steps)
         {
             var result = await RunAsync(step);
-            Assert.True(result.ExitCode == 0, result.Output);
+            Assert.True(result.ExitCode == 0, $"{step.Name}: exit {result.ExitCode}: {result.Output}");
             if (step.Name == "Plan")
             {
                 Assert.Contains("+ let threshold = 25;", result.Output);
@@ -112,7 +112,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
         foreach (var step in steps.Concat(steps.TakeLast(2)))
         {
             var result = await RunAsync(step);
-            Assert.True(result.ExitCode == 0, result.Output);
+            Assert.True(result.ExitCode == 0, $"{step.Name}: exit {result.ExitCode}: {result.Output}");
         }
 
         var thread = Assert.Single(JsonNode.Parse(Read("threads.json"))!["value"]!.AsArray(), t => t.Int("status") == 4);
@@ -127,7 +127,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
         foreach (var step in AzureSteps("azure-devops/sentinel-apply.yml"))
         {
             result = await RunAsync(step);
-            Assert.True(result.ExitCode == 0, result.Output);
+            Assert.True(result.ExitCode == 0, $"{step.Name}: exit {result.ExitCode}: {result.Output}");
         }
 
         Assert.Matches(@"modified +sentinel +Password spray", result.Output);

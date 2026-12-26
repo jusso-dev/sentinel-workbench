@@ -164,6 +164,12 @@ public static partial class RuleRepository
             ? Take("kind") ?? throw new RuleFileException(1, "'kind' is required for Sentinel rules, for example Scheduled.")
             : null;
 
+        body.Remove("metadata", out var metadata);
+        if (metadata is not (null or JsonObject))
+        {
+            throw new RuleFileException(yaml.LineOf("metadata"), "'metadata' must hold 'key: value' pairs.");
+        }
+
         string? queryPath = null;
         if (Take("queryFile") is { } queryFile)
         {
@@ -196,7 +202,7 @@ public static partial class RuleRepository
             EntityTypes.NormaliseCase(body);
         }
 
-        return new RuleDocument(source, id, kind, body) { File = path, QueryFile = queryPath, Yaml = yaml };
+        return new RuleDocument(source, id, kind, body) { File = path, QueryFile = queryPath, Yaml = yaml, Metadata = metadata as JsonObject };
     }
 
     private static string? Combine(string yamlPath, string queryFile)

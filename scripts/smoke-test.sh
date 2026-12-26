@@ -34,6 +34,14 @@ printf 'T | wher x' > bad.kql
 if "$binary" kql validate bad.kql 2> /dev/null; then fail "kql validate accepted a broken query"; fi
 pass "gitops validate and kql validate"
 
+library="$root/tests/SentinelWorkbench.MockTenant/Data/library"
+"$binary" library list --path "$library" > library.txt
+grep -q "4 rules and 2 hunting queries" library.txt || fail "library list"
+"$binary" library import --all --target both --path "$library" > /dev/null || fail "library import"
+"$binary" gitops validate > validated.txt || fail "gitops validate on imported rules"
+grep -q "7 rules checked. 0 errors, 0 warnings." validated.txt || fail "imported rules have findings"
+pass "library list and import"
+
 port="${SMOKE_TEST_PORT:-5178}"
 "$binary" serve --port "$port" > serve.log 2>&1 &
 server=$!

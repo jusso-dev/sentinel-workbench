@@ -28,6 +28,7 @@ For many SOC teams that is a step back in daily work. Analytics rule pages stall
 - **See every rule in one place.** Sentinel analytics rules and Defender custom detections side by side, with rules Microsoft has turned off (`AUTO DISABLED`) at the top.
 - **Triage incidents at full width.** Assign, classify, comment on and close them from a web page on your own machine or from the command line.
 - **Find out why access fails.** `auth doctor` tells you which role or permission is missing, and in which of the two permission systems.
+- **Start from published detections.** Browse [sentinel-detections-au](https://github.com/jusso-dev/sentinel-detections-au), a library mapped to Australian ISM controls and ACSC advisories, and save the ones you want.
 - **Run detections from Git.** Pull live rules into readable YAML and KQL files, see drift on each pull request, and deploy from GitHub Actions or Azure DevOps.
 
 There is no service to sign up for. Your tokens and data only travel between your machine and Microsoft.
@@ -208,6 +209,7 @@ sentinel-workbench serve --open
 | **Rules** | Search and filter all rules, turn them on or off, and view or edit the query |
 | **Incidents** | A full-width queue. Each incident opens as a full page with its alerts and the users, devices and files involved, where you can assign, classify, comment and close |
 | **KQL** | Run queries against Log Analytics or advanced hunting, with history and CSV or JSON export |
+| **Library** | Published detections and hunting queries to try, or save to your Git folder |
 | **Drift** | The differences between your Git folder and the tenant |
 | **Access** | The `auth doctor` checks, and the Entra ID sign-in button |
 
@@ -239,12 +241,47 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident |
 | `kql run "<query>"` | Run a query. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
 | `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them |
+| `library list`, `library show <name>` | Browse published detections and hunting queries |
+| `library import`, `library update` | Save them to your repository, and keep them up to date |
 | `gitops init`, `pull`, `validate`, `plan`, `apply` | Manage detections from Git, described below |
 | `serve` | Start the web workbench |
 
 Exit codes: `0` for success, `1` for a failure, and `2` when `gitops plan --detailed-exitcode` finds changes.
 
 CSV exports put an apostrophe in front of text that starts with `=`, `+`, `-` or `@`. Log data can be written by an attacker, and spreadsheets would run it as a formula.
+
+## Detection library
+
+`library` reads [jusso-dev/sentinel-detections-au](https://github.com/jusso-dev/sentinel-detections-au): detection rules for Sentinel and Defender, and hunting queries, each linked to MITRE ATT&CK techniques, Australian Information Security Manual (ISM) controls and ACSC advisories.
+
+```bash
+sentinel-workbench library list --ism ISM-1621
+sentinel-workbench library show lotl_certutil_remote_download
+sentinel-workbench library import lotl_certutil_remote_download
+sentinel-workbench library import --advisory living-off-the-land --target defender
+sentinel-workbench library update --dry-run
+```
+
+It only ever writes files in your repository. A rule reaches a tenant when you commit it and run `gitops apply`, like any other.
+
+- **Imported rules are off.** Review each one, then set `enabled: true` (Sentinel) or `status: enabled` (Defender) in its file. `--enable` turns on the rules that the library marks as production.
+- **Rules go to Sentinel unless you choose.** Use `--target defender` or `--target both`. A rule deployed to both alerts twice.
+- **Your edits are kept.** `library update` shows what changed in the library and updates files you have not touched. It reports edited files and leaves them alone, unless you add `--overwrite`. It never turns a rule on or off.
+- **Hunting queries are for people to run.** They are saved in `hunting/` and are never deployed. Run one with `kql run --engine hunting --file <file>`, or open it from the Library page.
+- **Details stay with the rule.** ISM controls, advisories, references, the version and the exact commit go in a `metadata` block, which is never sent to a tenant and never shown as drift.
+
+Defender has no place for some entities, such as a process command line. The import lists anything it leaves out.
+
+To use a fixed version, add this to `sentinel-workbench.yaml`, or pass `--ref`:
+
+```yaml
+library:
+  ref: v1.0.0
+```
+
+To work offline, clone the library and pass `--path <folder>`, or set `SENTINEL_WORKBENCH_LIBRARY_PATH`.
+
+The library is downloaded from GitHub without signing in, and nothing about your tenant is sent. Its repository cannot be changed in the config, so a pull request cannot point you at someone else's rules. The content is still checked before it is saved: every rule must pass the same validation as `gitops validate`.
 
 ## Detections in Git
 

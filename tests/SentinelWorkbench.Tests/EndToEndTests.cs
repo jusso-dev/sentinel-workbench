@@ -344,6 +344,25 @@ public sealed class WebServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Library_can_be_browsed_and_saved_from_the_page()
+    {
+        const string Id = "6d4e0e1b-8b6a-4f3d-9c2a-1a0b3c4d5e20";
+        var page = (await Send(HttpMethod.Get, "/api/library")).Body;
+        Assert.Equal(6, page.Arr("items")!.Count);
+        Assert.All(page.Arr("items")!, i => Assert.Empty(i.Arr("local")!));
+
+        var (status, saved) = await Send(HttpMethod.Post, "/api/library/import", $$"""{"id":"{{Id}}","target":"defender"}""");
+        Assert.Equal((HttpStatusCode.OK, "current"), (status, saved.Str("state")));
+        Assert.Contains("status: disabled", _repo.Read(saved.Str("file")!));
+        Assert.Equal(saved.Str("file"), (await Send(HttpMethod.Get, "/api/library")).Body.Arr("items")!.Single(i => i.Str("id") == Id).Arr("local")![0].Str("file"));
+
+        // The library is downloaded once and kept, so browsing does not hit GitHub each time.
+        Assert.Single(_tenant.Calls, c => c.Contains("tar.gz"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Post, "/api/library/import", """{"id":"nope"}""")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(HttpMethod.Get, "/api/library", key: "wrong")).Status);
+    }
+
+    [Fact]
     public async Task Incident_page_gets_one_merged_evidence_list()
     {
         var body = (await Send(HttpMethod.Get, "/api/incidents/4821")).Body;

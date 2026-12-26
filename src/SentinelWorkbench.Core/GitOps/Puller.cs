@@ -48,7 +48,7 @@ public static class Puller
             var file = current?.File ?? NewPath(config.PathFor(document.Source), document, taken);
             if (!dryRun)
             {
-                Write(config.RootDirectory, file, current?.QueryFile, document);
+                Write(config.RootDirectory, file, current?.QueryFile, document with { Metadata = current?.Metadata });
             }
 
             results.Add(new(current is null ? PullOutcome.Created : PullOutcome.Updated, document.Source, document.DisplayName, file,
@@ -70,7 +70,7 @@ public static class Puller
         return Path.Combine(directory, file);
     }
 
-    private static void Write(string root, string file, string? queryFile, RuleDocument document)
+    internal static void Write(string root, string file, string? queryFile, RuleDocument document)
     {
         var yamlPath = Path.Combine(root, file);
         Directory.CreateDirectory(Path.GetDirectoryName(yamlPath)!);
@@ -86,13 +86,13 @@ public static class Puller
         File.WriteAllText(yamlPath, document.ToYaml(queryName));
     }
 
-    private static string NewPath(string folder, RuleDocument document, HashSet<string> taken)
+    internal static string NewPath(string folder, RuleDocument document, HashSet<string> taken)
     {
-        var slug = RuleRepository.Slug(document.DisplayName);
+        var slug = RuleRepository.Slug(document.DisplayName) is { Length: > 0 } name ? name : document.Id;
         for (var i = 1; ; i++)
         {
-            var name = i == 1 ? slug : $"{slug}-{i}";
-            var path = folder.Length == 0 ? name : $"{folder}/{name}";
+            var file = i == 1 ? slug : $"{slug}-{i}";
+            var path = folder.Length == 0 ? file : $"{folder}/{file}";
             if (!taken.Contains(path + ".yaml") && !taken.Contains(path + ".kql"))
             {
                 taken.Add(path + ".yaml");

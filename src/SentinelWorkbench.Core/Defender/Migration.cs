@@ -239,14 +239,17 @@ public static class Migration
     /// Sentinel stores tactics and techniques as two separate lists, so the pairing is only certain when there is one
     /// tactic. With more, the techniques are left out and reported as a gap, because a guess would mislabel alerts.
     /// </summary>
-    private static JsonArray Tactics(JsonObject properties)
+    private static JsonArray Tactics(JsonObject properties) =>
+        properties.Strings("tactics") is var tactics && tactics.Count == 1 ? Tactics(tactics, Techniques(properties), tactics[0]) : Tactics(tactics, [], null);
+
+    /// <param name="owner">The tactic that the techniques belong to.</param>
+    public static JsonArray Tactics(IReadOnlyList<string> tactics, IReadOnlyList<string> techniques, string? owner)
     {
-        var tactics = properties.Strings("tactics");
         var result = new JsonArray();
         foreach (var tactic in tactics)
         {
             var entry = new JsonObject { ["tactic"] = tactic };
-            if (tactics.Count == 1 && Techniques(properties) is { Count: > 0 } techniques)
+            if (tactic == owner && techniques.Count > 0)
             {
                 var list = new JsonArray();
                 foreach (var group in techniques.GroupBy(t => t.Split('.')[0]))

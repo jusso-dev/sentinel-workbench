@@ -18,6 +18,9 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
 
     public string? QueryFile { get; init; }
 
+    /// <summary>Notes for people and for "library update". Never sent to a tenant, and never counted as a difference.</summary>
+    public JsonObject? Metadata { get; init; }
+
     public YamlDocument? Yaml { get; init; }
 
     public string DisplayName => Body.Str("displayName") is { Length: > 0 } name ? name : Id;
@@ -128,6 +131,11 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
         foreach (var name in order.Where(body.ContainsKey).Concat(body.Select(p => p.Key).Except(order).Order(StringComparer.Ordinal)))
         {
             root[name] = body[name]?.DeepClone();
+        }
+
+        if (Metadata is not null)
+        {
+            root["metadata"] = Metadata.DeepClone();
         }
 
         return YamlWriter.Write(root);

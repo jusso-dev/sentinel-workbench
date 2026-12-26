@@ -2,6 +2,14 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.2.0
+
+**Detection library**
+
+- Browse and import detections from [jusso-dev/sentinel-detections-au](https://github.com/jusso-dev/sentinel-detections-au), with `library list`, `show`, `import` and `update`, or the new Library page. It has rules for Sentinel and Defender, and hunting queries, linked to MITRE ATT&CK techniques, ISM controls and ACSC advisories.
+- Imported rules are off until you turn them on, and only files are written. Your own edits are never replaced unless you ask.
+- Rule files can hold a `metadata` block for notes. It is never sent to a tenant.
+
 ## 0.1.0
 
 The first release. It is tested against a mock tenant built from Microsoft's published API reference, and has not yet been proven against live tenants. Start with a non-production workspace and `--dry-run`.

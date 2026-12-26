@@ -28,16 +28,20 @@ public sealed partial record WorkbenchConfig(
     string DefenderPath,
     IReadOnlyList<RuleSource> Sources)
 {
+    /// <summary>Branch, tag or commit of the detection library to use. Null means its main branch.</summary>
+    public string? LibraryReference { get; init; }
+
     public const string FileName = "sentinel-workbench.yaml";
     public const string StableApiVersion = "2025-09-01";
     public const string DefaultPreviewApiVersion = "2025-07-01-preview";
 
     private static readonly Dictionary<string, string[]> KnownKeys = new()
     {
-        [""] = ["tenantId", "workspace", "auth", "gitops"],
+        [""] = ["tenantId", "workspace", "auth", "gitops", "library"],
         ["workspace"] = ["subscriptionId", "resourceGroup", "name", "workspaceId", "apiVersion", "previewApiVersion"],
         ["auth"] = ["mode", "clientId"],
         ["gitops"] = ["sentinelPath", "defenderPath", "sources"],
+        ["library"] = ["ref"],
     };
 
     /// <summary>Uses an explicit path, or searches the current directory and its parents.</summary>
@@ -108,7 +112,10 @@ public sealed partial record WorkbenchConfig(
             Setting("AZURE_CLIENT_ID", "auth", "clientId"),
             RelativePath(document.Str("gitops", "sentinelPath") ?? "detections/sentinel"),
             RelativePath(document.Str("gitops", "defenderPath") ?? "detections/defender"),
-            sources);
+            sources)
+        {
+            LibraryReference = document.Str("library", "ref") is { Length: > 0 } reference ? Library.LibrarySource.CheckReference(reference) : null,
+        };
     }
 
     public string PathFor(RuleSource source) => source == RuleSource.Sentinel ? SentinelPath : DefenderPath;

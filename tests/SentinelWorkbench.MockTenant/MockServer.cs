@@ -25,6 +25,9 @@ public sealed class MockServer : IAsyncDisposable
     /// <summary>ID of a Sentinel rule whose writes are refused, or null to accept every write.</summary>
     public string? RejectWritesTo { get; set; }
 
+    /// <summary>The detection library as GitHub would serve it, by path. Change it to act out a new version.</summary>
+    public Dictionary<string, string> Library { get; } = LibraryArchive.Seed();
+
     /// <summary>App registrations by object ID, and the app IDs that have a service principal.</summary>
     public Dictionary<string, JsonObject> Apps { get; } = [];
 
@@ -175,6 +178,9 @@ public sealed class MockServer : IAsyncDisposable
             ["schema"] = new JsonArray(Column("Timestamp", "DateTime"), Column("DeviceName", "String"), Column("FileName", "String")),
             ["results"] = new JsonArray(new JsonObject { ["timestamp"] = "2026-12-26T01:15:00Z", ["deviceName"] = "ws-042", ["fileName"] = "powershell.exe" }),
         }));
+
+        _app.MapGet("/jusso-dev/sentinel-detections-au/tar.gz/{**reference}", (string reference) =>
+            reference is "main" or "v1.0.0" ? Results.Bytes(LibraryArchive.Pack(Library), "application/x-gzip") : Results.Text("404: Not Found", statusCode: 404));
 
         _app.MapGet("/v1.0/applications", (HttpRequest request) => Json(List([.. Filter(Apps.Values, request)])));
         _app.MapPost("/v1.0/applications", async (HttpRequest request) =>

@@ -110,7 +110,7 @@ function select(options, value, onchange, label) {
 const field = (label, control, cls) => h("label", { class: cls }, label, control);
 
 // Keeps a list page's filters in the address, so a refresh or the back button returns to the same view.
-const lists = { rules: "#/rules", incidents: "#/incidents" };
+const lists = { rules: "#/rules", incidents: "#/incidents", library: "#/library" };
 
 function readFilters(defaults) {
   const query = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -615,6 +615,122 @@ function toCsv(result, show) {
   return [result.columns.map(c => cell(c.name)), ...result.rows.map(r => r.map(cell))].map(r => r.join(",")).join("\r\n") + "\r\n";
 }
 
+/* ---------- library ---------- */
+
+const libraryDefaults = { q: "", kind: "", severity: "", runs: "" };
+let library = null;
+
+const runsIn = item => item.kind === "hunting" ? (item.engine === "logs" ? "Log Analytics" : "Advanced hunting") : item.targets.map(t => t === "sentinel" ? "Sentinel" : "Defender").join(", ");
+// "Update available" and "Edited" need a decision. A file that matches the library does not.
+const localState = files => files.some(f => f.state === "update") ? "Update available" : files.some(f => f.state === "edited") ? "Edited" : files.length ? "Saved" : "";
+
+async function loadLibrary(refresh) {
+  if (!library || refresh) library = await api("/library" + (refresh ? "?refresh=true" : ""));
+  return library;
+}
+
+async function libraryView() {
+  const filters = readFilters(libraryDefaults);
+  const body = h("div");
+  const count = h("span", { class: "count" });
+  const refresh = h("button", { type: "button", onclick: () => load(true) }, "Refresh");
+  const search = h("input", { type: "search", value: filters.q, title: "Press / to search", "data-search": true, oninput: () => { filters.q = search.value; draw(); } });
+  const pick = (key, options) => filterSelect(filters, key, options, draw);
+  render(main, h("div", { class: "head" }, h("h1", {}, "Library"), count, h("span", { class: "grow" }), refresh),
+    h("div", { class: "tools" },
+      field("Search name, technique, ISM control, advisory or query", search, "search"),
+      field("Kind", pick("kind", [["", "Any"], ["rule", "Rules"], ["hunting", "Hunting queries"]])),
+      field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
+      field("Runs in", pick("runs", [["", "Any"], ["sentinel", "Sentinel"], ["defender", "Defender"]]))),
+    body);
+
+  async function load(force) {
+    if (!library || force) {
+      if (body.querySelector("table")) body.setAttribute("aria-busy", "true"); else render(body, ghost("the library"));
+      refresh.disabled = true;
+      try { await loadLibrary(force); }
+      catch (error) { render(body, problem(error)); return; }
+      finally { refresh.disabled = false; body.removeAttribute("aria-busy"); }
+    }
+    draw();
+  }
+
+  function draw() {
+    if (!body.isConnected) return;
+    writeFilters("library", filters, libraryDefaults);
+    if (!library) return;
+    const text = filters.q.trim().toLowerCase();
+    const inTarget = item => item.kind === "rule" ? item.targets.includes(filters.runs) : (item.engine === "logs" ? "sentinel" : "defender") === filters.runs;
+    const shown = library.items.filter(i =>
+      (!filters.kind || i.kind === filters.kind) && (!filters.severity || i.severity === filters.severity) && (!filters.runs || inTarget(i)) &&
+      (!text || [i.name, i.description, i.query, i.file, ...i.techniques, ...i.tactics, ...i.ismControls, ...i.advisories].some(v => v && v.toLowerCase().includes(text))));
+    count.textContent = shown.length === library.items.length ? `${shown.length} from ${library.name}` : `${shown.length} of ${library.items.length} from ${library.name}`;
+    render(body,
+      library.problems.map(p => h("div", { class: "note warning" }, h("p", {}, p))),
+      shown.length === 0 ? h("p", { class: "empty" }, "Nothing in the library matches these filters.")
+        : capped(shown, 200, part => h("div", { class: "table list" }, h("table", {},
+            h("thead", {}, h("tr", {}, ["Severity", "Name", "Kind", "Runs in", "Status", "This repository", ""].map((t, i) => h("th", { class: i > 1 && i < 5 && "more" }, t)))),
+            h("tbody", {}, part.map(i => openRow(`#/library/${i.id}`,
+              h("td", { class: "tight" }, i.severity ? severity(i.severity) : ""),
+              h("td", { class: "name" }, h("a", { href: `#/library/${i.id}` }, i.name)),
+              h("td", { class: "more" }, i.kind === "hunting" ? "Hunting query" : "Rule"),
+              h("td", { class: "more" }, runsIn(i)),
+              h("td", { class: "more" }, i.status && i.status !== "production" ? words(i.status) : ""),
+              h("td", { class: "tight" }, localState(i.local)))))))));
+  }
+
+  await load(false);
+}
+
+async function libraryItemView(id) {
+  const mine = visit;
+  if (!library) render(main, back("library", "Library"), ghost("the detection", 5));
+  try { await loadLibrary(false); }
+  catch (error) { if (mine === visit) render(main, back("library", "Library"), problem(error)); return; }
+  if (mine !== visit) return;
+  const item = library.items.find(i => i.id === id);
+  if (!item) { render(main, back("library", "Library"), h("p", { class: "empty" }, "This is not in the library any more.")); return; }
+  const messages = h("div");
+  const code = h("code");
+  highlight(code, item.query);
+  const where = { sentinel: "Sentinel", defender: "Defender" };
+
+  // A file that was edited here has no button, because replacing it would lose that work.
+  const saveButton = (target, main) => {
+    const file = item.local.find(f => (f.target || null) === target);
+    if (file && file.state !== "update") return null;
+    const label = file ? `Update ${where[target] || "saved"} file` : target ? `Save for ${where[target]}` : "Save to repository";
+    const button = h("button", { type: "button", class: main && "primary" }, label);
+    button.addEventListener("click", () => busy(button, async () => {
+      const saved = await api("/library/import", { method: "POST", body: { id: item.id, target } });
+      item.local = [...item.local.filter(f => (f.target || null) !== target), saved];
+      if (mine === visit) draw();
+      toast(target && !file ? `Saved ${saved.file}. The rule is off until you turn it on in that file.` : `Saved ${saved.file}.`);
+    }));
+    return button;
+  };
+  const test = main => h("button", { type: "button", class: main && "primary", onclick: () => { pending = { query: item.query, engine: item.engine }; location.hash = "#/kql"; } }, "Open in KQL");
+
+  function draw() {
+    const links = item.references.map(safeLink).filter(Boolean);
+    render(main, back("library", "Library"),
+      h("div", { class: "head" }, h("h1", {}, item.name), h("span", { class: "grow" }),
+        item.kind === "hunting" ? [saveButton(null, false), test(true)] : [test(false), item.targets.toReversed().map(t => saveButton(t, t === item.targets[0]))]),
+      messages,
+      h("dl", { class: "facts" },
+        item.severity && fact("Severity", severity(item.severity)), item.status && fact("Status", words(item.status)), fact("Runs in", runsIn(item)),
+        fact("Tactics", item.tactics.map(t => t.replace(/([a-z])([A-Z])/g, "$1 $2")).join(", ")), fact("Techniques", item.techniques.join(", ")), fact("ISM controls", item.ismControls.join(", ")),
+        item.advisories.length > 0 && fact("Advisories", item.advisories.join(", "))),
+      h("p", { class: "text" }, item.description),
+      item.local.length > 0 && [h("h2", {}, "In this repository"), item.local.map(f => h("p", {}, h("code", {}, f.file), f.state === "update" ? " has an update available." : f.state === "edited" ? `. ${f.note}` : ""))],
+      h("h2", {}, "Query"), h("pre", { class: "block", tabindex: "0" }, code),
+      item.falsePositives.length > 0 && [h("h2", {}, "False positives"), h("ul", {}, item.falsePositives.map(f => h("li", {}, f)))],
+      links.length > 0 && [h("h2", {}, "References"), h("ul", {}, links.map(l => h("li", {}, h("a", { href: l, target: "_blank", rel: "noopener noreferrer" }, l))))]);
+  }
+
+  draw();
+}
+
 /* ---------- drift ---------- */
 
 const changeText = {
@@ -725,7 +841,8 @@ function route() {
   window.scrollTo(0, 0);
   if (page === "rules" && a && b) return ruleView(a, b);
   if (page === "incidents" && a) return incidentView(a);
-  const views = { incidents: incidentsView, kql: kqlView, drift: driftView, access: accessView };
+  if (page === "library" && a) return libraryItemView(a);
+  const views = { incidents: incidentsView, kql: kqlView, library: libraryView, drift: driftView, access: accessView };
   return (views[page] || rulesView)();
 }
 

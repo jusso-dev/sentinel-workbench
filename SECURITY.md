@@ -44,6 +44,7 @@ Problems in Microsoft's own services belong with the [Microsoft Security Respons
 | Saved sign-in | `auth login` saves a refresh token in `session.json`. On macOS and Linux only your user can read it |
 | Certificates | Checked against the system's trusted roots. There is no option to turn this off |
 | Web workbench | Listens on `127.0.0.1` only. Every API request needs a random key made for that session, and unexpected `Host` headers are refused |
+| Detection library | Downloaded over HTTPS from one fixed GitHub repository, without sending credentials. It is read under size limits, only plain files in two folders are used, and file names on disk never come from the download. Imported rules are off and carry no response actions |
 | Pipelines | The templates sign in with OIDC or workload identity federation, so no secrets are stored. They check the program's SHA-256 checksum before running it |
 | Deleting rules | Off unless you add `--prune`, and it stops at 10 rules unless you raise the limit |
 

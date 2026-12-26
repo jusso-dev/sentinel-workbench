@@ -7,6 +7,7 @@ using SentinelWorkbench.GitOps;
 using SentinelWorkbench.Http;
 using SentinelWorkbench.Incidents;
 using SentinelWorkbench.Kql;
+using SentinelWorkbench.Library;
 using SentinelWorkbench.Sentinel;
 
 namespace SentinelWorkbench.Cli;
@@ -67,6 +68,22 @@ public sealed record CliHost(
     }
 }
 
+/// <summary>Reads the detection library with this invocation's connection settings.</summary>
+/// <param name="localPath">A clone to use instead of GitHub, from SENTINEL_WORKBENCH_LIBRARY_PATH.</param>
+public sealed class LibraryReader(HttpClient http, Endpoints endpoints, IProcessRunner processes, string? configured, string? localPath)
+{
+    public const string PathVariable = "SENTINEL_WORKBENCH_LIBRARY_PATH";
+
+    /// <summary>An option on the command line wins over the environment, and the environment wins over the config file.</summary>
+    public Task<LibrarySnapshot> LoadAsync(string? path, string? reference, CancellationToken cancellationToken)
+    {
+        path ??= reference is null ? localPath : null;
+        return path is { Length: > 0 }
+            ? LibrarySource.ReadFolderAsync(processes, path, cancellationToken)
+            : LibrarySource.DownloadAsync(http, endpoints, reference ?? configured ?? LibrarySource.DefaultReference, cancellationToken);
+    }
+}
+
 /// <summary>The API clients for one invocation, built from the config file and environment.</summary>
 public sealed class Workbench
 {
@@ -86,6 +103,7 @@ public sealed class Workbench
         Incidents = new IncidentClient(Api, host.Time);
         Kql = new KqlClient(Api, Sentinel.GetWorkspaceIdAsync);
         Doctor = new Doctor(Api, config);
+        Library = new LibraryReader(http, endpoints, host.Processes, config.LibraryReference, host.Env(LibraryReader.PathVariable));
     }
 
     public WorkbenchConfig Config { get; }
@@ -123,6 +141,8 @@ public sealed class Workbench
     public KqlClient Kql { get; }
 
     public Doctor Doctor { get; }
+
+    public LibraryReader Library { get; }
 
     public async Task<(Plan Plan, RuleSet Desired)> PlanAsync(CliHost host, string? baseRef, IReadOnlyList<RuleSource>? sources, CancellationToken cancellationToken)
     {

@@ -12,6 +12,9 @@ public enum ApiResource
 /// <summary>The only hosts this tool ever sends a token to.</summary>
 public sealed record Endpoints(Uri Arm, Uri Graph, Uri LogAnalytics, Uri Login)
 {
+    /// <summary>Where GitHub serves repository archives. Nothing secret is ever sent there.</summary>
+    public Uri Content { get; init; } = new("https://codeload.github.com");
+
     public const string TestEndpointVariable = "SENTINEL_WORKBENCH_TEST_ENDPOINT";
 
     public static readonly Endpoints Public = new(
@@ -46,6 +49,6 @@ public sealed record Endpoints(Uri Arm, Uri Graph, Uri LogAnalytics, Uri Login)
             throw new WorkbenchException($"{TestEndpointVariable} must be a loopback URL such as http://127.0.0.1:5999.");
         }
 
-        return new Endpoints(uri, uri, uri, uri);
+        return new Endpoints(uri, uri, uri, uri) { Content = uri };
     }
 }
