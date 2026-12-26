@@ -320,9 +320,127 @@ public static partial class RuleValidator
             }
         }
 
-        if (DetectionRule.ActionsIn(c.Body) is { Count: > 0 } actions)
+        AlertText(c, template, analysis);
+        EventColumns(c, analysis);
+        AutomatedActions(c, analysis);
+    }
+
+    /// <summary>Limits from https://learn.microsoft.com/defender-xdr/custom-detection-rules.</summary>
+    private static void AlertText(Context c, JsonObject? template, KqlAnalysis? analysis)
+    {
+        foreach (var key in new[] { "title", "description" })
         {
-            c.Warn("detectionAction/automatedActions", $"This rule acts without an analyst: {string.Join(", ", actions)}.");
+            var path = $"detectionAction/alertTemplate/{key}";
+            var columns = Placeholder().Matches(template.Str(key) ?? "").Select(m => m.Groups[1].Value.Trim()).Distinct().ToList();
+            if (columns.Count > 3)
+            {
+                c.Error(path, $"The alert {key} uses {columns.Count} columns. Defender allows 3.");
+            }
+
+            foreach (var column in columns)
+            {
+                c.Column(path, column, $"the alert {key}", analysis);
+            }
+        }
+
+        var details = template.Obj("customDetails") ?? [];
+        if (details.Count > 20)
+        {
+            c.Error("detectionAction/alertTemplate/customDetails", $"There are {details.Count} custom details. Defender allows 20.");
+        }
+
+        foreach (var (name, column) in details)
+        {
+            c.Column($"detectionAction/alertTemplate/customDetails/{name}", column.Str(), $"custom detail '{name}'", analysis);
+        }
+    }
+
+    /// <summary>Without these an alert still fires, but Defender cannot tie it to the event, so these are warnings.</summary>
+    private static void EventColumns(Context c, KqlAnalysis? analysis)
+    {
+        if (analysis?.Columns is not { } columns)
+        {
+            return;
+        }
+
+        var missing = new List<string>();
+        if (!columns.Names.Overlaps(["Timestamp", "TimeGenerated"]))
+        {
+            missing.Add("Timestamp");
+        }
+
+        if (analysis.Words.Overlaps(KqlTables.Defender.Except(KqlTables.WithoutReportId)) && !columns.Names.Contains("ReportId"))
+        {
+            missing.Add("ReportId");
+        }
+
+        if (analysis.Words.Any(w => w.StartsWith("Device", StringComparison.Ordinal) && KqlTables.Defender.Contains(w)) && !columns.Names.Contains("DeviceId"))
+        {
+            missing.Add("DeviceId");
+        }
+
+        if (missing.Count > 0)
+        {
+            var names = missing.Count == 1 ? missing[0] : $"{string.Join(", ", missing[..^1])} or {missing[^1]}";
+            c.QueryIssue(new(false, 1, 1, $"The query does not return {names}. Microsoft recommends returning {(missing.Count == 1 ? "it" : "them")}, so that alerts link to the original event and the right device group."));
+        }
+    }
+
+    /// <summary>Property names from https://learn.microsoft.com/graph/api/resources/security-automatedactionset.</summary>
+    private static readonly Dictionary<string, string[]> ActionColumns = new()
+    {
+        ["allowFiles"] = [],
+        ["blockFiles"] = [],
+        ["collectInvestigationPackages"] = ["deviceIdColumn"],
+        ["disableUsers"] = ["accountSidColumn"],
+        ["forceUserPasswordResets"] = ["accountSidColumn"],
+        ["hardDeleteEmails"] = ["networkMessageIdColumn", "recipientColumn"],
+        ["initiateInvestigations"] = ["deviceIdColumn"],
+        ["isolateDevices"] = ["deviceIdColumn"],
+        ["markUsersAsCompromised"] = ["accountObjectIdColumn"],
+        ["moveEmailsToDeletedItems"] = ["networkMessageIdColumn", "recipientColumn"],
+        ["moveEmailsToInbox"] = ["networkMessageIdColumn", "recipientColumn"],
+        ["moveEmailsToJunk"] = ["networkMessageIdColumn", "recipientColumn"],
+        ["restrictAppExecutions"] = ["deviceIdColumn"],
+        ["runAntivirusScans"] = ["deviceIdColumn"],
+        ["softDeleteEmails"] = ["networkMessageIdColumn", "recipientColumn"],
+        ["stopAndQuarantineFiles"] = ["deviceIdColumn", "sha1Column"],
+    };
+
+    /// <summary>An action finds its target through a query column. If that column is missing, the response never happens.</summary>
+    private static void AutomatedActions(Context c, KqlAnalysis? analysis)
+    {
+        const string Path = "detectionAction/automatedActions";
+        if (DetectionRule.ActionsIn(c.Body) is not { Count: > 0 } actions)
+        {
+            return;
+        }
+
+        c.Warn(Path, $"This rule acts without an analyst: {string.Join(", ", actions)}.");
+        foreach (var action in actions)
+        {
+            if (!ActionColumns.TryGetValue(action, out var required))
+            {
+                c.Warn($"{Path}/{action}", $"'{action}' is not an action this version knows. Check the spelling. Known actions: {string.Join(", ", ActionColumns.Keys)}.");
+            }
+
+            foreach (var item in (c.Body.Arr("detectionAction", "automatedActions", action) ?? []).OfType<JsonObject>())
+            {
+                foreach (var name in (required ?? []).Where(n => item.Str(n) is null))
+                {
+                    c.Error($"{Path}/{action}", $"'{action}' needs '{name}', the query column that says what to act on.");
+                }
+
+                if (action is "allowFiles" or "blockFiles" && item.Str("sha1Column") is null && item.Str("sha256Column") is null)
+                {
+                    c.Error($"{Path}/{action}", $"'{action}' needs 'sha1Column' or 'sha256Column', the query column that says what to act on.");
+                }
+
+                foreach (var (name, column) in item.Where(p => p.Key.EndsWith("Column", StringComparison.Ordinal) && p.Value is not null))
+                {
+                    c.Column($"{Path}/{action}", column.Str(), $"'{action}.{name}'", analysis);
+                }
+            }
         }
     }
 

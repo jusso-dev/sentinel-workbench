@@ -223,6 +223,83 @@ public sealed class RepositoryTests
     }
 }
 
+public sealed class DetectionValidationTests
+{
+    private const string Query = "DeviceProcessEvents | project Timestamp, ReportId, DeviceId, AccountSid, SHA1";
+
+    private static IReadOnlyList<Finding> Check(string query = Query, string? template = null, string? actions = null)
+    {
+        var rule = Make.Detection();
+        rule["queryCondition"]!["queryText"] = query;
+        foreach (var (key, value) in JsonNode.Parse(template ?? "{}")!.AsObject())
+        {
+            rule["detectionAction"]!["alertTemplate"]![key] = value?.DeepClone();
+        }
+
+        if (actions is not null)
+        {
+            rule["detectionAction"]!["automatedActions"] = JsonNode.Parse(actions);
+        }
+
+        return RuleValidator.Validate(Make.Live(rule).Document);
+    }
+
+    [Fact]
+    public void Complete_detection_has_no_findings_beyond_the_reminder_that_it_acts()
+    {
+        Assert.Empty(Check(template: """{"title":"Seen on {{DeviceId}}","customDetails":{"Hash":"SHA1"}}"""));
+        var finding = Assert.Single(Check(actions: """{"isolateDevices":[{"deviceIdColumn":"DeviceId","isolationType":"full"}],"disableUsers":[{"accountSidColumn":"AccountSid"}]}"""));
+        Assert.False(finding.IsError);
+        Assert.Contains("acts without an analyst: disableUsers, isolateDevices", finding.Message);
+    }
+
+    [Theory]
+    [InlineData("""{"title":"On {{DeviceName}}"}""", "does not return column 'DeviceName', which the alert title needs")]
+    [InlineData("""{"description":"By {{AccountName}}"}""", "does not return column 'AccountName', which the alert description needs")]
+    [InlineData("""{"title":"{{Timestamp}} {{DeviceId}} {{SHA1}} {{AccountSid}}"}""", "uses 4 columns. Defender allows 3")]
+    [InlineData("""{"customDetails":{"User":"AccountName"}}""", "does not return column 'AccountName', which custom detail 'User' needs")]
+    public void Alert_text_and_details_must_use_columns_the_query_returns(string template, string message) =>
+        Assert.Contains(message, Assert.Single(Check(template: template), f => f.IsError).Message);
+
+    [Fact]
+    public void Custom_details_are_limited_to_twenty()
+    {
+        string Details(int count) => new JsonObject { ["customDetails"] = new JsonObject(Enumerable.Range(0, count).Select(i => KeyValuePair.Create($"k{i}", (JsonNode?)"SHA1"))) }.ToText();
+        Assert.Empty(Check(template: Details(20)));
+        Assert.Contains("Defender allows 20", Assert.Single(Check(template: Details(21))).Message);
+    }
+
+    [Theory]
+    [InlineData("""{"isolateDevices":[{"deviceIdColumn":"MachineId"}]}""", "does not return column 'MachineId', which 'isolateDevices.deviceIdColumn' needs")]
+    [InlineData("""{"isolateDevices":[{"isolationType":"full"}]}""", "'isolateDevices' needs 'deviceIdColumn'")]
+    [InlineData("""{"blockFiles":[{"deviceGroupNames":["All"]}]}""", "'blockFiles' needs 'sha1Column' or 'sha256Column'")]
+    [InlineData("""{"softDeleteEmails":[{"networkMessageIdColumn":"ReportId"}]}""", "'softDeleteEmails' needs 'recipientColumn'")]
+    public void Response_action_without_a_target_is_an_error(string actions, string message) =>
+        Assert.Contains(message, Assert.Single(Check(actions: actions), f => f.IsError).Message);
+
+    [Fact]
+    public void Unknown_action_is_a_warning_because_microsoft_may_add_more()
+    {
+        var findings = Check(actions: """{"isolateDevice":[{"deviceIdColumn":"DeviceId"}]}""");
+        Assert.DoesNotContain(findings, f => f.IsError);
+        Assert.Contains(findings, f => f.Message.StartsWith("'isolateDevice' is not an action this version knows"));
+    }
+
+    [Theory]
+    [InlineData("DeviceEvents | summarize N = count() by DeviceName", "Timestamp, ReportId or DeviceId")]
+    [InlineData("EmailEvents | project Timestamp, Subject", "ReportId")]
+    [InlineData("SigninLogs | project UserPrincipalName", "Timestamp")]
+    [InlineData("AlertInfo | project Timestamp, AlertId", null)]
+    [InlineData("SigninLogs | project TimeGenerated, UserPrincipalName", null)]
+    [InlineData("DeviceEvents | where ActionType == 'x'", null)]
+    public void Missing_event_columns_are_a_warning(string query, string? missing)
+    {
+        var findings = Check(query);
+        Assert.DoesNotContain(findings, f => f.IsError);
+        Assert.Equal(missing is null ? [] : new[] { $"does not return {missing}. " }, findings.Select(f => f.Message[(f.Message.IndexOf("does not", StringComparison.Ordinal))..(f.Message.IndexOf(". ", StringComparison.Ordinal) + 2)]));
+    }
+}
+
 public sealed class PlannerTests
 {
     [Fact]

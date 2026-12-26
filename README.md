@@ -48,7 +48,8 @@ Known gaps in Defender custom detections, from [Microsoft's comparison page](htt
 
 - They do not appear on the MITRE ATT&CK coverage page.
 - Sentinel automation rules with incident or alert triggers do not run for them.
-- They have no suppression, no custom alert grouping and no way to create an alert without an incident.
+- They have no suppression and no way to create an alert without an incident.
+- Alert grouping is [in preview](https://learn.microsoft.com/defender-xdr/custom-detection-rules#alert-grouping-preview) and can only be set in the Defender portal, because Graph v1.0 has no setting for it.
 - Graph v1.0 has no lookback setting. Queries over Defender XDR tables get a fixed lookback based on their frequency.
 
 Two more limits to know about:

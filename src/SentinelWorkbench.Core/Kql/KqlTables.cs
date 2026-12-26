@@ -13,6 +13,9 @@ public static class KqlTables
         "IdentityLogonEvents", "IdentityQueryEvents", "UrlClickEvents",
     ];
 
+    /// <summary>Defender tables that describe alerts, behaviours or assets instead of single events, so they have no ReportId.</summary>
+    public static readonly HashSet<string> WithoutReportId = ["AlertEvidence", "AlertInfo", "BehaviorEntities", "BehaviorInfo", "ExposureGraphEdges", "ExposureGraphNodes"];
+
     /// <summary>Tables a custom detection can watch continuously.</summary>
     public static readonly HashSet<string> Continuous =
     [

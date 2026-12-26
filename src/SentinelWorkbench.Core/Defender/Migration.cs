@@ -137,7 +137,7 @@ public static class Migration
 
         if (properties.Bool("incidentConfiguration", "groupingConfiguration", "enabled") == true)
         {
-            Add(GapLevel.Info, "Alert grouping", "The Defender correlation engine decides grouping. Custom grouping settings do not carry over.");
+            Add(GapLevel.Info, "Alert grouping", "Grouping settings do not carry over. Defender groups alerts itself. Custom detections have their own alert grouping in preview, which can only be set in the Defender portal.");
         }
 
         if (properties.Str("eventGroupingSettings", "aggregationKind") == "AlertPerResult")
