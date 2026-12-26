@@ -311,6 +311,15 @@ public static partial class RuleValidator
             }
         }
 
+        // A warning and not an error, because a rule pulled from the tenant may already be stored this way.
+        foreach (var technique in (template.Arr("tactics") ?? []).SelectMany(t => t.Arr("techniques") ?? []).Select(t => t.Str("technique")))
+        {
+            if (technique?.Split('.') is [var parent, _])
+            {
+                c.Warn("detectionAction/alertTemplate/tactics", $"'{technique}' is a sub-technique. List it in 'subTechniques' under 'technique: {parent}'.");
+            }
+        }
+
         if (DetectionRule.ActionsIn(c.Body) is { Count: > 0 } actions)
         {
             c.Warn("detectionAction/automatedActions", $"This rule acts without an analyst: {string.Join(", ", actions)}.");

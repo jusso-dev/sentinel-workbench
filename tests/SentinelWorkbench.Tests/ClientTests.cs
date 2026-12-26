@@ -198,6 +198,46 @@ public sealed class MigrationTests
         Assert.DoesNotContain(RuleValidator.Validate(document), f => f.IsError);
     }
 
+    [Fact]
+    public void Sub_techniques_go_under_their_technique()
+    {
+        // T1110 is listed by both, and T1078.004 arrives without its parent, as published rules do.
+        var rule = Make.Scheduled().With("techniques", new JsonArray("T1110")).With("subTechniques", new JsonArray("T1110.003", "T1110.001", "T1078.004"));
+
+        var document = Migration.Scaffold(new AlertRule(rule));
+
+        Assert.Equal("""[{"tactic":"Persistence","techniques":[{"technique":"T1110","subTechniques":["T1110.003","T1110.001"]},{"technique":"T1078","subTechniques":["T1078.004"]}]}]""",
+            document.Body.Arr("detectionAction", "alertTemplate", "tactics").ToText());
+        Assert.Empty(RuleValidator.Validate(document));
+        Assert.DoesNotContain(Assess(rule).Gaps, g => g.Title == "MITRE techniques");
+    }
+
+    [Theory]
+    [InlineData("InitialAccess,CredentialAccess", "Add each one under InitialAccess or CredentialAccess.")]
+    [InlineData("", "Add a tactic")]
+    public void Techniques_that_cannot_be_paired_are_reported_and_never_guessed(string tactics, string advice)
+    {
+        var rule = Make.Scheduled().With("tactics", tactics.Split(',', StringSplitOptions.RemoveEmptyEntries).ToJsonArray()).With("techniques", new JsonArray("T1078")).With("subTechniques", new JsonArray("T1110.003"));
+
+        var result = Assess(rule);
+
+        var gap = Assert.Single(result.Gaps, g => g.Title == "MITRE techniques");
+        Assert.Equal(("needs changes", GapLevel.Manual), (result.Verdict, gap.Level));
+        Assert.Contains("T1078, T1110.003 are left out", gap.Detail);
+        Assert.EndsWith(advice, gap.Detail.Replace("Add a tactic, then add them under it.", "Add a tactic"));
+        Assert.DoesNotContain("T1078", Migration.Scaffold(new AlertRule(rule)).Body.ToText());
+    }
+
+    [Fact]
+    public void Sub_technique_in_the_wrong_place_is_a_warning()
+    {
+        var detection = Make.Detection();
+        detection["detectionAction"]!["alertTemplate"]!["tactics"] = JsonNode.Parse("""[{"tactic":"Execution","techniques":[{"technique":"T1059.001"}]}]""");
+        var finding = Assert.Single(RuleValidator.Validate(Make.Live(detection).Document));
+        Assert.False(finding.IsError);
+        Assert.Contains("under 'technique: T1059'", finding.Message);
+    }
+
     [Theory]
     [InlineData("SigninLogs | project TimeGenerated", "PT0S")]
     [InlineData("SigninLogs | join AuditLogs on Id", "PT1H")]

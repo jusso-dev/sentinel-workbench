@@ -34,7 +34,8 @@
             "tactic": "Execution",
             "techniques": [
               {
-                "technique": "T1059.001"
+                "technique": "T1059",
+                "subTechniques": ["T1059.001"]
               }
             ]
           }
@@ -84,7 +85,8 @@
             "tactic": "Execution",
             "techniques": [
               {
-                "technique": "T1059.001"
+                "technique": "T1059",
+                "subTechniques": ["T1059.001"]
               }
             ]
           }
@@ -126,7 +128,8 @@
             "tactic": "Execution",
             "techniques": [
               {
-                "technique": "T1059.001"
+                "technique": "T1059",
+                "subTechniques": ["T1059.001"]
               }
             ]
           }

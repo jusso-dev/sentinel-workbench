@@ -123,6 +123,13 @@ public static class Migration
             }
         }
 
+        var tactics = properties.Strings("tactics");
+        if (tactics.Count != 1 && Techniques(properties) is { Count: > 0 } techniques)
+        {
+            Add(GapLevel.Manual, "MITRE techniques", $"{string.Join(", ", techniques)} {(techniques.Count == 1 ? "is" : "are")} left out. Custom detections list techniques under a tactic, and Sentinel does not record which belongs to which. " +
+                (tactics.Count == 0 ? "Add a tactic, then add them under it." : $"Add each one under {string.Join(" or ", tactics)}."));
+        }
+
         if (analysis.Columns is { IsExact: true } columns && !columns.Names.Overlaps(["Timestamp", "TimeGenerated"]))
         {
             Add(GapLevel.Info, "No event time column", "Return Timestamp or TimeGenerated. Without one, Defender uses the lookback window as the alert's event time.");
@@ -228,21 +235,29 @@ public static class Migration
         return $"For Defender XDR tables it is fixed at {fixedLookback} when running every {frequency}.";
     }
 
-    /// <summary>Sentinel stores tactics and techniques as two separate lists, so the pairing between them is not known.</summary>
+    /// <summary>
+    /// Sentinel stores tactics and techniques as two separate lists, so the pairing is only certain when there is one
+    /// tactic. With more, the techniques are left out and reported as a gap, because a guess would mislabel alerts.
+    /// </summary>
     private static JsonArray Tactics(JsonObject properties)
     {
         var tactics = properties.Strings("tactics");
-        var techniques = properties.Strings("techniques").Concat(properties.Strings("subTechniques")).Distinct().ToList();
         var result = new JsonArray();
         foreach (var tactic in tactics)
         {
             var entry = new JsonObject { ["tactic"] = tactic };
-            if (tactics.Count == 1 && techniques.Count > 0)
+            if (tactics.Count == 1 && Techniques(properties) is { Count: > 0 } techniques)
             {
                 var list = new JsonArray();
-                foreach (var technique in techniques)
+                foreach (var group in techniques.GroupBy(t => t.Split('.')[0]))
                 {
-                    list.Add((JsonNode)new JsonObject { ["technique"] = technique });
+                    var technique = new JsonObject { ["technique"] = group.Key };
+                    if (group.Where(t => t.Contains('.')).ToList() is { Count: > 0 } subTechniques)
+                    {
+                        technique["subTechniques"] = subTechniques.ToJsonArray();
+                    }
+
+                    list.Add((JsonNode)technique);
                 }
 
                 entry["techniques"] = list;
@@ -253,6 +268,9 @@ public static class Migration
 
         return result;
     }
+
+    private static List<string> Techniques(JsonObject properties) =>
+        [.. properties.Strings("techniques").Concat(properties.Strings("subTechniques")).Distinct()];
 
     private static JsonObject Entities(JsonObject properties)
     {
