@@ -1,4 +1,6 @@
 using System.CommandLine;
+using System.Net;
+using System.Net.Sockets;
 using SentinelWorkbench.Cli.Web;
 using SentinelWorkbench.Common;
 
@@ -13,14 +15,20 @@ internal static class ServeCommand
         var command = new Command("serve", "Run the web workbench on this machine only.") { port, open };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            await using var server = new WebServer(context.Host, context.Open(parse), parse.GetValue(port));
+            var number = parse.GetValue(port);
+            if (number is < 0 or > IPEndPoint.MaxPort)
+            {
+                throw new WorkbenchException($"The port must be between 0 and {IPEndPoint.MaxPort}. With 0, a free one is picked.");
+            }
+
+            await using var server = new WebServer(context.Host, context.Open(parse), number);
             try
             {
                 await server.StartAsync(cancellationToken);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or SocketException)
             {
-                throw new WorkbenchException($"Could not listen on port {parse.GetValue(port)}: {ex.Message} Try another with --port.", ex);
+                throw ListenFailure(number, ex);
             }
 
             context.Host.Out.WriteLine($"Sentinel Workbench is running at {server.SignInUrl}");
@@ -36,4 +44,11 @@ internal static class ServeCommand
         });
         return command;
     }
+
+    internal static WorkbenchException ListenFailure(int port, Exception ex) => new(
+        $"Could not listen on port {port}: " + (ex is SocketException { SocketErrorCode: SocketError.AccessDenied }
+            // Hyper-V, WSL and Docker reserve ranges on Windows that can include any port, even the default one.
+            ? "the system does not allow it. Low ports often need administrator rights, and Windows can reserve others for itself."
+            : ex.Message),
+        ex, "Choose another with --port, or use --port 0 to have a free one picked.");
 }

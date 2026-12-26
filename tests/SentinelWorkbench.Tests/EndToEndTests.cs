@@ -338,6 +338,61 @@ public sealed class RuleFileTests : IDisposable
     }
 }
 
+/// <summary>Whatever goes wrong, a command ends with a message and not with a crash.</summary>
+public sealed class FailureTests
+{
+    [Fact]
+    public async Task Fault_in_the_program_ends_with_what_to_report()
+    {
+        using var repo = new TempRepo("tenantId: contoso.example\nworkspace:\n  subscriptionId: sub\n  resourceGroup: rg\n  name: ws\n");
+        var http = new FakeHttp(_ => throw new InvalidOperationException("Not\u001b[31m expected"));
+
+        var result = await Cli.RunAsync(repo.Root, http, new() { ["AZURE_CLIENT_ID"] = "c", ["AZURE_CLIENT_SECRET"] = "not-a-real-secret" }, "rules", "list");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("error: Something went wrong that this program did not expect: Not", result.Error);
+        Assert.DoesNotContain("\u001b", result.Error);
+        Assert.DoesNotContain("not-a-real-secret", result.Error);
+        Assert.Contains("this line: InvalidOperationException at SentinelWorkbench.", result.Error);
+        Assert.Equal(2, result.Error.TrimEnd().Split('\n').Length);
+    }
+
+    [Theory]
+    [InlineData("70000")]
+    [InlineData("-1")]
+    public async Task Port_that_cannot_exist_is_refused(string port)
+    {
+        using var repo = new TempRepo();
+        var result = await Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, "serve", $"--port={port}");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("The port must be between 0 and 65535.", result.Error);
+    }
+
+    [Fact]
+    public async Task Port_in_use_or_not_allowed_is_explained()
+    {
+        using var taken = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        taken.Start();
+        var port = ((IPEndPoint)taken.LocalEndpoint).Port;
+        using var repo = new TempRepo();
+        var result = await Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, "serve", "--port", $"{port}");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains($"Could not listen on port {port}", result.Error);
+        Assert.Contains("--port 0", result.Error);
+
+        var denied = SentinelWorkbench.Cli.Commands.ServeCommand.ListenFailure(5177, new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.AccessDenied));
+        Assert.Contains("Could not listen on port 5177: the system does not allow it.", denied.Message);
+    }
+
+    [Fact]
+    public async Task Unknown_rule_kind_is_refused()
+    {
+        using var repo = new TempRepo();
+        var result = await Cli.RunAsync(repo.Root, new FakeHttp(_ => throw new InvalidOperationException("no request is needed")), null, "rules", "list", "--kind", "Schedule");
+        Assert.Contains("There is no rule kind 'Schedule'. Use one of: Scheduled", result.Error);
+    }
+}
+
 public sealed class ScaffolderTests
 {
     [Theory]
@@ -503,6 +558,12 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal((HttpStatusCode.OK, "current"), (status, saved.Str("state")));
         Assert.Contains("status: disabled", _repo.Read(saved.Str("file")!));
         Assert.Equal(saved.Str("file"), (await Send(HttpMethod.Get, "/api/library")).Body.Arr("items")!.Single(i => i.Str("id") == Id).Arr("local")![0].Str("file"));
+
+        // A file where the folder should be, so nothing can be written there.
+        _repo.Write("detections/sentinel/library", "");
+        var (blocked, problem) = await Send(HttpMethod.Post, "/api/library/import", $$"""{"id":"{{Id}}","target":"sentinel"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, blocked);
+        Assert.Contains("library", problem.Str("error"));
 
         // The library is downloaded once and kept, so browsing does not hit GitHub each time.
         Assert.Single(_tenant.Calls, c => c.Contains("tar.gz"));

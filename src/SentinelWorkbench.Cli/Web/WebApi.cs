@@ -182,6 +182,11 @@ internal static class WebApi
             };
             return Results.Json(Describe(ex), WebJson.Default.ErrorResponse, statusCode: status);
         }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or (IOException and not BadHttpRequestException))
+        {
+            // Such as a detection folder that cannot be written to.
+            return Results.Json(new ErrorResponse(ex.Message, null), WebJson.Default.ErrorResponse, statusCode: StatusCodes.Status400BadRequest);
+        }
     }
 
     private static ErrorResponse Describe(WorkbenchException ex) => ex switch

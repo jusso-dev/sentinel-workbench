@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.3.3
+
+- `serve` no longer crashes when the system does not allow a port. On Windows this could happen with the default port, because Hyper-V, WSL and Docker reserve ranges of ports. It now says so, and `--port 0` picks a free one.
+- An unexpected fault in any command now ends with a short message and what to report, instead of a crash.
+- The Library page says why a file could not be saved, such as a folder you cannot write to.
+- `rules list --kind` rejects a kind that does not exist. Before, it listed 0 rules.
+
 ## 0.3.2
 
 - `kql validate --live` and `gitops validate --live` no longer report a good query as rejected when it ends in `render`, or has a comment after its last semicolon. Hunting queries that draw a chart were the most likely to be affected.

@@ -31,6 +31,11 @@ internal static class RuleCommands
         var command = new Command("list", "List analytics rules.") { kind, search, format };
         context.Handle(command, async (parse, cancellationToken) =>
         {
+            if (parse.GetValue(kind) is { } wanted && !RuleKinds.All.Contains(wanted, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new WorkbenchException($"There is no rule kind '{wanted}'. Use one of: {string.Join(", ", RuleKinds.All)}.");
+            }
+
             var list = await context.Open(parse).Sentinel.ListAsync(cancellationToken);
             var rules = list.Rules
                 .Where(r => parse.GetValue(kind) is not { } k || r.Kind.Equals(k, StringComparison.OrdinalIgnoreCase))

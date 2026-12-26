@@ -100,6 +100,15 @@ public sealed class CommandContext(CliHost host)
                 host.Error.WriteLine("Cancelled.");
                 return 1;
             }
+            catch (Exception ex)
+            {
+                // A fault in this program. One line of the trace is enough to find it, and holds no data from the tenant.
+                var trace = (ex.StackTrace ?? "").Split('\n');
+                var place = (trace.FirstOrDefault(l => l.Contains(nameof(SentinelWorkbench), StringComparison.Ordinal)) ?? trace[0]).Trim();
+                host.Error.WriteLine($"error: Something went wrong that this program did not expect: {Text.Printable(ex.Message)}");
+                host.Error.WriteLine($"fix:   Please report it at https://github.com/jusso-dev/sentinel-workbench/issues, with the command you ran and this line: {ex.GetType().Name} {place}");
+                return 1;
+            }
         });
 
     public void WriteJson(JsonNode node) => host.Out.WriteLine(node.ToText(indented: true));
