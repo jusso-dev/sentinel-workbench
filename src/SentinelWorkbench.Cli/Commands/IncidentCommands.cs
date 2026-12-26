@@ -94,6 +94,20 @@ internal static class IncidentCommands
                 a.Str("severity"), a.Str("status"), a.Date("createdDateTime")?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), a.Str("productName") ?? a.Str("serviceSource"), a.Str("title"), a.Str("id"),
             }));
 
+            if (Evidence.From(incident) is { Count: > 0 } evidence)
+            {
+                const int Most = 50;
+                output.WriteLine($"\nEvidence ({evidence.Count})");
+                context.WriteTable(["Type", "Name", "Role", "Verdict", "Detail"], evidence.Take(Most).Select(e => new[]
+                {
+                    e.Type, e.Name, string.Join(", ", e.Roles), e.Verdict == "unknown" ? "" : e.Verdict, e.Detail,
+                }));
+                if (evidence.Count > Most)
+                {
+                    output.WriteLine($"{evidence.Count - Most} more. Use -o json to see all of it.");
+                }
+            }
+
             foreach (var comment in incident.Arr("comments") ?? [])
             {
                 output.WriteLine($"\n{comment.Date("createdDateTime")?.ToLocalTime():yyyy-MM-dd HH:mm} {Text.Printable(comment.Str("createdByDisplayName"))}");

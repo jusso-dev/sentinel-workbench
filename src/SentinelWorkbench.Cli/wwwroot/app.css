@@ -120,6 +120,9 @@ td.name { min-width: 260px; overflow-wrap: anywhere; }
 td.name a { color: var(--text); font-weight: 550; text-decoration: none; }
 td.name a:hover { text-decoration: underline; }
 td.tight { white-space: nowrap; width: 1%; }
+td.value { min-width: 190px; overflow-wrap: anywhere; }
+/* Command lines can run to thousands of characters. The full text is in the tooltip. */
+.clip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 td button { height: 28px; min-width: 72px; padding: 0 8px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .results { max-height: 60vh; overflow: auto; }
@@ -135,9 +138,9 @@ td button { height: 28px; min-width: 72px; padding: 0 8px; }
 
 .badge { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--high); color: var(--panel); }
 .state { white-space: nowrap; }
-.state.enabled, .state.pass, .state.skip, .state.resolved, .state.redirected { color: var(--muted); }
+.state.enabled, .state.noThreatsFound, .state.pass, .state.skip, .state.resolved, .state.redirected { color: var(--muted); }
 .state.disabled { font-weight: 600; }
-.state.warn, .kind.drifted, .kind.deleted { color: var(--medium); font-weight: 600; }
+.state.warn, .state.suspicious, .kind.drifted, .kind.deleted { color: var(--medium); font-weight: 600; }
 .severity { white-space: nowrap; }
 .severity.high { color: var(--high); font-weight: 600; }
 .severity.medium { color: var(--medium); font-weight: 600; }
@@ -241,6 +244,7 @@ pre.block { margin: 0; padding: 12px 14px; background: var(--panel); border-radi
   .bar nav { flex: 1 0 calc(100% - 40px); }
   th, td { padding: 5px 8px; }
   td.name { min-width: 0; }
+  td.value { min-width: 120px; }
   .list td.name { width: auto; }
   .table .more { display: none; }
   .kind { min-width: 0; }

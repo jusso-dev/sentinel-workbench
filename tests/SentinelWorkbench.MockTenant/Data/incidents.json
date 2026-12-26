@@ -27,7 +27,36 @@
         ],
         "createdDateTime": "2026-12-26T01:15:00Z",
         "alertWebUrl": "https://security.microsoft.com/alerts/sn-1",
-        "assignedTo": null
+        "assignedTo": null,
+        "evidence": [
+          {
+            "@odata.type": "#microsoft.graph.security.ipEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "suspicious",
+            "remediationStatus": "none",
+            "roles": [
+              "attacker",
+              "source"
+            ],
+            "ipAddress": "203.0.113.24",
+            "countryLetterCode": "NL"
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.userEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "unknown",
+            "remediationStatus": "none",
+            "roles": [
+              "attacked"
+            ],
+            "userAccount": {
+              "accountName": "alex",
+              "domainName": "EXAMPLE",
+              "userPrincipalName": "alex@example.com",
+              "displayName": null
+            }
+          }
+        ]
       },
       {
         "id": "sn-2",
@@ -41,7 +70,45 @@
         ],
         "createdDateTime": "2026-12-26T01:21:00Z",
         "alertWebUrl": "https://security.microsoft.com/alerts/sn-2",
-        "assignedTo": null
+        "assignedTo": null,
+        "evidence": [
+          {
+            "@odata.type": "#microsoft.graph.security.ipEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "malicious",
+            "remediationStatus": "none",
+            "roles": [
+              "attacker"
+            ],
+            "ipAddress": "203.0.113.24",
+            "countryLetterCode": "NL"
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.userEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "suspicious",
+            "remediationStatus": "none",
+            "roles": [
+              "compromised"
+            ],
+            "userAccount": {
+              "accountName": "alex",
+              "domainName": "EXAMPLE",
+              "userPrincipalName": "alex@example.com",
+              "displayName": null
+            }
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.cloudApplicationEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "unknown",
+            "remediationStatus": "none",
+            "roles": [
+              "contextual"
+            ],
+            "displayName": "Microsoft Exchange Online"
+          }
+        ]
       }
     ]
   },
@@ -79,7 +146,57 @@
         ],
         "createdDateTime": "2026-12-25T22:03:00Z",
         "alertWebUrl": "https://security.microsoft.com/alerts/cd-1",
-        "assignedTo": null
+        "assignedTo": null,
+        "evidence": [
+          {
+            "@odata.type": "#microsoft.graph.security.deviceEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "suspicious",
+            "remediationStatus": "none",
+            "roles": [],
+            "deviceDnsName": "ws-042.example.com",
+            "osPlatform": "Windows11",
+            "riskScore": "high"
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.processEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "malicious",
+            "remediationStatus": "none",
+            "roles": [
+              "created"
+            ],
+            "processId": 4312,
+            "processCommandLine": "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand SQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAASQBuAHYAbwBrAGUALQBFAHgAYQBtAHAAbABlAA",
+            "imageFile": {
+              "fileName": "powershell.exe",
+              "sha256": null
+            }
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.fileEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "malicious",
+            "remediationStatus": "none",
+            "roles": [],
+            "fileDetails": {
+              "fileName": "invoice.docm",
+              "sha256": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+            }
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.userEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "unknown",
+            "remediationStatus": "none",
+            "roles": [],
+            "userAccount": {
+              "accountName": "sam",
+              "domainName": "EXAMPLE",
+              "userPrincipalName": null
+            }
+          }
+        ]
       }
     ]
   },
@@ -111,7 +228,30 @@
         ],
         "createdDateTime": "2026-12-25T06:40:00Z",
         "alertWebUrl": "https://security.microsoft.com/alerts/cd-2",
-        "assignedTo": null
+        "assignedTo": null,
+        "evidence": [
+          {
+            "@odata.type": "#microsoft.graph.security.mailboxEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "suspicious",
+            "remediationStatus": "none",
+            "roles": [
+              "compromised"
+            ],
+            "primaryAddress": "finance@example.com",
+            "displayName": "<b onclick=alert(1)>Finance</b>"
+          },
+          {
+            "@odata.type": "#microsoft.graph.security.kubernetesPodEvidence",
+            "createdDateTime": "2026-12-26T01:15:00Z",
+            "verdict": "unknown",
+            "remediationStatus": "none",
+            "roles": [
+              "contextual"
+            ],
+            "name": "mail-sync-7d9"
+          }
+        ]
       }
     ]
   },

@@ -146,6 +146,10 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("4821", list.Out);
         Assert.DoesNotContain("4817", list.Out);
 
+        var evidence = (await Run("incidents", "show", "4821")).Out;
+        Assert.Contains("Evidence (3)", evidence);
+        Assert.Matches(@"IP address +203\.0\.113\.24 +attacker, source +malicious +NL", evidence);
+
         Assert.Equal(0, (await Run("incidents", "assign", "4821", "--to", "sam@example.com")).ExitCode);
         Assert.Equal(0, (await Run("incidents", "comment", "4821", "Reset the password")).ExitCode);
         var close = await Run("incidents", "close", "4821", "--as", "truePositive", "--determination", "compromisedAccount");
@@ -328,6 +332,14 @@ public sealed class WebServerTests : IAsyncLifetime
 
         // A tenant refusal must not look like a bad session key.
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, "/api/incidents")).Status);
+    }
+
+    [Fact]
+    public async Task Incident_page_gets_one_merged_evidence_list()
+    {
+        var body = (await Send(HttpMethod.Get, "/api/incidents/4821")).Body;
+        Assert.Equal(["203.0.113.24", "alex@example.com", "Microsoft Exchange Online"], body.Arr("evidence")!.Select(e => e.Str("name")));
+        Assert.All(body.Arr("alerts")!, a => Assert.False(a!.AsObject().ContainsKey("evidence")));
     }
 
     [Theory]

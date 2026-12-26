@@ -337,6 +337,54 @@ public sealed class IncidentClientTests
     }
 }
 
+public sealed class EvidenceTests
+{
+    private static JsonObject Incident(params string[] alerts) =>
+        JsonNode.Parse($$"""{"alerts":[{{string.Join(',', alerts.Select(a => $$"""{"evidence":[{{a}}]}"""))}}]}""")!.AsObject();
+
+    [Fact]
+    public void Same_item_in_several_alerts_is_listed_once_with_its_worst_verdict()
+    {
+        const string Ip = """{"@odata.type":"#microsoft.graph.security.ipEvidence","ipAddress":"203.0.113.24","verdict":"VERDICT","roles":["ROLE"]}""";
+        var evidence = Evidence.From(Incident(
+            Ip.Replace("VERDICT", "unknown").Replace("ROLE", "source"),
+            Ip.Replace("VERDICT", "malicious").Replace("ROLE", "attacker") + "," + Ip.Replace("VERDICT", "suspicious").Replace("ROLE", "contextual")));
+
+        var item = Assert.Single(evidence);
+        Assert.Equal(("IP address", "203.0.113.24", "malicious", 2), (item.Type, item.Name, item.Verdict, item.Alerts));
+        Assert.Equal(["source", "attacker"], item.Roles);
+    }
+
+    [Fact]
+    public void Worst_verdict_comes_first_and_new_verdicts_are_kept()
+    {
+        var evidence = Evidence.From(Incident(string.Join(',', new[] { "noThreatsFound", "somethingNew", "suspicious", "malicious" }
+            .Select(v => $$"""{"@odata.type":"#microsoft.graph.security.urlEvidence","url":"https://{{v}}.example","verdict":"{{v}}"}"""))));
+        Assert.Equal(["malicious", "suspicious", "somethingNew", "noThreatsFound"], evidence.Select(e => e.Verdict));
+    }
+
+    [Theory]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.userEvidence","userAccount":{"accountName":"sam","domainName":"EXAMPLE","userPrincipalName":null}}""", "User", "EXAMPLE\\sam", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.userEvidence","userAccount":{"accountName":"sam","userPrincipalName":"sam@example.com"}}""", "User", "sam@example.com", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.deviceEvidence","deviceDnsName":null,"hostName":"ws-1","osPlatform":"Windows11","riskScore":"high"}""", "Device", "ws-1", "Windows11, high risk")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.fileEvidence","fileDetails":{"fileName":"a.docm","sha256":"0f0f"}}""", "File", "a.docm", "0f0f")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.processEvidence","imageFile":{"fileName":"cmd.exe"},"processCommandLine":"cmd /c dir"}""", "Process", "cmd.exe", "cmd /c dir")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.analyzedMessageEvidence","subject":"Invoice","p2Sender":{"emailAddress":"a@evil.example"},"recipientEmailAddress":"sam@example.com"}""", "Email", "Invoice", "From a@evil.example to sam@example.com")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.registryValueEvidence","registryHive":"HKLM","registryKey":"Run","registryValueName":"x","registryValue":"y"}""", "Registry value", "HKLM\\Run", "x = y")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.mailClusterEvidence","query":"subject:x","emailCount":12}""", "Email cluster", "subject:x", "12 emails")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.kubernetesPodEvidence","name":"pod-1"}""", "Kubernetes pod", "pod-1", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.brandNewEvidence"}""", "Brand new", "Name not given", null)]
+    [InlineData("{}", "Other", "Name not given", null)]
+    public void Each_type_is_named_by_what_an_analyst_would_recognise(string json, string type, string name, string? detail)
+    {
+        var item = Assert.Single(Evidence.From(Incident(json)));
+        Assert.Equal((type, name, detail), (item.Type, item.Name, item.Detail));
+    }
+
+    [Fact]
+    public void Incident_without_alerts_has_no_evidence() => Assert.Empty(Evidence.From([]));
+}
+
 public sealed class KqlClientTests
 {
     private static KqlClient Client(FakeHttp http) => new(Make.Api(http), _ => Task.FromResult("ws-guid"));

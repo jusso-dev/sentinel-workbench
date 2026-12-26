@@ -95,14 +95,14 @@ internal static class WebApi
             var filter = new IncidentFilter(Blank(severity), Blank(status), Blank(owner), Blank(since) is { } period ? Durations.ParseFlexible(period) : null, limit ?? 100);
             return Json(new JsonObject { ["incidents"] = CommandContext.ToArray(await workbench.Incidents.ListAsync(filter, cancellationToken)) });
         });
-        api.MapGet("/incidents/{id}", async (string id, CancellationToken cancellationToken) => Json(await workbench.Incidents.GetAsync(id, cancellationToken)));
+        api.MapGet("/incidents/{id}", async (string id, CancellationToken cancellationToken) => Json(WithEvidence(await workbench.Incidents.GetAsync(id, cancellationToken))));
         api.MapPatch("/incidents/{id}", async (string id, IncidentRequest body, CancellationToken cancellationToken) =>
             Json(await workbench.Incidents.UpdateAsync(id, new IncidentUpdate(
                 Blank(body.AssignedTo), body.Unassign, Blank(body.Status), Blank(body.Classification), Blank(body.Determination), Blank(body.ResolvingComment)), cancellationToken)));
         api.MapPost("/incidents/{id}/comments", async (string id, CommentRequest body, CancellationToken cancellationToken) =>
         {
             await workbench.Incidents.CommentAsync(id, body.Comment, cancellationToken);
-            return Json(await workbench.Incidents.GetAsync(id, cancellationToken));
+            return Json(WithEvidence(await workbench.Incidents.GetAsync(id, cancellationToken)));
         });
 
         api.MapPost("/kql", async (KqlRequest body, CancellationToken cancellationToken) =>
@@ -228,6 +228,18 @@ internal static class WebApi
         ["query"] = rule.Query,
         ["automatedActions"] = rule.AutomatedActions.ToJsonArray(),
     };
+
+    /// <summary>Adds one merged list for the page to show, and drops the copies in each alert, which can be very large.</summary>
+    private static JsonObject WithEvidence(JsonObject incident)
+    {
+        incident["evidence"] = CommandContext.ToArray(Evidence.From(incident).Select(e => e.ToJson()));
+        foreach (var alert in (incident.Arr("alerts") ?? []).OfType<JsonObject>())
+        {
+            alert.Remove("evidence");
+        }
+
+        return incident;
+    }
 
     private static JsonObject Detail(JsonObject row, RuleDocument document)
     {

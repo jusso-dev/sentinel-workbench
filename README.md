@@ -205,7 +205,7 @@ sentinel-workbench serve --open
 | Page | What it does |
 | --- | --- |
 | **Rules** | Search and filter all rules, turn them on or off, and view or edit the query |
-| **Incidents** | A full-width queue. Each incident opens as a full page where you can assign, classify, comment and close |
+| **Incidents** | A full-width queue. Each incident opens as a full page with its alerts and the users, devices and files involved, where you can assign, classify, comment and close |
 | **KQL** | Run queries against Log Analytics or advanced hunting, with history and CSV or JSON export |
 | **Drift** | The differences between your Git folder and the tenant |
 | **Access** | The `auth doctor` checks, and the Entra ID sign-in button |
@@ -233,7 +233,8 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections enable`, `disable`, `delete` | Change or remove one |
 | `detections migrate` | Check which Sentinel rules can become custom detections |
 | `detections migrate --rule <id> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
-| `incidents list`, `alerts`, `show <id>` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since` |
+| `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since` |
+| `incidents show <id>` | Show one incident with its alerts, evidence and comments |
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident |
 | `kql run "<query>"` | Run a query. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
 | `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them |

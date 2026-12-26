@@ -88,7 +88,7 @@ function words(value) {
 }
 
 // Only a state that needs attention gets a badge. Everything else is plain text, so the badge stands out.
-const state = value => h("span", { class: value === "autoDisabled" || value === "fail" ? "badge" : `state ${value}` }, words(value));
+const state = value => h("span", { class: ["autoDisabled", "fail", "malicious"].includes(value) ? "badge" : `state ${value}` }, words(value));
 const severity = value => h("span", { class: `severity ${value || "unknown"}` }, words(value));
 
 // Tables show local time, while query results and the APIs use UTC. The zone is in each heading and both are in the tooltip.
@@ -497,6 +497,11 @@ async function incidentView(id) {
                 h("td", {}, url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, a.title) : a.title),
                 h("td", { class: "more" }, a.productName || words(a.serviceSource)), h("td", {}, (a.mitreTechniques || []).join(", ")), h("td", { class: "tight" }, when(a.createdDateTime)));
             }))))),
+          incident.evidence?.length > 0 && [h("h2", {}, "Evidence"), capped(incident.evidence, 20, part => h("div", { class: "table" }, h("table", {},
+            h("thead", {}, h("tr", {}, ["Type", "Name", "Verdict", "Role", "Details"].map((t, i) => h("th", { class: i > 2 && "more" }, t)))),
+            h("tbody", {}, part.map(e => h("tr", {}, h("td", { class: "tight" }, e.type), h("td", { class: "value" }, e.name),
+              h("td", { class: "tight" }, e.verdict !== "unknown" && state(e.verdict)), h("td", { class: "more" }, e.roles.map(words).join(", ")),
+              h("td", { class: "value more" }, e.detail && h("span", { class: "clip", title: e.detail }, e.detail))))))))],
           h("h2", {}, "Comments"),
           (incident.comments || []).map(c => h("div", { class: "comment" }, h("small", {}, c.createdByDisplayName || "Unknown", ", ", when(c.createdDateTime)), h("p", {}, c.comment))),
           h("form", { class: "form", onsubmit: e => {
