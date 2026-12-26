@@ -185,7 +185,7 @@ public sealed class LibraryTests : IAsyncLifetime
     public async Task Only_production_rules_can_be_imported_switched_on()
     {
         var import = await Run("library", "import", "--kind", "rule", "--enable");
-        Assert.Equal(3, import.Out.Split("(enabled)\n").Length - 1);
+        Assert.Equal(3, import.Out.ReplaceLineEndings("\n").Split("(enabled)\n").Length - 1);
         Assert.All(RuleRepository.Load(_repo.Config).Rules, r => Assert.Equal(r.Metadata.Str("status") == "production", r.Body.Bool("enabled")));
     }
 
