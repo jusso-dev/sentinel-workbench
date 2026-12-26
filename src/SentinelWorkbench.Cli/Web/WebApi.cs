@@ -157,8 +157,6 @@ internal static class WebApi
             })),
         }));
 
-        api.MapGet("/health-issues", async (CancellationToken cancellationToken) =>
-            Json(RuleCommands.ToJson(RuleHealth.Check((await workbench.Sentinel.ListAsync(cancellationToken)).Rules))));
         api.MapGet("/plan", async (CancellationToken cancellationToken) =>
             Json(PlanRenderer.Json((await workbench.PlanAsync(host, null, null, cancellationToken)).Plan)));
     }
@@ -247,6 +245,7 @@ internal static class WebApi
         ["status"] = rule.IsAutoDisabled ? "autoDisabled" : rule.Enabled ? "enabled" : "disabled",
         ["modified"] = rule.LastModified?.ToString("O"),
         ["query"] = rule.Query,
+        ["problems"] = Problems(RuleHealth.Problems(rule)),
         // Every write changes the etag, so the page needs the new one before it can save again.
         ["etag"] = rule.Etag,
     };
@@ -261,8 +260,12 @@ internal static class WebApi
         ["status"] = rule.Status,
         ["modified"] = rule.LastModified?.ToString("O"),
         ["query"] = rule.Query,
+        ["problems"] = Problems(RuleHealth.Problems(rule)),
         ["automatedActions"] = rule.AutomatedActions.ToJsonArray(),
     };
+
+    private static JsonArray Problems(IEnumerable<HealthIssue> issues) =>
+        CommandContext.ToArray(issues.Select(i => new JsonObject { ["title"] = i.Issue, ["detail"] = i.Detail }));
 
     private static JsonObject LibraryPage(Workbench workbench, LibrarySnapshot library)
     {

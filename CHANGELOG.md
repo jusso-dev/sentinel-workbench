@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.5.0
+
+- The Rules page now shows what `rules health` finds. It counts rules that are on but may miss events or hide alerts, and can list only those. Each rule says what is wrong with it, such as a lookback that is too short, a gap between runs, or alerts that nobody sees because the rule creates no incident.
+
 ## 0.4.4
 
 - `gitops validate` and `rules health` now warn about a rule whose query looks back further than the rule reads. For example, a query that compares today with the last 14 days, in a rule with `queryPeriod: PT1H`, only ever sees one hour. Such a rule fires on everything or on nothing, and Sentinel does not say why. Defender detections are checked too, using the fixed lookback of each frequency.

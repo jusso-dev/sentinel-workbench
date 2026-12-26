@@ -526,6 +526,15 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Contains(rules, r => r.Str("source") == "sentinel" && r.Str("status") == "autoDisabled" && r.Str("name") == "Rare process on domain controllers");
         Assert.Contains(rules, r => r.Str("source") == "defender" && r.Str("status") == "autoDisabled");
 
+        // The status already says that a rule is off, so only what is not obvious is listed.
+        string Problems(string name) => string.Join(", ", rules.Single(r => r.Str("name") == name).Arr("problems")!.Select(p => p.Str("title")));
+        Assert.Equal("Coverage gap, Alerts hidden in Defender", Problems("Mass download from SharePoint"));
+        Assert.Equal(("", ""), (Problems("Rare process on domain controllers"), Problems("Advanced Multistage Attack Detection")));
+
+        const string Query = "DeviceEvents | where Timestamp > ago(7d)";
+        var (saved, answer) = await Send(HttpMethod.Put, "/api/rules/defender/mailbox-forwarding-external/query", new JsonObject { ["query"] = Query, ["original"] = rules.Single(r => r.Str("id") == "mailbox-forwarding-external").Str("query") }.ToText());
+        Assert.Equal((HttpStatusCode.OK, "Lookback too short"), (saved, answer.Arr("problems")![0].Str("title")));
+
         var (status, updated) = await Send(HttpMethod.Post, "/api/rules/defender/office-encoded-powershell/enabled", """{"enabled":false}""");
         Assert.Equal((HttpStatusCode.OK, "disabled"), (status, updated.Str("status")));
         Assert.Equal("disabled", (string)_tenant.Detections["office-encoded-powershell"]["status"]!);

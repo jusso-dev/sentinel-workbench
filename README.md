@@ -199,11 +199,11 @@ The tool uses `HTTPS_PROXY` and `NO_PROXY`. It removes proxy user names and pass
 sentinel-workbench serve --open
 ```
 
-![The rules page, with Sentinel and Defender rules in one table and auto disabled rules called out at the top](docs/images/rules.png)
+![The rules page, with Sentinel and Defender rules in one table and notices at the top for rules that are auto disabled or need attention](docs/images/rules.png)
 
 | Page | What it does |
 | --- | --- |
-| **Rules** | Search and filter all rules, turn them on or off, and view or edit the query |
+| **Rules** | Search and filter all rules, turn them on or off, and view or edit the query. Rules that are on but may miss events or hide alerts are counted at the top, and each one says why |
 | **Incidents** | A full-width queue. Each incident opens as a full page with its alerts and the users, devices and files involved, where you can assign, classify, comment and close. If a colleague changed the incident after you opened it, nothing is overwritten and you see what they did |
 | **KQL** | Run queries against Log Analytics or advanced hunting, with history and CSV or JSON export |
 | **Library** | Published detections and hunting queries to try, or save to your Git folder |

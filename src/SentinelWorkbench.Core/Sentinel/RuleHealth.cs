@@ -1,4 +1,6 @@
 using SentinelWorkbench.Common;
+using SentinelWorkbench.Defender;
+using SentinelWorkbench.GitOps;
 using SentinelWorkbench.Kql;
 
 namespace SentinelWorkbench.Sentinel;
@@ -51,6 +53,29 @@ public static class RuleHealth
         return [.. issues.OrderBy(i => i.Level).ThenBy(i => i.RuleName, StringComparer.OrdinalIgnoreCase)];
     }
 
+    /// <summary>What can stop a rule from detecting while it looks fine. Whether it is on is left out, because its status says that.</summary>
+    public static IReadOnlyList<HealthIssue> Problems(AlertRule rule)
+    {
+        var issues = new List<HealthIssue>();
+        if (RuleKinds.HasQuery(rule.Kind))
+        {
+            CheckQueryRule(rule, (level, issue, detail) => issues.Add(new(rule.Id, rule.CleanDisplayName, rule.Kind, level, issue, detail)));
+        }
+
+        return [.. issues.Where(i => i.Level != HealthLevel.Info)];
+    }
+
+    public static IReadOnlyList<HealthIssue> Problems(DetectionRule rule) =>
+        rule.Query is { } query && Durations.TryParseIso(rule.Frequency, out var frequency)
+        && RuleValidator.DefenderLookback(frequency, KqlAnalysis.Run(query)) is { } covered && KqlLookback.BeyondRule(query, covered) is { } back
+            ? [new(rule.Id, rule.DisplayName, "", HealthLevel.Warning, LookbackIssue, LookbackDetail(back, covered))]
+            : [];
+
+    private const string LookbackIssue = "Lookback too short";
+
+    private static string LookbackDetail(TimeSpan back, TimeSpan covered) =>
+        $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(covered)}. A comparison with older events cannot work.";
+
     private static void CheckQueryRule(AlertRule rule, Action<HealthLevel, string, string> add)
     {
         var properties = rule.Properties;
@@ -61,12 +86,12 @@ public static class RuleHealth
 
         if (Durations.TryParseIso(properties.Str("queryFrequency"), out var frequency) && Durations.TryParseIso(properties.Str("queryPeriod"), out var period) && period < frequency)
         {
-            add(HealthLevel.Warning, "Coverage gap", $"It runs every {properties.Str("queryFrequency")} but only looks back {properties.Str("queryPeriod")}, so some events are never checked.");
+            add(HealthLevel.Warning, "Coverage gap", $"It runs every {KqlLookback.Describe(frequency)} but only looks back {KqlLookback.Describe(period)}, so some events are never checked.");
         }
 
         if (rule.Query is { } query && Durations.TryParseIso(properties.Str("queryPeriod"), out var covered) && KqlLookback.BeyondRule(query, covered) is { } back)
         {
-            add(HealthLevel.Warning, "Lookback too short", $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(covered)}. A comparison with older events cannot work.");
+            add(HealthLevel.Warning, LookbackIssue, LookbackDetail(back, covered));
         }
 
         if (properties.Bool("incidentConfiguration", "createIncident") == false)

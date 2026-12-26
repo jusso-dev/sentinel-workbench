@@ -119,6 +119,7 @@ td.name { min-width: 260px; overflow-wrap: anywhere; }
 .list td.more { white-space: nowrap; }
 td.name a { color: var(--text); font-weight: 550; text-decoration: none; }
 td.name a:hover { text-decoration: underline; }
+td.name small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 td.tight { white-space: nowrap; width: 1%; }
 td.value { min-width: 190px; overflow-wrap: anywhere; }
 /* Command lines can run to thousands of characters. The full text is in the tooltip. */

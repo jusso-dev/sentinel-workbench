@@ -211,7 +211,7 @@ async function rulesView() {
   const drawTools = () => render(tools,
     field("Search name, ID or query", search, "search"),
     field("Source", pick("source", [["", "Any"], ["sentinel", "Sentinel"], ["defender", "Defender"]])),
-    field("Status", pick("status", [["", "Any"], ["enabled", "Enabled"], ["disabled", "Disabled"], ["autoDisabled", "Auto disabled"]])),
+    field("Status", pick("status", [["", "Any"], ["enabled", "Enabled"], ["disabled", "Disabled"], ["autoDisabled", "Auto disabled"], ["attention", "On, needs attention"]])),
     field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])));
   drawTools();
   render(main, h("div", { class: "head" }, h("h1", {}, "Rules"), count, h("span", { class: "grow" }), refresh), tools, body);
@@ -235,7 +235,7 @@ async function rulesView() {
     const { rules, problems } = ruleData;
     const shown = rules.filter(r =>
       (!filters.source || r.source === filters.source) &&
-      (!filters.status || r.status === filters.status) &&
+      (!filters.status || (filters.status === "attention" ? needsAttention(r) : r.status === filters.status)) &&
       (!filters.severity || r.severity === filters.severity) &&
       (!text || [r.name, r.id, r.query].some(v => v && v.toLowerCase().includes(text))));
     const keys = { status: r => statusRank[r.status] ?? 3, severity: r => severityRank[r.severity] ?? 4, modified: r => r.modified || "", name: r => r.name.toLowerCase(), source: r => r.source, kind: r => r.kind };
@@ -243,15 +243,18 @@ async function rulesView() {
     const down = filters.order === "desc";
     shown.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * (down ? -1 : 1) || a.name.localeCompare(b.name));
 
-    const off = rules.filter(r => r.status === "autoDisabled").length;
+    const off = rules.filter(r => r.status === "autoDisabled").length, doubtful = rules.filter(needsAttention).length;
+    // A count of rules that are not doing their job, with a button that lists them.
+    const alarm = (kind, status, message) => filters.status !== status && h("div", { class: `note ${kind} row` }, h("strong", { class: "grow" }, message),
+      h("button", { type: "button", onclick: () => { filters.status = status; drawTools(); draw(); } }, "Show these rules"));
     count.textContent = shown.length === rules.length ? `${rules.length} rules` : `${shown.length} of ${rules.length} rules`;
     const column = (id, title) => h("th", { class: ["source", "kind", "modified"].includes(id) && "more", "aria-sort": filters.sort === id ? (down ? "descending" : "ascending") : undefined },
       h("button", { type: "button", class: "sort", onclick: () => { filters.order = filters.sort === id && !down ? "desc" : "asc"; filters.sort = id; draw(); } }, title));
 
     render(body,
       ...problems.map(p => h("div", { class: `note ${p.fix ? "error" : "warning"}` }, h("p", {}, h("strong", {}, p.source === "sentinel" ? "Sentinel: " : "Defender: "), p.error), p.fix && h("p", {}, h("strong", {}, "Fix: "), p.fix))),
-      off > 0 && filters.status !== "autoDisabled" && h("div", { class: "note error row" }, h("strong", {}, `${off} ${off === 1 ? "rule is" : "rules are"} auto disabled and not detecting anything.`), h("span", { class: "grow" }),
-        h("button", { type: "button", onclick: () => { filters.status = "autoDisabled"; drawTools(); draw(); } }, "Show these rules")),
+      off > 0 && alarm("error", "autoDisabled", `${off} ${off === 1 ? "rule is" : "rules are"} auto disabled and not detecting anything.`),
+      doubtful > 0 && alarm("warning", "attention", `${doubtful} ${doubtful === 1 ? "rule is" : "rules are"} on, but may miss events or hide alerts.`),
       shown.length === 0
         ? h("p", { class: "empty" }, rules.length ? "No rules match these filters." : "Sentinel analytics rules and Defender custom detections appear here once the workspace has some.")
         : capped(shown, 200, part => h("div", { class: "table list" }, h("table", {},
@@ -259,7 +262,7 @@ async function rulesView() {
             h("tbody", {}, part.map(r => openRow(ruleLink(r),
               h("td", { class: "tight" }, state(r.status)),
               h("td", { class: "tight" }, severity(r.severity)),
-              h("td", { class: "name" }, h("a", { href: ruleLink(r) }, r.name)),
+              h("td", { class: "name" }, h("a", { href: ruleLink(r) }, r.name), filters.status === "attention" && h("small", {}, r.problems.map(p => p.title).join(", "))),
               h("td", { class: "more" }, r.source === "sentinel" ? "Sentinel" : "Defender"),
               h("td", { class: "more" }, r.kind),
               h("td", { class: "more" }, when(r.modified)),
@@ -269,6 +272,7 @@ async function rulesView() {
   await load(false);
 }
 
+const needsAttention = rule => rule.status === "enabled" && rule.problems.length > 0;
 const ruleLink = rule => `#/rules/${rule.source}/${encodeURIComponent(rule.id)}`;
 
 function toggle(rule, after, noun = "") {
@@ -302,12 +306,14 @@ async function ruleView(source, id) {
   const modified = h("span");
   const kql = rule.query === null || rule.query === undefined ? null : editor(rule.query, "Rule query");
   const messages = h("div");
+  const problems = h("div");
   const status = h("span");
   const switcher = h("span");
   const show = () => {
     render(status, state(rule.status));
     render(switcher, toggle(rule, reload, " rule"));
     render(modified, when(rule.modified) || "Not known");
+    render(problems, rule.problems.map(p => h("div", { class: "note warning" }, h("p", {}, h("strong", {}, p.title + ". "), p.detail))));
     definition.textContent = rule.yaml;
   };
   // Reads the rule back after every change, so the status, definition and version tag always agree.
@@ -346,6 +352,7 @@ async function ruleView(source, id) {
       fact("Kind", rule.kind), fact(`Modified (${zone})`, modified), fact("ID", rule.id),
       rule.automatedActions?.length ? fact("Acts without an analyst", rule.automatedActions.join(", ")) : null),
     rule.description && h("p", { class: "text" }, rule.description),
+    problems,
     kql && [
       h("h2", {}, "Query"), messages, kql.node,
       h("div", { class: "row tools" }, save, revert,
