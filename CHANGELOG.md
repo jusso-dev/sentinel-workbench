@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.5.1
+
+- `detections migrate` no longer calls a rule ready when the converted detection would read less data than the original. For example, an hourly rule that compares with the last 14 days would only get 4 hours in Defender, and report almost everything as new. The rule now needs changes, and the report says how often it would have to run to read enough.
+- The report also mentions that a new custom detection first checks the past 30 days, which can raise many alerts at once.
+
 ## 0.5.0
 
 - The Rules page now shows what `rules health` finds. It counts rules that are on but may miss events or hide alerts, and can list only those. Each rule says what is wrong with it, such as a lookback that is too short, a gap between runs, or alerts that nobody sees because the rule creates no incident.

@@ -188,6 +188,24 @@ public sealed class MigrationTests
         Assert.Equal(["Alert threshold", "Alerts without incidents", "Suppression", "Entity mapping"], titles);
     }
 
+    [Theory]
+    [InlineData("DeviceEvents", "PT1H", "P14D", "needs changes", "Defender gives it 4 hours, which cannot be changed for Defender XDR tables. Older events are not seen, so a comparison with them breaks. Every 24 hours it gets 30 days.")]
+    [InlineData("DeviceEvents", "PT1H", "P1D", "needs changes", "Every 12 hours it gets 2 days.")]
+    [InlineData("DeviceEvents", "PT1H", "PT5H", "needs changes", "Every 3 hours it gets 12 hours.")]
+    [InlineData("DeviceEvents", "PT1H", "PT4H", "ready", "Defender gives it 4 hours")]
+    [InlineData("DeviceEvents", "P1D", "P14D", "ready", "Defender gives it 30 days")]
+    [InlineData("SigninLogs", "PT1H", "P14D", "needs changes", "so set it to 14 days in the Defender portal")]
+    [InlineData("SigninLogs", "PT1H", "PT1H", "ready", "Defender picks a default")]
+    public void Rule_that_would_read_less_in_defender_is_not_ready(string table, string frequency, string period, string verdict, string detail)
+    {
+        var result = Assess(Make.Scheduled(query: $"{table} | where x").With("queryFrequency", frequency).With("queryPeriod", period));
+
+        Assert.Equal(verdict, result.Verdict);
+        var gap = Assert.Single(result.Gaps, g => g.Title == "Lookback");
+        Assert.Contains(detail, gap.Detail);
+        Assert.Equal(verdict == "ready" ? GapLevel.Info : GapLevel.Manual, gap.Level);
+    }
+
     [Fact]
     public void Kinds_without_a_query_are_not_eligible()
     {

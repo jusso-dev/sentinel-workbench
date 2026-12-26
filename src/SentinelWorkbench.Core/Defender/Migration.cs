@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Xml;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.GitOps;
 using SentinelWorkbench.Kql;
@@ -84,7 +85,8 @@ public static class Migration
                 Add(GapLevel.Manual, "Frequency", $"This query reads Defender XDR tables, so it can only run every 1, 3, 12 or 24 hours. {properties.Str("queryFrequency")} becomes {frequency}.");
             }
 
-            Add(GapLevel.Info, "Lookback", $"Sentinel looks back {properties.Str("queryPeriod")}. {Lookback(frequency, analysis)}");
+            var (level, detail) = Lookback(properties, frequency, analysis);
+            Add(level, "Lookback", detail);
         }
         else if (RuleValidator.ContinuousBlockers(analysis) is { Count: > 0 } blockers)
         {
@@ -150,6 +152,7 @@ public static class Migration
             Add(GapLevel.Info, "MITRE ATT&CK page", "Custom detections do not appear on the MITRE ATT&CK coverage page yet. Microsoft lists this as planned.");
         }
 
+        Add(GapLevel.Info, "First run", "A new custom detection first checks the past 30 days, so it can raise many alerts at once. Try the query in advanced hunting before you turn it on.");
         Add(GapLevel.Info, "Automation rules", "Sentinel automation rules with incident or alert triggers do not support custom detections yet. Check which playbooks depend on this rule.");
         return gaps;
     }
@@ -224,15 +227,29 @@ public static class Migration
         return (Durations.ToIso(TimeSpan.FromHours(hours)), hours == wanted.TotalHours);
     }
 
-    private static string Lookback(string frequency, KqlAnalysis analysis)
+    /// <summary>The time a rule reads does not carry over. When Defender reads less, the converted rule misses what the original found.</summary>
+    private static (GapLevel Level, string Detail) Lookback(JsonObject properties, string frequency, KqlAnalysis analysis)
     {
-        if (!analysis.Words.Overlaps(KqlTables.Defender))
+        var runs = XmlConvert.ToTimeSpan(frequency);
+        var wanted = Durations.TryParseIso(properties.Str("queryPeriod"), out var period) ? period : runs;
+        var now = $"Sentinel gives this query the last {KqlLookback.Describe(wanted)}.";
+        if (RuleValidator.DefenderLookback(runs, analysis) is { } covered)
         {
-            return "Graph v1.0 has no lookback setting, so Defender picks a default from the frequency. Set a custom lookback in the Defender portal.";
+            var reads = $"{now} Running every {KqlLookback.Describe(runs)}, Defender gives it {KqlLookback.Describe(covered)}, which cannot be changed for Defender XDR tables.";
+            if (wanted <= covered)
+            {
+                return (GapLevel.Info, reads);
+            }
+
+            // The most frequent schedule that reads enough. A day reads the most, 30 days.
+            var enough = new[] { 3, 12, 24 }.Select(h => TimeSpan.FromHours(h)).First(t => RuleValidator.DefenderLookback(t, analysis) >= wanted);
+            return (GapLevel.Manual, $"{reads} Older events are not seen, so a comparison with them breaks. Every {KqlLookback.Describe(enough)} it gets {KqlLookback.Describe(RuleValidator.DefenderLookback(enough, analysis)!.Value)}.");
         }
 
-        var fixedLookback = frequency switch { "PT1H" => "4 hours", "PT3H" => "12 hours", "PT12H" => "48 hours", _ => "30 days" };
-        return $"For Defender XDR tables it is fixed at {fixedLookback} when running every {frequency}.";
+        // Without a setting in Graph, all that is certain is that the default covers the time between two runs.
+        return wanted <= runs
+            ? (GapLevel.Info, $"{now} Graph v1.0 has no lookback setting, so Defender picks a default from the frequency.")
+            : (GapLevel.Manual, $"{now} Graph v1.0 has no lookback setting, so set it to {KqlLookback.Describe(wanted)} in the Defender portal after you create the detection.");
     }
 
     /// <summary>
