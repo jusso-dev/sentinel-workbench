@@ -78,6 +78,9 @@ public static class Planner
                 : Item(ChangeKind.Added, rule, null) with { AutomatedActions = DetectionRule.ActionsIn(rule.Body) });
         }
 
+        // Only rules that Git does not have. Two files with one query can be on purpose, such as for two thresholds.
+        items = [.. items.Select(i => i.Change != ChangeKind.Added ? i : i with { Note = TwinNote(i.Desired!, liveByKey.Values.Select(l => l.Document)) })];
+
         foreach (var leftover in liveByKey.Values)
         {
             var known = baseByKey.TryGetValue(leftover.Document.Key, out var previous);
@@ -107,6 +110,17 @@ public static class Planner
                 Note = "Microsoft turned this rule off. " + (desired.IsEnabled ? "This file turns it back on, so fix the cause first." : "It stays off, as in the file."),
             })],
         };
+    }
+
+    /// <summary>Says when the tenant already has a rule under another ID, or null. A rule is known by its ID, so the new one would be a second copy.</summary>
+    public static string? TwinNote(RuleDocument rule, IEnumerable<RuleDocument> live)
+    {
+        var others = live.Where(l => l.Source == rule.Source && l.Key != rule.Key).ToList();
+        var named = others.FirstOrDefault(l => l.DisplayName.Equals(rule.DisplayName, StringComparison.OrdinalIgnoreCase));
+        var twin = named ?? (rule.Query is { } query && RuleCanonical.NormaliseQuery(query) is var wanted
+            ? others.FirstOrDefault(l => l.Query is { } other && RuleCanonical.NormaliseQuery(other) == wanted) : null);
+        return twin is null ? null
+            : $"The tenant already has a rule with {(named is null ? $"the same query, '{twin.DisplayName}'" : "this name")} [{twin.Id}]. This creates a second one{(twin.IsEnabled && rule.IsEnabled ? ", and both raise alerts" : "")}. To manage the existing rule instead, use its ID in the file.";
     }
 
     private static PlanItem Compare(RuleDocument desired, LiveRule live, RuleDocument? previous)

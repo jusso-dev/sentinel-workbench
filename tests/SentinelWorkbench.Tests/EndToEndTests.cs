@@ -140,6 +140,24 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Second_copy_of_a_rule_is_pointed_out_before_it_is_created()
+    {
+        await Run("rules", "export", "--id", "73e01a99-5cd7-4139-a149-9f2736ff2ab5", "--dir", "out");
+        const string Rule = "out/password-spray-against-entra-id-accounts.yaml";
+        _repo.Write(Rule, _repo.Read(Rule).Replace("73e01a99-5cd7-4139-a149-9f2736ff2ab5", "99999999-9999-4999-8999-999999999999"));
+        Assert.Contains("already has a rule with this name [73e01a99-5cd7-4139-a149-9f2736ff2ab5]", (await Run("rules", "apply", "--file", Rule, "--dry-run")).Out);
+
+        await Run("gitops", "pull", "--source", "defender");
+        const string Detection = "detections/defender/external-mailbox-forwarding-rule-created.yaml";
+        _repo.Write(Detection, _repo.Read(Detection).Replace("id: mailbox-forwarding-external", "id: copy"));
+        var create = await Run("detections", "create", "--file", Detection);
+        Assert.Equal(1, create.ExitCode);
+        Assert.Contains("already has a rule with this name [mailbox-forwarding-external]", create.Error);
+        Assert.False(_tenant.Detections.ContainsKey("copy"));
+        Assert.Equal(0, (await Run("detections", "create", "--file", Detection, "--yes")).ExitCode);
+    }
+
+    [Fact]
     public async Task Detection_update_shows_the_change_and_asks_first()
     {
         const string Id = "mailbox-forwarding-external";

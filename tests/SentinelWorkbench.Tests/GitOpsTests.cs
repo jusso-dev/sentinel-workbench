@@ -525,6 +525,29 @@ public sealed class PlannerTests
         Assert.Equal(ChangeKind.Unmanaged, Plan(null, live, null).Change);
     }
 
+    [Theory]
+    [InlineData("test RULE", "T | take 1", true, "a rule with this name [rule-1]. This creates a second one, and both raise alerts. To manage")]
+    [InlineData("test rule", "T | take 1", false, "a rule with this name [rule-1]. This creates a second one. To manage")]
+    [InlineData("Other", "SigninLogs  \r\n| project TimeGenerated, IPAddress\r\n", true, "a rule with the same query, 'Test rule' [rule-1]. This creates")]
+    [InlineData("Other", "T | take 1", true, null)]
+    public void New_rule_that_the_tenant_has_under_another_id_is_pointed_out(string name, string query, bool enabled, string? note)
+    {
+        var added = Make.Live(Make.Scheduled("new-id", name, enabled, query)).Document;
+        PlanItem Added(IReadOnlyList<RuleDocument> desired) => Planner.Build(desired, new LiveRules([Make.Live(Make.Scheduled())], []), null).Items.Single(i => i.Id == "new-id");
+
+        if (note is null)
+        {
+            Assert.Null(Added([added]).Note);
+        }
+        else
+        {
+            Assert.Contains(note, Added([added]).Note);
+        }
+
+        // When Git has the other rule too, someone chose to have both.
+        Assert.Null(Added([added, Original]).Note);
+    }
+
     [Fact]
     public void A_change_on_both_sides_is_drift_with_a_warning() =>
         Assert.Contains("Changed both in Git and in the tenant", Plan(Edited, Make.Scheduled().With("severity", "Low"), Original).Note);

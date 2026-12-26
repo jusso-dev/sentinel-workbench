@@ -110,7 +110,8 @@ internal static class RuleCommands
     {
         var live = await workbench.Sentinel.ListAsync(cancellationToken);
         var matching = live.Rules.Where(r => r.Id.Equals(document.Id, StringComparison.OrdinalIgnoreCase)).Select(LiveRule.From).ToList();
-        return Planner.BuildOne(document, new LiveRules(matching, live.Warning is null ? [] : [live.Warning]) { PreviewRulesUnread = live.Warning });
+        var plan = Planner.BuildOne(document, new LiveRules(matching, live.Warning is null ? [] : [live.Warning]) { PreviewRulesUnread = live.Warning });
+        return matching.Count > 0 ? plan : plan with { Items = [.. plan.Items.Select(i => i with { Note = Planner.TwinNote(document, live.Rules.Select(RuleDocument.From)) })] };
     }
 
     private static Command Diff(CommandContext context)

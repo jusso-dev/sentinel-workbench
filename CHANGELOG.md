@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.6.1
+
+- `gitops plan` now says when a new rule already exists in the tenant under another ID, with the same name or the same query. Applying it would create a second copy, and every alert would come twice. `rules diff` and `rules apply` say so too, and `detections create` asks first.
+
 ## 0.6.0
 
 - `incidents assign`, `classify` and `close` now ask before they replace an owner or a classification that is already set, and say what it is. **Scripts that do this on purpose need `--yes`.** Nothing changes for an incident that nobody has worked on. A change that someone makes at the same moment is not overwritten either, as on the web page.

@@ -95,6 +95,11 @@ internal static class DetectionCommands
                 return 1;
             }
 
+            if (Planner.TwinNote(document, (await workbench.Defender.ListAsync(cancellationToken)).Select(RuleDocument.From)) is { } twin && !context.Host.Confirm($"{Text.Printable(twin)} Continue?", parse.GetValue(yes)))
+            {
+                return 1;
+            }
+
             var rule = await workbench.Defender.CreateAsync(document.ToPayload(), cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.DisplayName)} was created with status {rule.Status}.");
             return 0;
