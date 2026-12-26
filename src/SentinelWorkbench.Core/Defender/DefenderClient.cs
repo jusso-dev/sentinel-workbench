@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
+using SentinelWorkbench.GitOps;
 using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Defender;
@@ -36,8 +37,20 @@ public sealed class DefenderClient(ApiClient api)
     public Task<DetectionRule> SetEnabledAsync(string id, bool enabled, CancellationToken cancellationToken) =>
         UpdateAsync(id, new JsonObject { ["status"] = enabled ? DetectionRule.Enabled : DetectionRule.Disabled }, cancellationToken);
 
-    public Task<DetectionRule> SetQueryAsync(string id, string query, CancellationToken cancellationToken) =>
-        UpdateAsync(id, new JsonObject { ["queryCondition"] = new JsonObject { ["queryText"] = query } }, cancellationToken);
+    /// <summary>
+    /// Changes only the query. Graph has no version tag for detections, so the query the edit started from is compared
+    /// with the live one first. A change made in the instant between that read and the write can still be missed.
+    /// </summary>
+    public async Task<DetectionRule> SetQueryAsync(string id, string query, string original, CancellationToken cancellationToken)
+    {
+        var current = await GetAsync(id, cancellationToken);
+        if (RuleCanonical.NormaliseQuery(current.Query ?? "") != RuleCanonical.NormaliseQuery(original))
+        {
+            throw new RuleChangedException(current.DisplayName);
+        }
+
+        return await UpdateAsync(id, new JsonObject { ["queryCondition"] = new JsonObject { ["queryText"] = query } }, cancellationToken);
+    }
 
     public Task DeleteAsync(string id, CancellationToken cancellationToken) =>
         api.SendAsync(Operations.WriteDetections, HttpMethod.Delete, RulePath(id), null, cancellationToken);

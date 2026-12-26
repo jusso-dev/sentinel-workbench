@@ -327,7 +327,7 @@ async function ruleView(source, id) {
       save.disabled = true;
       try {
         const query = kql.input.value;
-        await api(`/rules/${source}/${encodeURIComponent(id)}/query`, { method: "PUT", body: { query, etag: rule.etag } });
+        await api(`/rules/${source}/${encodeURIComponent(id)}/query`, { method: "PUT", body: { query, etag: rule.etag, original: rule.query } });
         await reload();
         ruleData = null;
         kql.set(rule.query);

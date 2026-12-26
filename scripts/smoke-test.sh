@@ -15,7 +15,9 @@ trap cleanup EXIT
 pass() { echo "ok   $1"; }
 fail() { echo "FAIL $1" >&2; exit 1; }
 
-"$binary" --help | grep -q "gitops" || fail "--help"
+# Output is saved before it is searched. "grep -q" stops at the first match, which makes the program feeding it fail at random.
+"$binary" --help > "$work/help.txt"
+grep -q "gitops" "$work/help.txt" || fail "--help"
 pass "--help"
 
 cd "$work"
@@ -42,8 +44,10 @@ done
 grep -q '"status":"ok"' health.json || { cat serve.log >&2; fail "serve /healthz"; }
 pass "serve /healthz"
 
-curl -fsS "http://127.0.0.1:$port/" | grep -q "<title>Sentinel Workbench</title>" || fail "serve /"
-curl -fsS "http://127.0.0.1:$port/app.js" | grep -q "X-Workbench-Key" || fail "serve /app.js"
+curl -fsS -o index.html "http://127.0.0.1:$port/"
+grep -q "<title>Sentinel Workbench</title>" index.html || fail "serve /"
+curl -fsS -o app.js "http://127.0.0.1:$port/app.js"
+grep -q "X-Workbench-Key" app.js || fail "serve /app.js"
 pass "serve UI files"
 
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }

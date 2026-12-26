@@ -108,7 +108,7 @@ internal static class Make
         }
 
         var detection = new Defender.DetectionRule(raw);
-        return new LiveRule(RuleDocument.From(detection), detection.IsAutoDisabled, null);
+        return new LiveRule(RuleDocument.From(detection), detection.IsAutoDisabled, null) { LastModified = detection.LastModified };
     }
 
     public static JsonObject With(this JsonObject rule, string property, JsonNode? value)

@@ -353,6 +353,23 @@ public sealed class WebServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Two_people_editing_one_detection_cannot_overwrite_each_other()
+    {
+        const string Path = "/api/rules/defender/office-encoded-powershell";
+        var original = (await Send(HttpMethod.Get, Path)).Body.Str("query")!;
+        Task<(HttpStatusCode Status, JsonObject Body)> Save(string query) =>
+            Send(HttpMethod.Put, Path + "/query", new JsonObject { ["query"] = query, ["original"] = original }.ToText());
+
+        Assert.Equal(HttpStatusCode.OK, (await Save("DeviceEvents | take 1")).Status);
+        var (status, body) = await Save("DeviceEvents | take 2");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("was changed in the tenant", body.Str("error"));
+        Assert.Equal("DeviceEvents | take 1", (await Send(HttpMethod.Get, Path)).Body.Str("query"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, Path + "/query", """{"query":"DeviceEvents"}""")).Status);
+    }
+
+    [Fact]
     public async Task Query_edits_are_checked_saved_and_protected_from_overwrites()
     {
         const string Path = "/api/rules/sentinel/5f0c9f7e-1c0e-49a5-8a43-0f5a4b1c0002";
@@ -363,7 +380,8 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, Path + "/query", Body("SigninLogs | take 1"))).Status);
         var (status, conflict) = await Send(HttpMethod.Put, Path + "/query", Body("SigninLogs | take 2"));
         Assert.Equal(HttpStatusCode.Conflict, status);
-        Assert.Contains("Newer instance", conflict.Str("error"));
+        Assert.Contains("was changed in the tenant after it was read", conflict.Str("error"));
+        Assert.Contains("Read the rule again", conflict.Str("fix"));
 
         // Switching the rule returns its new etag, so the same page can save straight afterwards.
         etag = (await Send(HttpMethod.Post, Path + "/enabled", """{"enabled":true}""")).Body.Str("etag");

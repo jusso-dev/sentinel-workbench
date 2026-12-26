@@ -81,7 +81,15 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
             body["etag"] = etag;
         }
 
-        return new AlertRule(await api.SendAsync(Operations.WriteAlertRules, HttpMethod.Put, RulePath(id, VersionFor(kind)), body, cancellationToken));
+        try
+        {
+            return new AlertRule(await api.SendAsync(Operations.WriteAlertRules, HttpMethod.Put, RulePath(id, VersionFor(kind)), body, cancellationToken));
+        }
+        catch (ApiException ex) when (etag is not null
+            && (ex.Status == HttpStatusCode.PreconditionFailed || (ex.Status == HttpStatusCode.Conflict && ex.ApiMessage.Contains("Newer instance", StringComparison.OrdinalIgnoreCase))))
+        {
+            throw new RuleChangedException(properties.Str("displayName") ?? id, ex);
+        }
     }
 
     public Task DeleteAsync(string id, string kind, CancellationToken cancellationToken) =>

@@ -369,8 +369,29 @@ public sealed class ApplierTests
         Assert.Equal("\"v1\"", http.Requests[0].Json.Str("etag"));
 
         (_, http) = await Apply([Make.Live(Make.Detection()).Document], [Make.Detection().With("description", "old")], new());
-        Assert.Equal(HttpMethod.Patch, http.Requests[0].Method);
-        Assert.Equal("", http.Requests[0].Json.Str("description"));
+        Assert.Equal([HttpMethod.Get, HttpMethod.Patch], http.Requests.Select(r => r.Method));
+        Assert.Equal("", http.Requests[1].Json.Str("description"));
+    }
+
+    [Theory]
+    [InlineData("2026-12-26T09:00:00Z", "enabled", "Someone else's name", false)]
+    [InlineData("2026-12-26T09:00:00Z", "autoDisabled", "Before", false)]
+    [InlineData("2026-12-26T09:00:00Z", "enabled", "Before", true)]
+    [InlineData("2026-12-01T09:00:00Z", "enabled", "Before", true)]
+    public async Task Detection_changed_since_the_plan_is_not_overwritten(string modified, string status, string name, bool written)
+    {
+        static JsonObject Version(string modified, string name, string status) => Make.Detection(name: name, status: status).With("lastModifiedDateTime", modified);
+
+        var (results, http) = await Apply([Make.Live(Make.Detection(name: "After")).Document], [Version("2026-12-01T09:00:00Z", "Before", "enabled")], new(),
+            r => Make.Json(r.Method == HttpMethod.Get ? Version(modified, name, status).ToText() : "{}"));
+
+        var result = Assert.Single(results);
+        Assert.Equal(written, http.Requests.Any(r => r.Method == HttpMethod.Patch));
+        Assert.Equal(written ? ApplyOutcome.Updated : ApplyOutcome.Failed, result.Outcome);
+        if (!written)
+        {
+            Assert.Contains("was changed in the tenant after it was read", result.Detail);
+        }
     }
 
     [Fact]

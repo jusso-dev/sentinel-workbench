@@ -128,7 +128,21 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender)
                 payload.TryAdd("description", "");
             }
 
+            await CheckUnchangedAsync(item.Live, cancellationToken);
             await defender.UpdateAsync(rule.Id, payload, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Sentinel rejects a stale write by its etag. Graph has nothing similar, so the detection is read again just before
+    /// it is written. Both the time and the content must differ, so a rule that was saved with no change still applies.
+    /// </summary>
+    private async Task CheckUnchangedAsync(LiveRule planned, CancellationToken cancellationToken)
+    {
+        var current = await defender.GetAsync(planned.Document.Id, cancellationToken);
+        if (current.LastModified != planned.LastModified && !(current.IsAutoDisabled == planned.AutoDisabled && RuleCanonical.AreEqual(RuleDocument.From(current), planned.Document)))
+        {
+            throw new RuleChangedException(current.DisplayName);
         }
     }
 }

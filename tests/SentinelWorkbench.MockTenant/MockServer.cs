@@ -151,7 +151,16 @@ public sealed class MockServer : IAsyncDisposable
             var id = (string)body["id"]!;
             return Detections.TryAdd(id, body) ? Json(body, 201) : Error(409, "Conflict", $"Rule {id} already exists.");
         });
-        _app.MapPatch("/v1.0/security/rules/detectionRules/{id}", async (string id, HttpRequest request) => await PatchAsync(Detections, id, request));
+        _app.MapPatch("/v1.0/security/rules/detectionRules/{id}", async (string id, HttpRequest request) =>
+        {
+            var result = await PatchAsync(Detections, id, request);
+            if (Detections.TryGetValue(id, out var rule))
+            {
+                rule["lastModifiedDateTime"] = DateTimeOffset.UtcNow.ToString("O");
+            }
+
+            return result;
+        });
         _app.MapDelete("/v1.0/security/rules/detectionRules/{id}", (string id) => Detections.Remove(id) ? Results.NoContent() : Error(404, "NotFound", "Rule not found."));
         _app.MapPost("/v1.0/security/runHuntingQuery", () => Allowed("ThreatHunting") ?? Json(new JsonObject
         {

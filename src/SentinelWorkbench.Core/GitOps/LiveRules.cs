@@ -3,7 +3,11 @@ using SentinelWorkbench.Sentinel;
 
 namespace SentinelWorkbench.GitOps;
 
-public sealed record LiveRule(RuleDocument Document, bool AutoDisabled, string? Etag);
+/// <param name="Etag">Sentinel's version tag. Defender has none, so <see cref="LastModified"/> is used instead.</param>
+public sealed record LiveRule(RuleDocument Document, bool AutoDisabled, string? Etag)
+{
+    public DateTimeOffset? LastModified { get; init; }
+}
 
 /// <summary>Everything currently deployed for the chosen sources.</summary>
 public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<string> Warnings)
@@ -35,7 +39,7 @@ public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<stri
 
         if (defenderRules is not null)
         {
-            rules.AddRange((await defenderRules).Select(r => new LiveRule(RuleDocument.From(r), r.IsAutoDisabled, null)));
+            rules.AddRange((await defenderRules).Select(r => new LiveRule(RuleDocument.From(r), r.IsAutoDisabled, null) { LastModified = r.LastModified }));
         }
 
         return new LiveRules(rules, warnings) { PreviewRulesUnread = unread };

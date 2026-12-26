@@ -24,7 +24,8 @@ public sealed record ErrorResponse(string Error, string? Fix);
 
 public sealed record EnabledRequest(bool Enabled);
 
-public sealed record QueryRequest(string Query, string? Etag);
+/// <param name="Original">The query the edit started from, so a change made by someone else is noticed.</param>
+public sealed record QueryRequest(string Query, string? Etag, string? Original);
 
 public sealed record CommentRequest(string Comment);
 
@@ -88,7 +89,7 @@ internal static class WebApi
         api.MapPut("/rules/sentinel/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
             Json(Row(await workbench.Sentinel.SetQueryAsync(id, Checked(body.Query), body.Etag, cancellationToken))));
         api.MapPut("/rules/defender/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
-            Json(Row(await workbench.Defender.SetQueryAsync(id, Checked(body.Query), cancellationToken))));
+            Json(Row(await workbench.Defender.SetQueryAsync(id, Checked(body.Query), body.Original ?? throw new WorkbenchException("The request did not say which query was edited."), cancellationToken))));
 
         api.MapGet("/incidents", async (string? severity, string? status, string? owner, string? since, int? limit, CancellationToken cancellationToken) =>
         {
@@ -147,6 +148,7 @@ internal static class WebApi
             var status = ex switch
             {
                 ApiException { IsAccessDenied: true } or AuthException => StatusCodes.Status403Forbidden,
+                RuleChangedException => StatusCodes.Status409Conflict,
                 ApiException api => (int)api.Status is >= 400 and < 500 ? (int)api.Status : StatusCodes.Status502BadGateway,
                 _ => StatusCodes.Status400BadRequest,
             };
