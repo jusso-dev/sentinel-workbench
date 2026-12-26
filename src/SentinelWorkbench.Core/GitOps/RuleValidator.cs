@@ -11,6 +11,11 @@ namespace SentinelWorkbench.GitOps;
 public static partial class RuleValidator
 {
     private const int MaxSentinelQueryLength = 10_000;
+    private const int MaxCustomDetails = 20;
+
+    /// <summary>"SubTechniques" is only in the preview API, which NRT rules use.</summary>
+    private static readonly string[] AlertProperties =
+        ["AlertLink", "ConfidenceLevel", "ConfidenceScore", "ExtendedLinks", "ProductComponentName", "ProductName", "ProviderName", "RemediationSteps", "SubTechniques", "Techniques"];
 
     private static readonly string[] SentinelSeverities = ["High", "Medium", "Low", "Informational"];
     private static readonly string[] DefenderSeverities = ["high", "medium", "low", "informational"];
@@ -135,13 +140,13 @@ public static partial class RuleValidator
             c.Error("suppressionDuration", "Suppression can last at most 24 hours.");
         }
 
-        var grouping = c.Body.Obj("incidentConfiguration", "groupingConfiguration");
-        if (grouping.Bool("enabled") == true && grouping.Str("matchingMethod") == "Selected"
-            && grouping.Strings("groupByEntities").Count + grouping.Strings("groupByAlertDetails").Count + grouping.Strings("groupByCustomDetails").Count == 0)
+        foreach (var list in new[] { "tactics", "techniques", "subTechniques", "entityMappings" })
         {
-            c.Error("incidentConfiguration/groupingConfiguration/matchingMethod", "'Selected' grouping needs at least one entity, alert detail or custom detail.");
+            c.List(list);
         }
 
+        SentinelAlerts(c);
+        SentinelIncidents(c);
         var analysis = Query(c);
         if (c.Rule.Query is { } query)
         {
@@ -157,6 +162,96 @@ public static partial class RuleValidator
         }
 
         SentinelColumns(c, analysis);
+    }
+
+    /// <summary>
+    /// Settings inside other settings, which the API ignores or refuses when they are misspelt. The names, values and
+    /// required ones here and in <see cref="SentinelIncidents"/> are from https://github.com/Azure/azure-rest-api-specs,
+    /// where versions 2025-09-01 and 2025-07-01-preview agree.
+    /// </summary>
+    private static void SentinelAlerts(Context c)
+    {
+        c.Flag("suppressionEnabled", required: false);
+        if (c.Map("eventGroupingSettings", "aggregationKind") is not null)
+        {
+            c.Choice("eventGroupingSettings/aggregationKind", "SingleAlert", "AlertPerResult");
+        }
+
+        if (c.Map("customDetails") is { Count: > MaxCustomDetails } details)
+        {
+            c.Warn("customDetails", $"There are {details.Count} custom details. Sentinel uses {MaxCustomDetails} at most.");
+        }
+
+        c.Map("alertDetailsOverride", "alertDisplayNameFormat", "alertDescriptionFormat", "alertTacticsColumnName", "alertSeverityColumnName", "alertDynamicProperties");
+        const string Dynamic = "alertDetailsOverride/alertDynamicProperties";
+        for (var i = 0; i < c.List(Dynamic); i++)
+        {
+            if (c.Map($"{Dynamic}/{i}", "alertProperty", "value") is not null)
+            {
+                c.Choice($"{Dynamic}/{i}/alertProperty", AlertProperties);
+            }
+        }
+    }
+
+    private static void SentinelIncidents(Context c)
+    {
+        const string Grouping = "incidentConfiguration/groupingConfiguration";
+        if (c.Map("incidentConfiguration", "createIncident", "groupingConfiguration") is null)
+        {
+            return;
+        }
+
+        c.Flag("incidentConfiguration/createIncident", required: true);
+        if (c.Map(Grouping, "enabled", "reopenClosedIncident", "lookbackDuration", "matchingMethod", "groupByEntities", "groupByAlertDetails", "groupByCustomDetails") is not { } grouping)
+        {
+            return;
+        }
+
+        c.Flag($"{Grouping}/enabled", required: true);
+        // With grouping off the rest has no effect, and RuleDocument.ToPayload fills in what is left out.
+        var on = grouping.Bool("enabled") != false;
+        c.Flag($"{Grouping}/reopenClosedIncident", required: on);
+        if (on || grouping["matchingMethod"] is not null)
+        {
+            c.Choice($"{Grouping}/matchingMethod", "AllEntities", "AnyAlert", "Selected");
+        }
+
+        if ((on || grouping["lookbackDuration"] is not null) && c.Duration($"{Grouping}/lookbackDuration", grouping.Str("lookbackDuration")) is { } lookback && (lookback < TimeSpan.FromMinutes(5) || lookback > TimeSpan.FromDays(7)))
+        {
+            c.Error($"{Grouping}/lookbackDuration", "Alerts can be grouped over 5 minutes to 7 days.");
+        }
+
+        var lists = c.List($"{Grouping}/groupByEntities") + c.List($"{Grouping}/groupByAlertDetails") + c.List($"{Grouping}/groupByCustomDetails");
+        if (grouping.Bool("enabled") != true || !Same(grouping.Str("matchingMethod"), "Selected"))
+        {
+            // Sentinel does not use the lists then, so what is in them does not matter.
+            return;
+        }
+
+        if (lists == 0)
+        {
+            c.Error($"{Grouping}/matchingMethod", "'Selected' grouping needs at least one entity, alert detail or custom detail.");
+        }
+
+        var mapped = (c.Body.Arr("entityMappings") ?? []).Select(m => m.Str("entityType")).OfType<string>().Distinct().ToArray();
+        Members("groupByEntities", mapped, "entity", "'entityMappings'");
+        Members("groupByAlertDetails", ["DisplayName", "Severity"], "alert detail", null);
+        Members("groupByCustomDetails", [.. (c.Body.Obj("customDetails") ?? []).Select(d => d.Key)], "custom detail", "'customDetails'");
+
+        void Members(string key, string[] known, string what, string? definedIn)
+        {
+            var values = grouping.Strings(key);
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (!known.Any(k => Same(k, values[i])))
+                {
+                    c.Error($"{Grouping}/{key}/{i}", $"Incidents cannot be grouped by {what} '{values[i]}'. " +
+                        (definedIn is null ? $"Use {string.Join(" or ", known)}." : $"This rule does not have it in {definedIn}."));
+                }
+            }
+        }
+
+        static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void Schedule(Context c)
@@ -244,6 +339,12 @@ public static partial class RuleValidator
             {
                 c.Column($"alertDetailsOverride/{key}", column, $"'{key}'", analysis);
             }
+        }
+
+        var dynamic = details.Arr("alertDynamicProperties") ?? [];
+        for (var i = 0; i < dynamic.Count; i++)
+        {
+            c.Column($"alertDetailsOverride/alertDynamicProperties/{i}", dynamic[i].Str("value"), $"alert property '{dynamic[i].Str("alertProperty")}'", analysis);
         }
     }
 
@@ -547,6 +648,87 @@ public static partial class RuleValidator
             {
                 Error(key, $"'{key}' is required.");
             }
+        }
+
+        /// <summary>Checks that a setting, if it is there, holds other settings with known names. With no names given, any will do.</summary>
+        public JsonObject? Map(string path, params string[] known)
+        {
+            if (Find(path) is not { } node)
+            {
+                return null;
+            }
+
+            if (node is not JsonObject map)
+            {
+                Error(path, $"'{Name(path)}' must hold 'key: value' pairs.");
+                return null;
+            }
+
+            if (known.Length > 0)
+            {
+                Keys(path, map, known, $"Use one of: {string.Join(", ", known)}.");
+            }
+
+            return map;
+        }
+
+        /// <summary>Checks that a setting, if it is there, is a list, and returns how many items it has.</summary>
+        public int List(string path)
+        {
+            var node = Find(path);
+            if (node is not (null or JsonArray))
+            {
+                Error(path, $"'{Name(path)}' must be a list, with a '-' before each item.");
+            }
+
+            return (node as JsonArray)?.Count ?? 0;
+        }
+
+        public void Flag(string path, bool required)
+        {
+            if (Find(path) is not { } node)
+            {
+                if (required)
+                {
+                    Error(path, $"'{path.Replace('/', '.')}' is required.");
+                }
+            }
+            else if (node.Bool() is null)
+            {
+                Error(path, $"'{Name(path)}' must be true or false.");
+            }
+        }
+
+        /// <summary>A required value from a list. Capitals do not matter, because Microsoft's own rules vary.</summary>
+        public void Choice(string path, params string[] allowed)
+        {
+            var node = Find(path);
+            if (node is null)
+            {
+                Error(path, $"'{Name(path)}' is required.");
+            }
+            else if (!allowed.Contains(node.Str(), StringComparer.OrdinalIgnoreCase))
+            {
+                Error(path, $"'{node.Str() ?? node.ToText()}' is not valid for '{Name(path)}'. Use one of: {string.Join(", ", allowed)}.");
+            }
+        }
+
+        private static string Name(string path) => path.Split('/')[^1] is var last && int.TryParse(last, out _) ? path.Split('/')[^2] : last;
+
+        private JsonNode? Find(string path)
+        {
+            JsonNode? node = Body;
+            foreach (var part in path.Split('/'))
+            {
+                node = node switch
+                {
+                    JsonObject map => map[part],
+                    JsonArray list when int.TryParse(part, out var index) && index < list.Count => list[index],
+                    _ => null,
+                };
+            }
+
+            return node;
         }
 
         public void OneOf(string path, string? value, string[] allowed)

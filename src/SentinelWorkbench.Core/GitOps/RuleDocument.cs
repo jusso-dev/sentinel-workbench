@@ -159,6 +159,12 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
         {
             payload.TryAdd("suppressionEnabled", false);
             payload.TryAdd("suppressionDuration", RuleCanonical.DefaultSuppression);
+            if (payload.Obj("incidentConfiguration", "groupingConfiguration") is { } grouping && grouping.Bool("enabled") == false)
+            {
+                grouping.TryAdd("reopenClosedIncident", false);
+                grouping.TryAdd("lookbackDuration", "PT5H");
+                grouping.TryAdd("matchingMethod", "AllEntities");
+            }
         }
 
         return payload;

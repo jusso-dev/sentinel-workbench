@@ -183,6 +183,61 @@ public sealed class RepositoryTests
     public void Sentinel_mistakes_are_caught(string property, string value, string message) =>
         Assert.Contains(RuleValidator.Validate(Make.Live(Make.Scheduled().With(property, value)).Document), f => f.IsError && f.Message.Contains(message));
 
+    private const string Grouped = """{"createIncident":true,"groupingConfiguration":{"enabled":true,"reopenClosedIncident":false,"lookbackDuration":"PT5H","matchingMethod":"Selected","groupByEntities":["ip"],"groupByAlertDetails":["Severity"],"groupByCustomDetails":["Address"]}}""";
+
+    private static IReadOnlyList<Finding> Nested(string setting, string json) => RuleValidator.Validate(Make.Live(Make.Scheduled()
+        .With("entityMappings", JsonNode.Parse("""[{"entityType":"IP","fieldMappings":[{"identifier":"Address","columnName":"IPAddress"}]}]"""))
+        .With("customDetails", JsonNode.Parse("""{"Address":"IPAddress"}"""))
+        .With(setting, JsonNode.Parse(json))).Document);
+
+    [Theory]
+    [InlineData("incidentConfiguration", Grouped)]
+    [InlineData("incidentConfiguration", """{"createIncident":false}""")]
+    [InlineData("incidentConfiguration", """{"createIncident":true,"groupingConfiguration":{"enabled":false,"reopenClosedIncident":false,"lookbackDuration":"PT5H","matchingMethod":"AllEntities","groupByEntities":["Host"]}}""")]
+    [InlineData("incidentConfiguration", """{"createIncident":true,"groupingConfiguration":{"enabled":false}}""")]
+    [InlineData("eventGroupingSettings", """{"aggregationKind":"AlertPerResult"}""")]
+    [InlineData("alertDetailsOverride", """{"alertDisplayNameFormat":"From {{IPAddress}}","alertDynamicProperties":[{"alertProperty":"ProductName","value":"IPAddress"}]}""")]
+    public void Correct_nested_settings_have_no_findings(string setting, string json) => Assert.Empty(Nested(setting, json));
+
+    [Theory]
+    [InlineData("incidentConfiguration", """{"createIncidents":false}""", "'createIncidents' is not a known setting for Scheduled rules. Use one of: createIncident, groupingConfiguration.", "'incidentConfiguration.createIncident' is required.")]
+    [InlineData("incidentConfiguration", """{"createIncident":"no"}""", "'createIncident' must be true or false.")]
+    [InlineData("incidentConfiguration", "true", "'incidentConfiguration' must hold 'key: value' pairs.")]
+    [InlineData("incidentConfiguration", """{"createIncident":true,"groupingConfiguration":{"enabled":true,"matchingMethod":"AllEntitys","lookbackDuration":"P8D"}}""",
+        "'incidentConfiguration.groupingConfiguration.reopenClosedIncident' is required.", "'AllEntitys' is not valid for 'matchingMethod'. Use one of: AllEntities, AnyAlert, Selected.", "Alerts can be grouped over 5 minutes to 7 days.")]
+    [InlineData("eventGroupingSettings", """{"aggregationKind":"AlertPerRow"}""", "'AlertPerRow' is not valid for 'aggregationKind'. Use one of: SingleAlert, AlertPerResult.")]
+    [InlineData("alertDetailsOverride", """{"alertDisplayName":"x"}""", "'alertDisplayName' is not a known setting for Scheduled rules. Use one of: alertDisplayNameFormat, alertDescriptionFormat, alertTacticsColumnName, alertSeverityColumnName, alertDynamicProperties.")]
+    [InlineData("alertDetailsOverride", """{"alertDynamicProperties":[{"alertProperty":"Techniqs","value":"Nope"}]}""",
+        "'Techniqs' is not valid for 'alertProperty'. Use one of: AlertLink, ConfidenceLevel, ConfidenceScore, ExtendedLinks, ProductComponentName, ProductName, ProviderName, RemediationSteps, SubTechniques, Techniques.", "The query does not return column 'Nope', which alert property 'Techniqs' needs.")]
+    [InlineData("tactics", "\"Execution\"", "'tactics' must be a list, with a '-' before each item.")]
+    public void Nested_mistakes_are_caught(string setting, string json, params string[] messages)
+    {
+        var findings = Nested(setting, json);
+        Assert.All(findings, f => Assert.True(f.IsError));
+        Assert.Equal(messages.Order(), findings.Select(f => f.Message).Order());
+    }
+
+    [Fact]
+    public void Grouping_that_is_off_is_sent_with_the_settings_microsoft_requires()
+    {
+        static JsonNode Send(string grouping) => Make.Live(Make.Scheduled().With("incidentConfiguration", new JsonObject { ["createIncident"] = true, ["groupingConfiguration"] = JsonNode.Parse(grouping) }))
+            .Document.ToPayload().Obj("incidentConfiguration", "groupingConfiguration")!;
+
+        Assert.Equal("""{"enabled":false,"reopenClosedIncident":false,"lookbackDuration":"PT5H","matchingMethod":"AllEntities"}""", Send("""{"enabled":false}""").ToText());
+        Assert.Equal("""{"enabled":false,"matchingMethod":"AnyAlert","reopenClosedIncident":false,"lookbackDuration":"PT5H"}""", Send("""{"enabled":false,"matchingMethod":"AnyAlert"}""").ToText());
+    }
+
+    [Fact]
+    public void Incidents_can_only_be_grouped_by_what_the_rule_maps()
+    {
+        var findings = Nested("incidentConfiguration", Grouped.Replace("\"ip\"", "\"Host\"").Replace("[\"Severity\"]", "[\"Name\"]").Replace("[\"Address\"]", "[\"Other\"]"));
+        Assert.Equal(
+            ["Incidents cannot be grouped by entity 'Host'. This rule does not have it in 'entityMappings'.",
+             "Incidents cannot be grouped by alert detail 'Name'. Use DisplayName or Severity.",
+             "Incidents cannot be grouped by custom detail 'Other'. This rule does not have it in 'customDetails'."],
+            findings.Select(f => f.Message));
+    }
+
     [Fact]
     public void Auto_disabled_state_cannot_be_kept_in_git()
     {

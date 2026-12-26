@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.3.4
+
+- `gitops validate` and `kql validate` now check the settings inside `incidentConfiguration`, `eventGroupingSettings`, `alertDetailsOverride` and `customDetails` of Sentinel rules. A misspelt name or value there used to pass review, and then fail or be ignored when the rule was deployed. Grouping incidents by an entity or custom detail that the rule does not have is also reported.
+
 ## 0.3.3
 
 - `serve` no longer crashes when the system does not allow a port. On Windows this could happen with the default port, because Hyper-V, WSL and Docker reserve ranges of ports. It now says so, and `--port 0` picks a free one.
