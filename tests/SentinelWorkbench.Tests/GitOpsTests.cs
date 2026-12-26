@@ -271,7 +271,6 @@ public sealed class RepositoryTests
     [InlineData("""{"isEnabled":true}""", "deprecated")]
     [InlineData("""{"status":"autoDisabled"}""", "set by Defender")]
     [InlineData("""{"schedule":{"frequency":"PT2H"}}""", "every 1, 3, 12 or 24 hours")]
-    [InlineData("""{"schedule":{"frequency":"PT1H","lookback":"PT4H"}}""", "only supports 'frequency'")]
     [InlineData("""{"detectionAction":{"alertTemplate":{"title":"x","severity":"High"}}}""", "not valid for 'severity'")]
     [InlineData("""{"detectionAction":{"alertTemplate":{"title":"x","severity":"high","entityMappings":{"hosts":[{"name":"DeviceId"}]}}}}""", "not valid for hosts")]
     [InlineData("""{"queryCondition":{"queryText":"DeviceEvents | join X on Y"},"schedule":{"frequency":"PT0S"}}""", "uses join")]
@@ -342,12 +341,48 @@ public sealed class DetectionValidationTests
         Assert.Contains(message, Assert.Single(Check(actions: actions), f => f.IsError).Message);
 
     [Fact]
-    public void Unknown_action_is_a_warning_because_microsoft_may_add_more()
+    public void Unknown_names_are_warnings_because_microsoft_may_add_more()
     {
-        var findings = Check(actions: """{"isolateDevice":[{"deviceIdColumn":"DeviceId"}]}""");
+        // A pulled detection holds whatever Defender returned, and an error here would block every plan.
+        var rule = Make.Detection();
+        rule["newSetting"] = "x";
+        rule["schedule"]!["lookback"] = "PT4H";
+        rule["detectionAction"]!["alertTemplate"]!["eventGroupingKind"] = "singleAlert";
+        rule["detectionAction"]!["alertTemplate"]!["tactics"] = JsonNode.Parse("""[{"tactic":"SomethingNew","techniques":[{"technique":"T9999"}]}]""");
+        rule["detectionAction"]!["automatedActions"] = JsonNode.Parse("""{"detonateFiles":[{"anything":"DeviceId"}],"isolateDevices":[{"deviceIdColumn":"DeviceId","isolationType":"network"}]}""");
+
+        var findings = RuleValidator.Validate(Make.Live(rule).Document);
+
         Assert.DoesNotContain(findings, f => f.IsError);
-        Assert.Contains(findings, f => f.Message.StartsWith("'isolateDevice' is not an action this version knows"));
+        foreach (var name in new[] { "newSetting", "lookback", "eventGroupingKind", "SomethingNew", "detonateFiles", "network" })
+        {
+            Assert.Contains(findings, f => f.Message.StartsWith($"'{name}' is not a ", StringComparison.Ordinal));
+        }
+
+        Assert.Contains(findings, f => f.Message == "This rule acts without an analyst: detonateFiles, isolateDevices.");
     }
+
+    [Theory]
+    [InlineData("""{"recomendedActions":"x"}""", "'recomendedActions' is not a known setting. Did you mean 'recommendedActions'?")]
+    [InlineData("""{"category":"Execution"}""", "'category' is a name from the beta API that v1.0 does not have. Use 'tactics'.")]
+    [InlineData("""{"tactics":[{"tactic":"Excution"}]}""", "'Excution' is not valid for 'tactic'. Did you mean 'Execution'?")]
+    [InlineData("""{"tactics":[{"techniques":[]}]}""", "'tactic' is required.")]
+    [InlineData("""{"tactics":["Execution"]}""", "'tactics' must hold 'key: value' pairs.")]
+    [InlineData("""{"tactics":[{"tactic":"Execution","technique":"T1059"}]}""", "'technique' is not a known setting. Did you mean 'techniques'?")]
+    [InlineData("""{"tactics":[{"tactic":"Execution","techniques":[{"technique":1059}]}]}""", "'1059' is not a MITRE ATT&CK technique ID such as T1078.")]
+    [InlineData("""{"tactics":[{"tactic":"Execution","techniques":[{"technique":"T1059","subTechniques":["T1078.001"]}]}]}""", "'T1078.001' is not a sub-technique of T1059, such as T1059.001.")]
+    [InlineData("""{"entityMappings":{"hosts":{"deviceIdColumn":"DeviceId"}}}""", "'hosts' must be a list, with a '-' before each item.")]
+    [InlineData("""{"customDetails":["SHA1"]}""", "'customDetails' must hold 'key: value' pairs.")]
+    public void Nested_alert_mistakes_are_caught(string template, string message) =>
+        Assert.Equal(message, Assert.Single(Check(template: template), f => f.IsError).Message);
+
+    [Theory]
+    [InlineData("""{"isolateDevice":[{"deviceIdColumn":"DeviceId"}]}""", "'isolateDevice' is not a known setting. Did you mean 'isolateDevices'?")]
+    [InlineData("""{"isolateDevices":{"deviceIdColumn":"DeviceId"}}""", "'isolateDevices' must be a list, with a '-' before each item.")]
+    [InlineData("""{"isolateDevices":[{"deviceIdColumn":"DeviceId","isolationType":"ful"}]}""", "'ful' is not valid for 'isolationType'. Did you mean 'full'?")]
+    [InlineData("""{"isolateDevices":[{"deviceIdColumn":"DeviceId","isolationTyp":"full"}]}""", "'isolationTyp' is not a known setting. Did you mean 'isolationType'?")]
+    public void Misspelt_response_action_is_an_error(string actions, string message) =>
+        Assert.Equal(message, Assert.Single(Check(actions: actions), f => f.IsError).Message);
 
     [Theory]
     [InlineData("DeviceEvents | summarize N = count() by DeviceName", "Timestamp, ReportId or DeviceId")]

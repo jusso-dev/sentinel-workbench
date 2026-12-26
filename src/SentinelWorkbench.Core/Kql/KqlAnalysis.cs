@@ -1,3 +1,5 @@
+using SentinelWorkbench.Common;
+
 namespace SentinelWorkbench.Kql;
 
 /// <summary>
@@ -100,8 +102,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
                 continue;
             }
 
-            var close = KqlOperators.Tabular.FirstOrDefault(o => o.Equals(next.Text, StringComparison.OrdinalIgnoreCase))
-                ?? KqlOperators.Tabular.Where(o => Distance(o, next.Text) <= (o.Length > 4 ? 2 : 1)).MinBy(o => Distance(o, next.Text));
+            var close = Spelling.Closest(next.Text, KqlOperators.Tabular);
             issues.Add(new(true, next.Line, next.Column, $"'{next.Text}' is not a KQL operator.{(close is null ? "" : $" Did you mean '{close}'?")}"));
         }
 
@@ -109,24 +110,6 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
         {
             operators.Add("union");
         }
-    }
-
-    private static int Distance(string a, string b)
-    {
-        var row = Enumerable.Range(0, b.Length + 1).ToArray();
-        for (var i = 1; i <= a.Length; i++)
-        {
-            var previous = row[0];
-            row[0] = i;
-            for (var j = 1; j <= b.Length; j++)
-            {
-                var above = row[j];
-                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), previous + (a[i - 1] == b[j - 1] ? 0 : 1));
-                previous = above;
-            }
-        }
-
-        return row[b.Length];
     }
 }
 

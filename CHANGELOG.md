@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.3.5
+
+- `gitops validate` and `kql validate` now check the settings inside `detectionAction` of Defender custom detections: names, tactics and techniques, entity mappings and response actions. A misspelt response action, or one written in the wrong shape, is an error with the line it is on. Names from the beta API, such as `category` and `mitreTechniques`, are reported with what replaced them.
+- A setting this version does not know, such as `lookback`, is now a warning. It used to be an error, which would have blocked every plan once Microsoft added one to Defender.
+
 ## 0.3.4
 
 - `gitops validate` and `kql validate` now check the settings inside `incidentConfiguration`, `eventGroupingSettings`, `alertDetailsOverride` and `customDetails` of Sentinel rules. A misspelt name or value there used to pass review, and then fail or be ignored when the rule was deployed. Grouping incidents by an entity or custom detail that the rule does not have is also reported.

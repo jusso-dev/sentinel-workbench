@@ -27,6 +27,15 @@ public static partial class RuleValidator
         "Discovery", "LateralMovement", "Collection", "Exfiltration", "CommandAndControl", "Impact", "PreAttack", "ImpairProcessControl", "InhibitResponseFunction",
     ];
 
+    /// <summary>Beta names that never came to v1.0, and what Microsoft replaced them with.</summary>
+    private static readonly Dictionary<string, string> BetaNames = new()
+    {
+        ["category"] = "tactics",
+        ["mitreTechniques"] = "tactics",
+        ["impactedAssets"] = "entityMappings",
+        ["responseActions"] = "automatedActions",
+    };
+
     private static readonly string[] SharedQueryKeys =
     [
         "displayName", "description", "enabled", "severity", "query", "tactics", "techniques", "subTechniques", "entityMappings", "sentinelEntitiesMappings", "customDetails",
@@ -355,7 +364,7 @@ public static partial class RuleValidator
             c.Error("isEnabled", "'isEnabled' is deprecated. Use 'status: enabled' or 'status: disabled'.");
         }
 
-        c.Keys("", c.Body, ["displayName", "description", "status", "isEnabled", "queryCondition", "schedule", "detectionAction"]);
+        c.GraphKeys("", c.Body, "displayName", "description", "status", "isEnabled", "queryCondition", "schedule", "detectionAction");
         c.Require("status");
         if (c.Body.Str("status") is { } status and not (DetectionRule.Enabled or DetectionRule.Disabled))
         {
@@ -364,10 +373,17 @@ public static partial class RuleValidator
                 : $"'{status}' is not a valid status. Use enabled or disabled.");
         }
 
-        c.Keys("schedule", c.Body.Obj("schedule"), ["frequency"], "Graph v1.0 only supports 'frequency'.");
+        c.GraphMap("schedule", "frequency");
         var frequency = c.Duration("schedule/frequency", c.Body.Str("schedule", "frequency"));
 
-        c.Keys("detectionAction", c.Body.Obj("detectionAction"), ["alertTemplate", "automatedActions", "organizationalScope"]);
+        c.GraphMap("detectionAction", "alertTemplate", "automatedActions", "organizationalScope");
+        c.GraphMap("detectionAction/alertTemplate", "title", "description", "severity", "recommendedActions", "entityMappings", "customDetails", "tactics");
+        c.Map("detectionAction/alertTemplate/customDetails");
+        if (c.GraphMap("detectionAction/organizationalScope", "deviceGroups") is not null)
+        {
+            c.List("detectionAction/organizationalScope/deviceGroups");
+        }
+
         var template = c.Body.Obj("detectionAction", "alertTemplate");
         if (string.IsNullOrWhiteSpace(template.Str("title")))
         {
@@ -390,8 +406,9 @@ public static partial class RuleValidator
         }
 
         const string MappingPath = "detectionAction/alertTemplate/entityMappings";
-        foreach (var (group, items) in template.Obj("entityMappings") ?? [])
+        foreach (var (group, items) in c.Map(MappingPath) ?? [])
         {
+            c.List($"{MappingPath}/{group}");
             if (!EntityTypes.Defender.TryGetValue(group, out var columns))
             {
                 c.Error($"{MappingPath}/{group}", $"Unknown entity group '{group}'. Use one of: {string.Join(", ", EntityTypes.Defender.Keys)}.");
@@ -412,18 +429,50 @@ public static partial class RuleValidator
             }
         }
 
-        // A warning and not an error, because a rule pulled from the tenant may already be stored this way.
-        foreach (var technique in (template.Arr("tactics") ?? []).SelectMany(t => t.Arr("techniques") ?? []).Select(t => t.Str("technique")))
-        {
-            if (technique?.Split('.') is [var parent, _])
-            {
-                c.Warn("detectionAction/alertTemplate/tactics", $"'{technique}' is a sub-technique. List it in 'subTechniques' under 'technique: {parent}'.");
-            }
-        }
-
+        MitreTactics(c);
         AlertText(c, template, analysis);
         EventColumns(c, analysis);
         AutomatedActions(c, analysis);
+    }
+
+    /// <summary>The shape from https://learn.microsoft.com/graph/api/resources/security-mitretactic.</summary>
+    private static void MitreTactics(Context c)
+    {
+        const string Path = "detectionAction/alertTemplate/tactics";
+        for (var i = 0; i < c.List(Path); i++)
+        {
+            if (c.GraphMap($"{Path}/{i}", "tactic", "techniques") is null)
+            {
+                continue;
+            }
+
+            c.GraphValue($"{Path}/{i}/tactic", Tactics);
+            var techniques = $"{Path}/{i}/techniques";
+            for (var j = 0; j < c.List(techniques); j++)
+            {
+                if (c.GraphMap($"{techniques}/{j}", "technique", "subTechniques") is not { } entry)
+                {
+                    continue;
+                }
+
+                var technique = entry.Str("technique");
+                if (technique is null || !TechniquePattern().IsMatch(technique))
+                {
+                    c.Error($"{techniques}/{j}/technique", $"'{technique ?? entry["technique"].ToText()}' is not a MITRE ATT&CK technique ID such as T1078.");
+                }
+                else if (technique.Split('.') is [var parent, _])
+                {
+                    // A warning and not an error, because a rule pulled from the tenant may already be stored this way.
+                    c.Warn($"{techniques}/{j}/technique", $"'{technique}' is a sub-technique. List it in 'subTechniques' under 'technique: {parent}'.");
+                }
+
+                c.List($"{techniques}/{j}/subTechniques");
+                foreach (var sub in entry.Strings("subTechniques").Where(s => technique is not null && !s.StartsWith(technique.Split('.')[0] + ".", StringComparison.Ordinal)))
+                {
+                    c.Error($"{techniques}/{j}/subTechniques", $"'{sub}' is not a sub-technique of {technique}, such as {technique!.Split('.')[0]}.001.");
+                }
+            }
+        }
     }
 
     /// <summary>Limits from https://learn.microsoft.com/defender-xdr/custom-detection-rules.</summary>
@@ -508,26 +557,43 @@ public static partial class RuleValidator
         ["stopAndQuarantineFiles"] = ["deviceIdColumn", "sha1Column"],
     };
 
+    private static readonly Dictionary<string, string[]> OptionalActionSettings = new()
+    {
+        ["allowFiles"] = ["sha1Column", "sha256Column", "deviceGroupNames"],
+        ["blockFiles"] = ["sha1Column", "sha256Column", "deviceGroupNames"],
+        ["isolateDevices"] = ["isolationType"],
+    };
+
     /// <summary>An action finds its target through a query column. If that column is missing, the response never happens.</summary>
     private static void AutomatedActions(Context c, KqlAnalysis? analysis)
     {
         const string Path = "detectionAction/automatedActions";
-        if (DetectionRule.ActionsIn(c.Body) is not { Count: > 0 } actions)
+        if (c.GraphMap(Path, [.. ActionColumns.Keys]) is not { Count: > 0 } map)
         {
             return;
         }
 
-        c.Warn(Path, $"This rule acts without an analyst: {string.Join(", ", actions)}.");
-        foreach (var action in actions)
+        if (DetectionRule.ActionsIn(c.Body) is { Count: > 0 } acting)
         {
-            if (!ActionColumns.TryGetValue(action, out var required))
-            {
-                c.Warn($"{Path}/{action}", $"'{action}' is not an action this version knows. Check the spelling. Known actions: {string.Join(", ", ActionColumns.Keys)}.");
-            }
+            c.Warn(Path, $"This rule acts without an analyst: {string.Join(", ", acting)}.");
+        }
 
-            foreach (var item in (c.Body.Arr("detectionAction", "automatedActions", action) ?? []).OfType<JsonObject>())
+        foreach (var action in map.Select(p => p.Key))
+        {
+            ActionColumns.TryGetValue(action, out var required);
+            for (var i = 0; i < c.List($"{Path}/{action}"); i++)
             {
-                foreach (var name in (required ?? []).Where(n => item.Str(n) is null))
+                if (required is null || c.GraphMap($"{Path}/{action}/{i}", [.. required, .. OptionalActionSettings.GetValueOrDefault(action, [])]) is not { } item)
+                {
+                    continue;
+                }
+
+                if (item.ContainsKey("isolationType"))
+                {
+                    c.GraphValue($"{Path}/{action}/{i}/isolationType", ["full", "selective"]);
+                }
+
+                foreach (var name in required.Where(n => item.Str(n) is null))
                 {
                     c.Error($"{Path}/{action}", $"'{action}' needs '{name}', the query column that says what to act on.");
                 }
@@ -670,6 +736,66 @@ public static partial class RuleValidator
             }
 
             return map;
+        }
+
+        /// <summary>As <see cref="Map"/>, for a part of a Defender detection.</summary>
+        public JsonObject? GraphMap(string path, params string[] known)
+        {
+            var map = Map(path);
+            if (map is not null)
+            {
+                GraphKeys(path, map, known);
+            }
+
+            return map;
+        }
+
+        /// <summary>
+        /// Graph v1.0 gains settings without a new version number, and a pulled detection holds whatever it returned. So an
+        /// unknown name is only an error when it looks like a misspelling, or is an old one from the beta API.
+        /// </summary>
+        public void GraphKeys(string path, JsonObject map, params string[] known)
+        {
+            foreach (var key in map.Select(p => p.Key).Where(k => !known.Contains(k)))
+            {
+                var where = path.Length == 0 ? key : $"{path}/{key}";
+                if (BetaNames.TryGetValue(key, out var replacement) && known.Contains(replacement))
+                {
+                    Error(where, $"'{key}' is a name from the beta API that v1.0 does not have. Use '{replacement}'.");
+                }
+                else if (Spelling.Closest(key, known) is { } close)
+                {
+                    Error(where, $"'{key}' is not a known setting. Did you mean '{close}'?");
+                }
+                else
+                {
+                    Warn(where, $"'{key}' is not a setting this version knows, so Defender may refuse it. Known here: {string.Join(", ", known)}.");
+                }
+            }
+        }
+
+        public void GraphValue(string path, string[] known)
+        {
+            var node = Find(path);
+            if (node is null)
+            {
+                Error(path, $"'{Name(path)}' is required.");
+            }
+            else if (node.Str() is not { } value)
+            {
+                Error(path, $"'{Name(path)}' must be text.");
+            }
+            else if (!known.Contains(value, StringComparer.OrdinalIgnoreCase))
+            {
+                if (Spelling.Closest(value, known) is { } close)
+                {
+                    Error(path, $"'{value}' is not valid for '{Name(path)}'. Did you mean '{close}'?");
+                }
+                else
+                {
+                    Warn(path, $"'{value}' is not a value for '{Name(path)}' that this version knows. Known values: {string.Join(", ", known)}.");
+                }
+            }
         }
 
         /// <summary>Checks that a setting, if it is there, is a list, and returns how many items it has.</summary>
