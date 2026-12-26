@@ -452,7 +452,46 @@ public sealed class EvidenceTests
 
 public sealed class KqlClientTests
 {
-    private static KqlClient Client(FakeHttp http) => new(Make.Api(http), _ => Task.FromResult("ws-guid"));
+    private static KqlClient Client(FakeHttp http) => new(Make.Api(http), _ => Task.FromResult("ws-guid"), new FixedTime());
+
+    private sealed class FixedTime : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
+    }
+
+    [Theory]
+    [InlineData("T | where TimeGenerated > ago(14d)", "P14D")]
+    [InlineData("T | where TimeGenerated > ago(1h)", "P1D")]
+    [InlineData("T", "P1D")]
+    [InlineData("let back = 2.5d;\nlet recent = 1h;\nT | where TimeGenerated between (ago(back) .. ago(recent))", "P2DT12H")]
+    [InlineData("T | where TimeGenerated between (datetime(2026-12-20) .. datetime(2026-12-21T06:00:00Z))", "P6DT12H")]
+    [InlineData("T | extend Epoch = datetime(1970-01-01) + 1s * Seconds", "P1D")]
+    [InlineData("T | where Name == 'ago(90d)' // ago(60d)", "P1D")]
+    [InlineData("T | where TimeGenerated > ago(", "P1D")]
+    public void Range_covers_what_the_query_itself_looks_back(string query, string range) =>
+        Assert.Equal(range, Durations.ToIso(Client(new FakeHttp(_ => Make.Json("{}"))).RangeFor(query)));
+
+    [Theory]
+    [InlineData(KqlEngine.LogAnalytics, "T | where TimeGenerated > ago(14d)", 1, "Only the last 24 hours were searched, but the query looks back 14 days. Use a longer time range to search it all.")]
+    [InlineData(KqlEngine.LogAnalytics, "T | where TimeGenerated > ago(14d)", 14, null)]
+    [InlineData(KqlEngine.LogAnalytics, "DeviceEvents", 90, null)]
+    [InlineData(KqlEngine.Hunting, "DeviceEvents", 30, null)]
+    [InlineData(KqlEngine.Hunting, "SigninLogs", 90, null)]
+    [InlineData(KqlEngine.Hunting, "DeviceEvents", 90, "Defender normally keeps 30 days of its own data, so older events may be missing.")]
+    public async Task Search_that_covered_less_than_asked_says_so(KqlEngine engine, string query, int days, string? warning)
+    {
+        var http = new FakeHttp(_ => Make.Json("""{"tables":[{"columns":[],"rows":[]}],"schema":[],"results":[]}"""));
+        Assert.Equal(warning, (await Client(http).RunAsync(engine, query, TimeSpan.FromDays(days), default)).Warning);
+    }
+
+    [Fact]
+    public async Task Hunting_result_that_was_cut_off_says_so()
+    {
+        var rows = string.Join(',', Enumerable.Repeat("{}", 100_000));
+        var result = await Client(new FakeHttp(_ => Make.Json($$"""{"schema":[],"results":[{{rows}}]}"""))).RunAsync(KqlEngine.Hunting, "DeviceEvents", TimeSpan.FromDays(1), default);
+        Assert.StartsWith("Defender returns 100,000 rows at most, so there may be more.", result.Warning);
+    }
+
 
     [Fact]
     public async Task Log_analytics_results_and_partial_errors_are_read()

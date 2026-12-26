@@ -23,7 +23,7 @@ internal static class KqlCommands
         var file = new Option<string?>("--file", "-f") { Description = "Read the query from a .kql file." };
         var engine = new Option<string>("--engine", "-e") { Description = "logs (Log Analytics) or hunting (Defender advanced hunting).", DefaultValueFactory = _ => "logs" };
         engine.AcceptOnlyFromAmong("logs", "hunting");
-        var since = new Option<string>("--since") { Description = "How far back to look, such as 1h, 24h or 30d.", DefaultValueFactory = _ => "24h" };
+        var since = new Option<string?>("--since") { Description = "How far back to look, such as 1h, 24h or 30d. If you leave it out, 24h, or longer when the query itself looks back further." };
         var format = CommandContext.Format("table", "json", "csv");
         var command = new Command("run", "Run a query and print the results.") { query, file, engine, since, format };
         context.Handle(command, async (parse, cancellationToken) =>
@@ -31,7 +31,9 @@ internal static class KqlCommands
             var text = parse.GetValue(file) is { } path
                 ? await File.ReadAllTextAsync(Path.GetFullPath(path, context.Host.WorkingDirectory), cancellationToken)
                 : parse.GetValue(query) == "-" ? await context.Host.In.ReadToEndAsync(cancellationToken) : parse.GetValue(query);
-            var result = await context.Open(parse).Kql.RunAsync(ParseEngine(parse.GetValue(engine)!), text ?? "", Durations.ParseFlexible(parse.GetValue(since)!), cancellationToken);
+            var kql = context.Open(parse).Kql;
+            var range = parse.GetValue(since) is { } given ? Durations.ParseFlexible(given) : kql.RangeFor(text ?? "");
+            var result = await kql.RunAsync(ParseEngine(parse.GetValue(engine)!), text ?? "", range, cancellationToken);
             var headers = result.Columns.Select(c => c.Name).ToList();
             switch (parse.GetValue(format))
             {

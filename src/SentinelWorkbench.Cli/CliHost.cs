@@ -101,7 +101,7 @@ public sealed class Workbench
         Sentinel = new SentinelClient(Api, config.Workspace);
         Defender = new DefenderClient(Api);
         Incidents = new IncidentClient(Api, host.Time);
-        Kql = new KqlClient(Api, Sentinel.GetWorkspaceIdAsync);
+        Kql = new KqlClient(Api, Sentinel.GetWorkspaceIdAsync, host.Time);
         Doctor = new Doctor(Api, config);
         Library = new LibraryReader(http, endpoints, host.Processes, config.LibraryReference, host.Env(LibraryReader.PathVariable));
     }

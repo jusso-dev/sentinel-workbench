@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.4.2
+
+- `kql run` searches as far back as the query itself does. Before, a query with `ago(14d)` only searched the last 24 hours unless you added `--since 14d`, and did not say so.
+- Query results, on the page and on the command line, now warn when less was searched than you asked for: when the time range is shorter than the query's own, when a hunting query goes back further than the 30 days Defender normally keeps, and when a hunting result reached the limit of 100,000 rows.
+
 ## 0.4.1
 
 - A continuous (`PT0S`) custom detection that reads more than one table, or uses the `LatestDeliveryAction` or `LatestDeliveryLocation` column of `EmailEvents`, is now reported by `gitops validate`. Defender does not allow either. `detections migrate` takes the same two into account when it chooses a frequency for a converted NRT rule.

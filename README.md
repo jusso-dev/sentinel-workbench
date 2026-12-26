@@ -236,7 +236,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since` |
 | `incidents show <id>` | Show one incident with its alerts, evidence and comments |
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident |
-| `kql run "<query>"` | Run a query. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
+| `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
 | `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them |
 | `library list`, `library show <name>` | Browse published detections and hunting queries |
 | `library import`, `library update` | Save them to your repository, and keep them up to date |

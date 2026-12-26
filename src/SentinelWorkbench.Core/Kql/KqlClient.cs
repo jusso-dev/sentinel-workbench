@@ -15,8 +15,17 @@ public sealed record KqlColumn(string Name, string Type);
 
 public sealed record KqlResult(IReadOnlyList<KqlColumn> Columns, IReadOnlyList<JsonNode?[]> Rows, string? Warning);
 
-public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string>> workspaceId)
+public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string>> workspaceId, TimeProvider time)
 {
+    public static readonly TimeSpan DefaultRange = TimeSpan.FromHours(24);
+
+    /// <summary>Both from https://learn.microsoft.com/graph/api/resources/security-api-overview. Some licences keep data for longer.</summary>
+    private const int MaxHuntingRows = 100_000;
+    private static readonly TimeSpan DefenderHistory = TimeSpan.FromDays(30);
+
+    /// <summary>The range for a query when the user gives none: at least a day, and as far back as the query itself looks.</summary>
+    public TimeSpan RangeFor(string query) => KqlLookback.Longest(query, time.GetUtcNow()) is { } own && own > DefaultRange ? own : DefaultRange;
+
     public async Task<KqlResult> RunAsync(KqlEngine engine, string query, TimeSpan? timespan, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -24,9 +33,36 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
             throw new WorkbenchException("The query is empty.");
         }
 
-        return engine == KqlEngine.LogAnalytics
+        var result = engine == KqlEngine.LogAnalytics
             ? await RunLogsAsync(query, timespan, cancellationToken)
             : await RunHuntingAsync(query, timespan, cancellationToken);
+        List<string> warnings = [.. result.Warning is null ? [] : new[] { result.Warning }, .. Gaps(engine, query, timespan, result.Rows.Count)];
+        return result with { Warning = warnings.Count == 0 ? null : string.Join(' ', warnings) };
+    }
+
+    /// <summary>Says when less was searched or returned than was asked for. Otherwise "no rows" looks like "it never happened".</summary>
+    private IEnumerable<string> Gaps(KqlEngine engine, string query, TimeSpan? timespan, int rows)
+    {
+        // A minute is allowed for the time since the range was worked out.
+        if (timespan is { } range && KqlLookback.Longest(query, time.GetUtcNow()) is { } own && own > range + TimeSpan.FromMinutes(1))
+        {
+            yield return $"Only the last {KqlLookback.Describe(range)} were searched, but the query looks back {KqlLookback.Describe(own)}. Use a longer time range to search it all.";
+        }
+
+        if (engine != KqlEngine.Hunting)
+        {
+            yield break;
+        }
+
+        if (timespan > DefenderHistory && KqlAnalysis.Run(query).Words.Overlaps(KqlTables.Defender))
+        {
+            yield return "Defender normally keeps 30 days of its own data, so older events may be missing.";
+        }
+
+        if (rows >= MaxHuntingRows)
+        {
+            yield return $"Defender returns {MaxHuntingRows:N0} rows at most, so there may be more. Summarise or filter the query to see the rest.";
+        }
     }
 
     /// <summary>

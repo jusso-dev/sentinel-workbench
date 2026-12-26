@@ -137,7 +137,7 @@ internal static class WebApi
         api.MapPost("/kql", async (KqlRequest body, CancellationToken cancellationToken) =>
         {
             var started = host.Time.GetTimestamp();
-            var result = await workbench.Kql.RunAsync(KqlCommands.ParseEngine(body.Engine), body.Query, Durations.ParseFlexible(Blank(body.Since) ?? "24h"), cancellationToken);
+            var result = await workbench.Kql.RunAsync(KqlCommands.ParseEngine(body.Engine), body.Query, Blank(body.Since) is { } since ? Durations.ParseFlexible(since) : workbench.Kql.RangeFor(body.Query), cancellationToken);
             return Json(new JsonObject
             {
                 ["columns"] = CommandContext.ToArray(result.Columns.Select(c => new JsonObject { ["name"] = c.Name, ["type"] = c.Type })),
