@@ -9,7 +9,8 @@ public enum KqlTokenKind
     Comment,
 }
 
-public readonly record struct KqlToken(KqlTokenKind Kind, string Text, int Line, int Column)
+/// <param name="Start">Where the token begins in the query text.</param>
+public readonly record struct KqlToken(KqlTokenKind Kind, string Text, int Line, int Column, int Start)
 {
     public bool Is(string text) => Kind is KqlTokenKind.Symbol or KqlTokenKind.Word && string.Equals(Text, text, StringComparison.Ordinal);
 }
@@ -49,7 +50,7 @@ public static class KqlLexer
             {
                 var end = text.IndexOf('\n', i);
                 end = end < 0 ? text.Length : end;
-                tokens.Add(new(KqlTokenKind.Comment, text[i..end].TrimEnd(), line, column));
+                tokens.Add(new(KqlTokenKind.Comment, text[i..end].TrimEnd(), line, column, i));
                 i = end;
                 continue;
             }
@@ -60,7 +61,7 @@ public static class KqlLexer
                 var startLine = line;
                 i += prefix;
                 var closed = ReadString(prefix > 0 && text[(start)..(start + prefix)].Contains('@'));
-                tokens.Add(new(KqlTokenKind.String, text[start..i], startLine, column));
+                tokens.Add(new(KqlTokenKind.String, text[start..i], startLine, column, start));
                 if (!closed)
                 {
                     issues.Add(new(true, startLine, column, "This string is never closed."));
@@ -78,7 +79,7 @@ public static class KqlLexer
                     i++;
                 }
 
-                tokens.Add(new(KqlTokenKind.Word, text[start..i], line, column));
+                tokens.Add(new(KqlTokenKind.Word, text[start..i], line, column, start));
                 continue;
             }
 
@@ -90,7 +91,7 @@ public static class KqlLexer
                     i++;
                 }
 
-                tokens.Add(new(KqlTokenKind.Number, text[start..i], line, column));
+                tokens.Add(new(KqlTokenKind.Number, text[start..i], line, column, start));
                 continue;
             }
 
@@ -99,7 +100,7 @@ public static class KqlLexer
                 issues.Add(new(true, line, column, "Curly quotes are not valid in KQL. Replace them with straight quotes."));
             }
 
-            tokens.Add(new(KqlTokenKind.Symbol, c.ToString(), line, column));
+            tokens.Add(new(KqlTokenKind.Symbol, c.ToString(), line, column, i));
             i++;
         }
 

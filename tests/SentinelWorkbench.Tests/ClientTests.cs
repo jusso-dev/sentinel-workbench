@@ -479,12 +479,21 @@ public sealed class KqlClientTests
         Assert.Equal(["t", "a.exe"], result.Rows[0].Select(KqlCells.Text));
     }
 
-    [Fact]
-    public async Task Dry_run_asks_for_no_rows()
+    [Theory]
+    [InlineData("T // last line comment;", "T")]
+    [InlineData("T\n| take 5;\n// Why this matters; see the runbook\n", "T\n| take 5")]
+    [InlineData("let d = 1h;\nT // busy\n| summarize N = count() by bin(TimeGenerated, d)\n| render timechart with (title = \"a | b\", ymin = 0);", "let d = 1h;\nT // busy\n| summarize N = count() by bin(TimeGenerated, d)")]
+    [InlineData("T | render table", "T")]
+    [InlineData("T | extend render = '| render' | where render != ''", "T | extend render = '| render' | where render != ''")]
+    [InlineData("T | join (U | where A == 1) on A", "T | join (U | where A == 1) on A")]
+    [InlineData("let a = T | render table;\nunion a, U", "let a = T | render table;\nunion a, U")]
+    [InlineData("print x = 1;;", "print x = 1")]
+    [InlineData("T |", "T |")]
+    public async Task Dry_run_asks_for_no_rows_and_stays_a_valid_query(string query, string kept)
     {
         var http = new FakeHttp(_ => Make.Json("""{"tables":[{"columns":[],"rows":[]}]}"""));
-        await Client(http).DryRunAsync(KqlEngine.LogAnalytics, "T // last line comment;", default);
-        Assert.Equal("T // last line comment\n| take 0", (string)http.Requests[0].Json["query"]!);
+        await Client(http).DryRunAsync(KqlEngine.LogAnalytics, query, default);
+        Assert.Equal(kept + "\n| take 0", (string)http.Requests[0].Json["query"]!);
     }
 
     [Fact]

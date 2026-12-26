@@ -34,7 +34,36 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
     /// unknown tables, misspelt columns and type errors that the offline checks cannot see.
     /// </summary>
     public Task<KqlResult> DryRunAsync(KqlEngine engine, string query, CancellationToken cancellationToken) =>
-        RunAsync(engine, query.TrimEnd().TrimEnd(';') + "\n| take 0", TimeSpan.FromHours(1), cancellationToken);
+        RunAsync(engine, WithoutRows(query), TimeSpan.FromHours(1), cancellationToken);
+
+    /// <summary>
+    /// Adds "take 0" to the last statement. A final semicolon and any comment after it would cut that off from the query.
+    /// "render" only draws a chart and has to be the last operator, so it is left out.
+    /// </summary>
+    internal static string WithoutRows(string query)
+    {
+        var tokens = KqlLexer.Tokenise(query, []).Where(t => t.Kind != KqlTokenKind.Comment).ToList();
+        while (tokens.Count > 0 && tokens[^1].Is(";"))
+        {
+            tokens.RemoveAt(tokens.Count - 1);
+        }
+
+        var end = tokens.Count == 0 ? query.Length : tokens[^1].Start + tokens[^1].Text.Length;
+        var depth = 0;
+        for (var i = tokens.Count - 1; i > 0; i--)
+        {
+            var token = tokens[i];
+            depth += token.Kind != KqlTokenKind.Symbol ? 0 : token.Text is ")" or "]" or "}" ? 1 : token.Text is "(" or "[" or "{" ? -1 : 0;
+            if (depth == 0 && (token.Is("|") || token.Is(";")))
+            {
+                // This is the last operator, or the last statement has only one part.
+                end = token.Is("|") && i + 1 < tokens.Count && tokens[i + 1].Is("render") ? token.Start : end;
+                break;
+            }
+        }
+
+        return query[..end].TrimEnd() + "\n| take 0";
+    }
 
     private async Task<KqlResult> RunLogsAsync(string query, TimeSpan? timespan, CancellationToken cancellationToken)
     {

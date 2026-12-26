@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.3.2
+
+- `kql validate --live` and `gitops validate --live` no longer report a good query as rejected when it ends in `render`, or has a comment after its last semicolon. Hunting queries that draw a chart were the most likely to be affected.
+
 ## 0.3.1
 
 - The incident page no longer overwrites a colleague's work. If someone else assigned, classified or closed the incident after you opened it, nothing is saved. The page shows their change and says what it was.
