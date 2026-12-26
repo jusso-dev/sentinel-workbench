@@ -53,8 +53,7 @@ steps:
       inlineScript: |
         set -euo pipefail
         target="${SYSTEM_PULLREQUEST_TARGETBRANCH:-refs/heads/main}"
-        sentinel-workbench gitops plan --base-ref "origin/${target#refs/heads/}" --format markdown > "$AGENT_TEMPDIRECTORY/plan.md"
-        cat "$AGENT_TEMPDIRECTORY/plan.md"
+        sentinel-workbench gitops plan --base-ref "origin/${target#refs/heads/}" --comment-file "$AGENT_TEMPDIRECTORY/plan.md"
         echo "##vso[task.uploadsummary]$AGENT_TEMPDIRECTORY/plan.md"
     env:
       SENTINEL_WORKBENCH_AUTH: azure-cli

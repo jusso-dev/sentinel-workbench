@@ -58,6 +58,8 @@ jobs:
                 scriptLocation: inlineScript
                 inlineScript: |
                   set -euo pipefail
-                  sentinel-workbench gitops apply --yes
+                  # Compares with the commit before this merge, so changes made in Git are not reported as portal drift.
+                  base=$(git rev-parse --verify --quiet HEAD^1 || echo HEAD)
+                  sentinel-workbench gitops apply --yes --base-ref "$base"
               env:
                 SENTINEL_WORKBENCH_AUTH: azure-cli

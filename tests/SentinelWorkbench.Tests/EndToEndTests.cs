@@ -223,7 +223,7 @@ public sealed class ScaffolderTests
     }
 
     [Theory]
-    [InlineData("github-actions/sentinel-plan.yml", "id-token: write", "gitops plan", "--format markdown", "pull-requests: write", "sha256sum --check")]
+    [InlineData("github-actions/sentinel-plan.yml", "id-token: write", "gitops plan", "--comment-file", "pull-requests: write", "sha256sum --check")]
     [InlineData("github-actions/sentinel-apply.yml", "id-token: write", "gitops apply --yes", "environment: sentinel-production", "cancel-in-progress: false", "sha256sum --check")]
     [InlineData("azure-devops/sentinel-plan.yml", "AzureCLI@2", "SYSTEM_ACCESSTOKEN: $(System.AccessToken)", "pullRequests/", "gitops plan", "sha256sum --check")]
     [InlineData("azure-devops/sentinel-apply.yml", "AzureCLI@2", "gitops apply --yes", "environment: sentinel-production", "SENTINEL_WORKBENCH_AUTH: azure-cli", "sha256sum --check")]
@@ -238,6 +238,15 @@ public sealed class ScaffolderTests
         // Deleting rules must stay a deliberate choice, so no template turns it on.
         Assert.DoesNotContain(text.Split('\n'), l => !l.TrimStart().StartsWith('#') && l.Contains("--prune", StringComparison.Ordinal));
     }
+
+    /// <summary>A pipeline written by this version must download this version, because older ones may lack its options.</summary>
+    [Theory]
+    [InlineData("github-actions/sentinel-plan.yml")]
+    [InlineData("github-actions/sentinel-apply.yml")]
+    [InlineData("azure-devops/sentinel-plan.yml")]
+    [InlineData("azure-devops/sentinel-apply.yml")]
+    public void Templates_download_the_version_they_were_written_for(string name) =>
+        Assert.Equal([$"v{CliHost.Version}"], System.Text.RegularExpressions.Regex.Matches(EmbeddedFiles.Template(name), @"\bv\d+\.\d+\.\d+\b").Select(m => m.Value));
 
     [Fact]
     public void Templates_look_for_the_marker_the_plan_writes()

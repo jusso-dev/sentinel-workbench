@@ -151,7 +151,7 @@ internal sealed class TempRepo : IDisposable
     {
         string[] identity = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
         var result = await new ProcessRunner().RunAsync("git", [.. identity, .. arguments], Root, TimeSpan.FromSeconds(30), CancellationToken.None);
-        Assert.True(result is { ExitCode: 0 }, result?.Error);
+        Assert.True(result is { ExitCode: 0 }, result is null ? "git could not be started" : $"git {string.Join(' ', arguments)}: exit {result.ExitCode}: {result.Error}");
     }
 
     public void Dispose()

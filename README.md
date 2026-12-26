@@ -32,7 +32,7 @@ For many SOC teams that is a step back in daily work. Analytics rule pages stall
 
 There is no service to sign up for. Your tokens and data only travel between your machine and Microsoft.
 
-> **Status:** version 0.1. It is tested against a mock tenant built from Microsoft's published API reference. Try it on a non-production workspace first, and use `--dry-run`.
+> **Status:** early release. It is tested against a mock tenant built from Microsoft's published API reference. Try it on a non-production workspace first, and use `--dry-run`.
 
 ## What this solves, and what stays a Microsoft limit
 
@@ -323,7 +323,7 @@ scripts/smoke-test.sh out/sentinel-workbench
 
 Use `linux-x64`, `linux-arm64`, `osx-x64` or `win-x64` for other systems. The result is a single file of about 13 MB that does not need .NET installed. Linux builds need glibc at least as new as the build machine's.
 
-To release, push a version tag such as `v0.1.0`. The [release workflow](.github/workflows/release.yml) builds each platform and publishes the files with their SHA-256 checksums. The pipeline templates download from there, so they need at least one release to exist.
+To release, set the version in `Directory.Build.props` and the four pipeline templates, add a section to [CHANGELOG.md](CHANGELOG.md), then push a matching tag such as `v0.1.0`. The [release workflow](.github/workflows/release.yml) builds each platform and publishes the files with their SHA-256 checksums. The pipeline templates download from there, so they need at least one release to exist.
 
 ### Try it without a tenant
 

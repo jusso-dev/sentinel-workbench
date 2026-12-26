@@ -66,5 +66,8 @@ jobs:
           BEFORE_SHA: ${{ github.event.before || 'HEAD' }}
         run: |
           set -euo pipefail
-          sentinel-workbench gitops apply --yes --base-ref "$BEFORE_SHA" | tee "$RUNNER_TEMP/apply.txt"
+          # The summary is written even when a rule fails, because that is when it is needed most.
+          status=0
+          sentinel-workbench gitops apply --yes --base-ref "$BEFORE_SHA" 2>&1 | tee "$RUNNER_TEMP/apply.txt" || status=$?
           { echo '```text'; cat "$RUNNER_TEMP/apply.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

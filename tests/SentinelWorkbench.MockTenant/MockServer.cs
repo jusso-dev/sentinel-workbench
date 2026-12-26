@@ -22,6 +22,9 @@ public sealed class MockServer : IAsyncDisposable
     /// <summary>Status the preview version of the rule list fails with, or null when it works.</summary>
     public int? PreviewListFailure { get; set; }
 
+    /// <summary>ID of a Sentinel rule whose writes are refused, or null to accept every write.</summary>
+    public string? RejectWritesTo { get; set; }
+
     /// <summary>App registrations by object ID, and the app IDs that have a service principal.</summary>
     public Dictionary<string, JsonObject> Apps { get; } = [];
 
@@ -101,6 +104,11 @@ public sealed class MockServer : IAsyncDisposable
         _app.MapPut(Rules + "/{id}", async (string id, HttpRequest request) =>
         {
             var body = (await JsonNode.ParseAsync(request.Body))!.AsObject();
+            if (id == RejectWritesTo)
+            {
+                return Error(400, "BadRequest", "The query refers to a table that does not exist.");
+            }
+
             if (IsPreviewKind(body) && !IsPreview(request))
             {
                 return Error(400, "BadRequest", $"Kind {body["kind"]} is not supported in this API version.");

@@ -145,11 +145,17 @@ internal static class GitOpsCommands
         format.AcceptOnlyFromAmong("text", "markdown", "json");
         var source = SourceOption();
         var baseRef = BaseRefOption();
+        var commentFile = new Option<string?>("--comment-file") { Description = "Also write a pull request comment to this file. It is shortened to fit, while the output here is always complete." };
         var detailed = new Option<bool>("--detailed-exitcode") { Description = "Exit with 2 when there are changes, for scheduled drift checks." };
-        var command = new Command("plan", "Show how Git and the tenant differ. Changes nothing.") { format, source, baseRef, detailed };
+        var command = new Command("plan", "Show how Git and the tenant differ. Changes nothing.") { format, source, baseRef, commentFile, detailed };
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var (plan, _) = await context.Open(parse).PlanAsync(context.Host, parse.GetValue(baseRef), Sources(parse, source), cancellationToken);
+            if (parse.GetValue(commentFile) is { } file)
+            {
+                await File.WriteAllTextAsync(Path.GetFullPath(file, context.Host.WorkingDirectory), PlanRenderer.Markdown(plan), cancellationToken);
+            }
+
             switch (parse.GetValue(format))
             {
                 case "json": context.WriteJson(PlanRenderer.Json(plan)); break;
