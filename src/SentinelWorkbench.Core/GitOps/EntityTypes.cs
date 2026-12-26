@@ -50,7 +50,7 @@ public static class EntityTypes
         }
     }
 
-    /// <summary>An empty list means the group is known but its columns are not checked.</summary>
+    /// <summary>From https://learn.microsoft.com/graph/api/resources/security-entitymappingconfiguration.</summary>
     public static readonly IReadOnlyDictionary<string, string[]> Defender = new Dictionary<string, string[]>
     {
         ["accounts"] = ["aadUserIdColumn", "dnsDomainColumn", "nameColumn", "ntDomainColumn", "sidColumn", "upnColumn", "upnSuffixColumn"],
@@ -67,9 +67,9 @@ public static class EntityTypes
         ["securityGroups"] = ["distinguishedNameColumn", "objectIdColumn", "sidColumn"],
         ["mailMessages"] = ["networkMessageIdColumn", "recipientColumn", "senderColumn", "subjectColumn"],
         ["mailClusters"] = ["queryColumn", "sourceColumn"],
-        ["amazonResources"] = [],
-        ["googleCloudResources"] = [],
-        ["oAuthApplications"] = [],
+        ["amazonResources"] = ["amazonResourceIdColumn"],
+        ["googleCloudResources"] = ["fullResourceNameColumn"],
+        ["oAuthApplications"] = ["oAuthAppIdColumn"],
     };
 
     /// <summary>

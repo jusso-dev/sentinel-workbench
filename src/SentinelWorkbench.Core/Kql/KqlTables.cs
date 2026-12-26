@@ -16,7 +16,10 @@ public static class KqlTables
     /// <summary>Defender tables that describe alerts, behaviours or assets instead of single events, so they have no ReportId.</summary>
     public static readonly HashSet<string> WithoutReportId = ["AlertEvidence", "AlertInfo", "BehaviorEntities", "BehaviorInfo", "ExposureGraphEdges", "ExposureGraphNodes"];
 
-    /// <summary>Tables a custom detection can watch continuously.</summary>
+    /// <summary>Columns of EmailEvents that a continuous detection cannot use.</summary>
+    public static readonly string[] NotContinuousColumns = ["LatestDeliveryAction", "LatestDeliveryLocation"];
+
+    /// <summary>Tables a custom detection can watch continuously. It can only read one of them.</summary>
     public static readonly HashSet<string> Continuous =
     [
         "AlertEvidence", "CloudAppEvents", "DeviceEvents", "DeviceFileCertificateInfo", "DeviceFileEvents", "DeviceImageLoadEvents",

@@ -316,8 +316,10 @@ public sealed class RepositoryTests
     [InlineData("""{"status":"autoDisabled"}""", "set by Defender")]
     [InlineData("""{"schedule":{"frequency":"PT2H"}}""", "every 1, 3, 12 or 24 hours")]
     [InlineData("""{"detectionAction":{"alertTemplate":{"title":"x","severity":"High"}}}""", "not valid for 'severity'")]
-    [InlineData("""{"detectionAction":{"alertTemplate":{"title":"x","severity":"high","entityMappings":{"hosts":[{"name":"DeviceId"}]}}}}""", "not valid for hosts")]
+    [InlineData("""{"detectionAction":{"alertTemplate":{"title":"x","severity":"high","entityMappings":{"hosts":[{"name":"DeviceId"}]}}}}""", "'name' is not a known setting. Did you mean 'nameColumn'?")]
     [InlineData("""{"queryCondition":{"queryText":"DeviceEvents | join X on Y"},"schedule":{"frequency":"PT0S"}}""", "uses join")]
+    [InlineData("""{"queryCondition":{"queryText":"let d = DeviceInfo | project DeviceId; DeviceEvents | where DeviceId in (d)"},"schedule":{"frequency":"PT0S"}}""", "reads more than one table (DeviceEvents, DeviceInfo).")]
+    [InlineData("""{"queryCondition":{"queryText":"EmailEvents | where LatestDeliveryAction == 'Delivered'"},"schedule":{"frequency":"PT0S"}}""", "uses LatestDeliveryAction or LatestDeliveryLocation, which EmailEvents")]
     public void Defender_mistakes_are_caught(string change, string message)
     {
         var rule = Make.Live(Make.Detection()).Document;
@@ -392,13 +394,14 @@ public sealed class DetectionValidationTests
         rule["newSetting"] = "x";
         rule["schedule"]!["lookback"] = "PT4H";
         rule["detectionAction"]!["alertTemplate"]!["eventGroupingKind"] = "singleAlert";
+        rule["detectionAction"]!["alertTemplate"]!["entityMappings"] = JsonNode.Parse("""{"hosts":[{"deviceIdColumn":"DeviceId","osFamilyColumn":"DeviceId"}],"rockets":[{"anything":"DeviceId"}]}""");
         rule["detectionAction"]!["alertTemplate"]!["tactics"] = JsonNode.Parse("""[{"tactic":"SomethingNew","techniques":[{"technique":"T9999"}]}]""");
         rule["detectionAction"]!["automatedActions"] = JsonNode.Parse("""{"detonateFiles":[{"anything":"DeviceId"}],"isolateDevices":[{"deviceIdColumn":"DeviceId","isolationType":"network"}]}""");
 
         var findings = RuleValidator.Validate(Make.Live(rule).Document);
 
         Assert.DoesNotContain(findings, f => f.IsError);
-        foreach (var name in new[] { "newSetting", "lookback", "eventGroupingKind", "SomethingNew", "detonateFiles", "network" })
+        foreach (var name in new[] { "newSetting", "lookback", "eventGroupingKind", "osFamilyColumn", "rockets", "SomethingNew", "detonateFiles", "network" })
         {
             Assert.Contains(findings, f => f.Message.StartsWith($"'{name}' is not a ", StringComparison.Ordinal));
         }

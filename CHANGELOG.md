@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.4.1
+
+- A continuous (`PT0S`) custom detection that reads more than one table, or uses the `LatestDeliveryAction` or `LatestDeliveryLocation` column of `EmailEvents`, is now reported by `gitops validate`. Defender does not allow either. `detections migrate` takes the same two into account when it chooses a frequency for a converted NRT rule.
+- An entity identifier this version does not know is now a warning, because Microsoft is adding more. As an error, it would have blocked every plan once a pulled detection had one. A misspelt identifier is still an error, now with a suggestion.
+
 ## 0.4.0
 
 - The Incidents page can show more than the newest 100. Use **Show 100 more** at the end of the list, up to 1,000. The length is kept when you open an incident and go back.

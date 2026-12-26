@@ -264,6 +264,8 @@ public sealed class MigrationTests
     [InlineData("SigninLogs | project TimeGenerated", "PT0S")]
     [InlineData("SigninLogs | join AuditLogs on Id", "PT1H")]
     [InlineData("// note\nSigninLogs | project TimeGenerated", "PT1H")]
+    [InlineData("let a = AuditLogs | project Id; SigninLogs | where Id in (a)", "PT1H")]
+    [InlineData("let a = SigninLogs | project Id; SigninLogs | where Id in (a) and Table != 'AuditLogs'", "PT0S")]
     public void Nrt_becomes_continuous_only_when_the_query_qualifies(string query, string frequency)
     {
         var rule = Make.Scheduled(query: query);

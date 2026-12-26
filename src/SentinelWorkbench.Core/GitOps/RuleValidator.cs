@@ -13,6 +13,9 @@ public static partial class RuleValidator
     private const int MaxSentinelQueryLength = 10_000;
     private const int MaxCustomDetails = 20;
 
+    /// <summary>For Defender, from https://learn.microsoft.com/defender-xdr/custom-detection-rules.</summary>
+    private const int MaxIdentifiers = 4;
+
     /// <summary>From https://learn.microsoft.com/azure/sentinel/sentinel-service-limits.</summary>
     private static readonly (string Kind, int Limit)[] ActiveRuleLimits = [(RuleKinds.Scheduled, 512), (RuleKinds.Nrt, 50)];
 
@@ -434,25 +437,19 @@ public static partial class RuleValidator
         }
 
         const string MappingPath = "detectionAction/alertTemplate/entityMappings";
-        foreach (var (group, items) in c.Map(MappingPath) ?? [])
+        foreach (var group in (c.GraphMap(MappingPath, [.. EntityTypes.Defender.Keys]) ?? []).Select(p => p.Key))
         {
-            c.List($"{MappingPath}/{group}");
-            if (!EntityTypes.Defender.TryGetValue(group, out var columns))
+            for (var i = 0; i < c.List($"{MappingPath}/{group}"); i++)
             {
-                c.Error($"{MappingPath}/{group}", $"Unknown entity group '{group}'. Use one of: {string.Join(", ", EntityTypes.Defender.Keys)}.");
-                continue;
-            }
-
-            foreach (var item in items as JsonArray ?? [])
-            {
-                foreach (var (key, column) in item as JsonObject ?? [])
+                var item = EntityTypes.Defender.TryGetValue(group, out var columns) ? c.GraphMap($"{MappingPath}/{group}/{i}", columns) : c.Map($"{MappingPath}/{group}/{i}");
+                foreach (var (key, column) in item ?? [])
                 {
-                    if (columns.Length > 0 && !columns.Contains(key))
-                    {
-                        c.Error($"{MappingPath}/{group}", $"'{key}' is not valid for {group}. Use one of: {string.Join(", ", columns)}.");
-                    }
+                    c.Column($"{MappingPath}/{group}/{i}", column.Str(), $"'{group}.{key}'", analysis);
+                }
 
-                    c.Column($"{MappingPath}/{group}", column.Str(), $"'{group}.{key}'", analysis);
+                if (item?.Count > MaxIdentifiers)
+                {
+                    c.Warn($"{MappingPath}/{group}/{i}", $"This maps {item.Count} identifiers of one entity. Microsoft documents {MaxIdentifiers} at most.");
                 }
             }
         }
@@ -670,6 +667,15 @@ public static partial class RuleValidator
         {
             reasons.Add("the query uses join, lookup, union or externaldata.");
         }
+        else if (analysis.Words.Where(w => KqlTables.Defender.Contains(w) || KqlTables.Continuous.Contains(w)).Order(StringComparer.Ordinal).ToList() is { Count: > 1 } tables)
+        {
+            reasons.Add($"the query reads more than one table ({string.Join(", ", tables)}).");
+        }
+
+        if (analysis.Words.Contains("EmailEvents") && analysis.Words.Overlaps(KqlTables.NotContinuousColumns))
+        {
+            reasons.Add($"the query uses {string.Join(" or ", KqlTables.NotContinuousColumns)}, which EmailEvents does not have at this frequency.");
+        }
 
         if (analysis.HasComments)
         {
@@ -791,7 +797,7 @@ public static partial class RuleValidator
                 {
                     Error(where, $"'{key}' is a name from the beta API that v1.0 does not have. Use '{replacement}'.");
                 }
-                else if (Spelling.Closest(key, known) is { } close)
+                else if ((Spelling.Closest(key, known) ?? known.FirstOrDefault(k => k == key + "Column")) is { } close)
                 {
                     Error(where, $"'{key}' is not a known setting. Did you mean '{close}'?");
                 }
