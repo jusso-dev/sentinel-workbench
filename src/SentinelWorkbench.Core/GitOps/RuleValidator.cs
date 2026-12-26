@@ -13,6 +13,9 @@ public static partial class RuleValidator
     private const int MaxSentinelQueryLength = 10_000;
     private const int MaxCustomDetails = 20;
 
+    /// <summary>From https://learn.microsoft.com/azure/sentinel/sentinel-service-limits.</summary>
+    private static readonly (string Kind, int Limit)[] ActiveRuleLimits = [(RuleKinds.Scheduled, 512), (RuleKinds.Nrt, 50)];
+
     /// <summary>"SubTechniques" is only in the preview API, which NRT rules use.</summary>
     private static readonly string[] AlertProperties =
         ["AlertLink", "ConfidenceLevel", "ConfidenceScore", "ExtendedLinks", "ProductComponentName", "ProductName", "ProviderName", "RemediationSteps", "SubTechniques", "Techniques"];
@@ -63,6 +66,17 @@ public static partial class RuleValidator
             foreach (var rule in group.Skip(1))
             {
                 findings.Add(new(false, rule.File!, rule.Yaml!.LineOf("displayName"), $"{group.First().File} has the same display name."));
+            }
+        }
+
+        foreach (var (kind, limit) in ActiveRuleLimits)
+        {
+            var active = set.Rules.Where(r => r.Kind == kind && r.IsEnabled).ToList();
+            if (active.Count > limit)
+            {
+                var first = active[limit];
+                findings.Add(new(false, first.File!, first.Yaml!.LineOf("enabled"),
+                    $"The files turn on {active.Count} {kind} rules, and Sentinel runs {limit} in a workspace unless Microsoft has raised its limit. The rest may be refused."));
             }
         }
 
@@ -289,6 +303,20 @@ public static partial class RuleValidator
         if (frequency > period)
         {
             c.Error("queryFrequency", "'queryFrequency' cannot be longer than 'queryPeriod', because some events would never be checked.");
+        }
+
+        if (frequency < TimeSpan.FromHours(1) && period >= TimeSpan.FromDays(2))
+        {
+            const string Message = "A rule that looks back 2 days or more can run once an hour at most.";
+            if (period > TimeSpan.FromDays(2))
+            {
+                c.Error("queryFrequency", Message);
+            }
+            else
+            {
+                // Microsoft's pages disagree about exactly 2 days, so Sentinel may accept this one.
+                c.Warn("queryFrequency", Message);
+            }
         }
     }
 

@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.3.6
+
+- `gitops validate` now reports a Sentinel rule that runs more often than once an hour while looking back more than 2 days. Sentinel does not allow that, so the rule passed review and then failed to deploy. For exactly 2 days it is a warning, because Microsoft's pages disagree.
+- `gitops validate` warns when the files turn on more rules than Sentinel runs in a workspace: 512 scheduled or 50 near real time (NRT).
+
 ## 0.3.5
 
 - `gitops validate` and `kql validate` now check the settings inside `detectionAction` of Defender custom detections: names, tactics and techniques, entity mappings and response actions. A misspelt response action, or one written in the wrong shape, is an error with the line it is on. Names from the beta API, such as `category` and `mitreTechniques`, are reported with what replaced them.

@@ -34,6 +34,9 @@ public sealed class ConnectionTests
         return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null);
     }
 
+    /// <summary>A busy machine can run out of ports, so a connection the server waits for may never come.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     private static async Task<WorkbenchException> FailTlsAsync(string certificateHost)
     {
         using var certificate = Certificate(certificateHost, DateTimeOffset.UtcNow.AddDays(30));
@@ -58,7 +61,7 @@ public sealed class ConnectionTests
         var handler = (SocketsHttpHandler)CliHost.System().Handler;
         handler.UseProxy = false;
         var error = await FailAsync(handler, $"https://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}");
-        await server;
+        await server.WaitAsync(Patience);
         return error;
     }
 
@@ -98,10 +101,10 @@ public sealed class ConnectionTests
         var proxy = new Uri($"http://alex:s3cret@127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
 
         var error = await FailAsync(new SocketsHttpHandler { Proxy = new FixedProxy(proxy) }, "https://management.example");
-        await server;
 
         Assert.Contains(expected, error.Message);
         Assert.DoesNotContain("s3cret", error.Message + error.Fix);
+        await server.WaitAsync(Patience);
     }
 
     private static async Task<(int Sent, Exception? Error, List<double> Waits)> TryAsync(HttpMethod method, HttpRequestError fault, int failures, Exception? inner = null)

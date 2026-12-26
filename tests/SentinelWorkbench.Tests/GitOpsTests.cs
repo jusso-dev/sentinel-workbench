@@ -183,6 +183,50 @@ public sealed class RepositoryTests
     public void Sentinel_mistakes_are_caught(string property, string value, string message) =>
         Assert.Contains(RuleValidator.Validate(Make.Live(Make.Scheduled().With(property, value)).Document), f => f.IsError && f.Message.Contains(message));
 
+    [Theory]
+    [InlineData("PT5M", "P1D", null)]
+    [InlineData("PT1H", "P14D", null)]
+    [InlineData("PT30M", "PT48H", false)]
+    [InlineData("PT30M", "P2DT1H", true)]
+    [InlineData("PT59M", "P14D", true)]
+    public void Long_lookback_can_only_run_hourly(string frequency, string period, bool? isError)
+    {
+        var findings = RuleValidator.Validate(Make.Live(Make.Scheduled().With("queryFrequency", frequency).With("queryPeriod", period)).Document);
+        Assert.Equal(isError is { } expected ? [(expected, "A rule that looks back 2 days or more can run once an hour at most.")] : [], findings.Select(f => (f.IsError, f.Message)));
+    }
+
+    [Theory]
+    [InlineData(50, 5, null)]
+    [InlineData(51, 0, "The files turn on 51 NRT rules, and Sentinel runs 50 in a workspace")]
+    public void Too_many_active_rules_are_a_warning(int on, int off, string? message)
+    {
+        using var repo = new TempRepo();
+        for (var i = 0; i < on + off; i++)
+        {
+            var rule = Make.Scheduled($"rule-{i:000}", $"Rule {i}", enabled: i < on).CloneObject();
+            rule["kind"] = "NRT";
+            foreach (var key in new[] { "queryFrequency", "queryPeriod", "triggerOperator", "triggerThreshold" })
+            {
+                rule["properties"]!.AsObject().Remove(key);
+            }
+
+            repo.WriteRule(rule);
+        }
+
+        var findings = RuleValidator.Validate(RuleRepository.Load(repo.Config));
+        Assert.DoesNotContain(findings, f => f.IsError);
+        if (message is null)
+        {
+            Assert.Empty(findings);
+        }
+        else
+        {
+            var finding = Assert.Single(findings);
+            Assert.Equal("detections/sentinel/rule-050.yaml", finding.File);
+            Assert.StartsWith(message, finding.Message);
+        }
+    }
+
     private const string Grouped = """{"createIncident":true,"groupingConfiguration":{"enabled":true,"reopenClosedIncident":false,"lookbackDuration":"PT5H","matchingMethod":"Selected","groupByEntities":["ip"],"groupByAlertDetails":["Severity"],"groupByCustomDetails":["Address"]}}""";
 
     private static IReadOnlyList<Finding> Nested(string setting, string json) => RuleValidator.Validate(Make.Live(Make.Scheduled()
