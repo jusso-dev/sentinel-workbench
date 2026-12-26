@@ -7,6 +7,10 @@ namespace SentinelWorkbench.GitOps;
 public sealed record LiveRule(RuleDocument Document, bool AutoDisabled, string? Etag)
 {
     public DateTimeOffset? LastModified { get; init; }
+
+    public static LiveRule From(AlertRule rule) => new(RuleDocument.From(rule), rule.IsAutoDisabled, rule.Etag);
+
+    public static LiveRule From(DetectionRule rule) => new(RuleDocument.From(rule), rule.IsAutoDisabled, null) { LastModified = rule.LastModified };
 }
 
 /// <summary>Everything currently deployed for the chosen sources.</summary>
@@ -29,7 +33,7 @@ public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<stri
         if (sentinelRules is not null)
         {
             var list = await sentinelRules;
-            rules.AddRange(list.Rules.Select(r => new LiveRule(RuleDocument.From(r), r.IsAutoDisabled, r.Etag)));
+            rules.AddRange(list.Rules.Select(LiveRule.From));
             if (list.Warning is not null)
             {
                 warnings.Add(list.Warning);
@@ -39,7 +43,7 @@ public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<stri
 
         if (defenderRules is not null)
         {
-            rules.AddRange((await defenderRules).Select(r => new LiveRule(RuleDocument.From(r), r.IsAutoDisabled, null) { LastModified = r.LastModified }));
+            rules.AddRange((await defenderRules).Select(LiveRule.From));
         }
 
         return new LiveRules(rules, warnings) { PreviewRulesUnread = unread };

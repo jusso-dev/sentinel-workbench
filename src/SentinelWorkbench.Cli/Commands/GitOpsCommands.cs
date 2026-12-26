@@ -213,6 +213,22 @@ internal static class GitOpsCommands
         return command;
     }
 
+    /// <summary>Shows what one rule file would change, asks, and makes the change.</summary>
+    public static async Task<int> ApplyOne(CommandContext context, Workbench workbench, Plan plan, bool dryRun, bool yes, CancellationToken cancellationToken)
+    {
+        context.Host.Out.Write(PlanRenderer.Text(plan));
+        if (!plan.HasChanges || dryRun)
+        {
+            return 0;
+        }
+
+        var actions = plan.Items.SelectMany(i => i.AutomatedActions).ToList();
+        var question = (actions.Count == 0 ? "" : $"This rule acts without an analyst ({string.Join(", ", actions)}). ") + "Apply this change?";
+
+        // Naming one rule on the command line is an explicit request, so an auto-disabled rule is turned back on.
+        return context.Host.Confirm(question, yes) ? await ApplyPlan(context, workbench, plan, new ApplyOptions(ReenableAutoDisabled: true), cancellationToken) : 1;
+    }
+
     public static async Task<int> ApplyPlan(CommandContext context, Workbench workbench, Plan plan, ApplyOptions options, CancellationToken cancellationToken)
     {
         var output = context.Host.Out;

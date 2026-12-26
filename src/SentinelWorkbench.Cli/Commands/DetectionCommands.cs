@@ -1,8 +1,10 @@
 using System.CommandLine;
+using System.Net;
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.Defender;
 using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Http;
 using SentinelWorkbench.Output;
 
 namespace SentinelWorkbench.Cli.Commands;
@@ -13,8 +15,8 @@ internal static class DetectionCommands
     {
         List(context),
         Get(context),
-        Write(context, create: true),
-        Write(context, create: false),
+        Create(context),
+        Update(context),
         SetEnabled(context, true),
         SetEnabled(context, false),
         Delete(context),
@@ -72,11 +74,13 @@ internal static class DetectionCommands
         return command;
     }
 
-    private static Command Write(CommandContext context, bool create)
+    private static Option<string> FileOption() => new("--file", "-f") { Description = "Custom detection YAML file.", Required = true };
+
+    private static Command Create(CommandContext context)
     {
-        var file = new Option<string>("--file", "-f") { Description = "Custom detection YAML file.", Required = true };
+        var file = FileOption();
         var yes = CommandContext.Yes();
-        var command = new Command(create ? "create" : "update", create ? "Create a custom detection from a file." : "Update a custom detection from a file.") { file, yes };
+        var command = new Command("create", "Create a custom detection from a file.") { file, yes };
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var workbench = context.Open(parse);
@@ -91,12 +95,39 @@ internal static class DetectionCommands
                 return 1;
             }
 
-            var defender = workbench.Defender;
-            var rule = create
-                ? await defender.CreateAsync(document.ToPayload(), cancellationToken)
-                : await defender.UpdateAsync(document.Id, document.ToPayload(), cancellationToken);
-            context.Host.Out.WriteLine($"{Text.Printable(rule.DisplayName)} was {(create ? "created" : "updated")} with status {rule.Status}.");
+            var rule = await workbench.Defender.CreateAsync(document.ToPayload(), cancellationToken);
+            context.Host.Out.WriteLine($"{Text.Printable(rule.DisplayName)} was created with status {rule.Status}.");
             return 0;
+        });
+        return command;
+    }
+
+    private static Command Update(CommandContext context)
+    {
+        var file = FileOption();
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show the change without making it." };
+        var yes = CommandContext.Yes();
+        var command = new Command("update", "Update a custom detection from a file, after showing what will change.") { file, dryRun, yes };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var workbench = context.Open(parse);
+            if (GitOpsCommands.ReadRule(context, workbench, parse.GetValue(file)!, RuleSource.Defender) is not { } document)
+            {
+                return 1;
+            }
+
+            DetectionRule live;
+            try
+            {
+                live = await workbench.Defender.GetAsync(document.Id, cancellationToken);
+            }
+            catch (ApiException ex) when (ex.Status == HttpStatusCode.NotFound)
+            {
+                throw new WorkbenchException($"There is no custom detection with the ID '{document.Id}'.", ex, "Run 'detections list' to see the IDs, or 'detections create' to add this one.");
+            }
+
+            var plan = Planner.BuildOne(document, new LiveRules([LiveRule.From(live)], []));
+            return await GitOpsCommands.ApplyOne(context, workbench, plan, parse.GetValue(dryRun), parse.GetValue(yes), cancellationToken);
         });
         return command;
     }

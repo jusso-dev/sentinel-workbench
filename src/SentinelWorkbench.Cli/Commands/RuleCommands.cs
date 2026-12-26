@@ -104,9 +104,8 @@ internal static class RuleCommands
     private static async Task<Plan> PlanFile(Workbench workbench, RuleDocument document, CancellationToken cancellationToken)
     {
         var live = await workbench.Sentinel.ListAsync(cancellationToken);
-        var matching = live.Rules.Where(r => r.Id.Equals(document.Id, StringComparison.OrdinalIgnoreCase))
-            .Select(r => new LiveRule(RuleDocument.From(r), r.IsAutoDisabled, r.Etag)).ToList();
-        return Planner.Build([document], new LiveRules(matching, live.Warning is null ? [] : [live.Warning]) { PreviewRulesUnread = live.Warning }, null);
+        var matching = live.Rules.Where(r => r.Id.Equals(document.Id, StringComparison.OrdinalIgnoreCase)).Select(LiveRule.From).ToList();
+        return Planner.BuildOne(document, new LiveRules(matching, live.Warning is null ? [] : [live.Warning]) { PreviewRulesUnread = live.Warning });
     }
 
     private static Command Diff(CommandContext context)
@@ -141,17 +140,7 @@ internal static class RuleCommands
                 return 1;
             }
 
-            var plan = await PlanFile(workbench, document, cancellationToken);
-            context.Host.Out.Write(PlanRenderer.Text(plan));
-            if (!plan.HasChanges || parse.GetValue(dryRun))
-            {
-                return 0;
-            }
-
-            // Naming one rule on the command line is an explicit request, so an auto-disabled rule is turned back on.
-            return context.Host.Confirm("Apply this change?", parse.GetValue(yes))
-                ? await GitOpsCommands.ApplyPlan(context, workbench, plan, new ApplyOptions(ReenableAutoDisabled: true), cancellationToken)
-                : 1;
+            return await GitOpsCommands.ApplyOne(context, workbench, await PlanFile(workbench, document, cancellationToken), parse.GetValue(dryRun), parse.GetValue(yes), cancellationToken);
         });
         return command;
     }

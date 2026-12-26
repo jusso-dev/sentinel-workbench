@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.3.0
+
+- `detections update` now shows what will change and asks before it writes, as `rules apply` does. **Scripts need `--yes`.** Use `--dry-run` to only see the change. It also refuses to overwrite a change made by someone else in the meantime, and says when it turns an AUTO DISABLED detection back on.
+- `detections update` now clears a description that was removed from the file. Before, the old one stayed in Defender.
+- After any update to a custom detection, including by `gitops apply`, the answer from Defender is compared with the file. If a response action you removed, such as isolating a device, is still there, the update is reported as failed.
+- `rules diff` and `rules apply` call a difference `modified` instead of `drifted`, because the file is what you asked for.
+
 ## 0.2.5
 
 Commands that take one rule file (`kql validate`, `rules diff`, `rules apply`, `detections create` and `detections update`) now treat it the same way as `gitops validate`:

@@ -229,7 +229,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `rules diff --file`, `rules apply --file` | Compare or deploy one rule file |
 | `rules export` | Save rules to YAML and KQL files |
 | `detections list`, `get`, `status` | Show Defender custom detections |
-| `detections create --file`, `update --file` | Deploy one custom detection |
+| `detections create --file`, `update --file` | Deploy one custom detection. `update` shows the change and asks first |
 | `detections enable`, `disable`, `delete` | Change or remove one |
 | `detections migrate` | Check which Sentinel rules can become custom detections |
 | `detections migrate --rule <id> --scaffold <dir>` | List every gap for one rule and write a disabled draft |

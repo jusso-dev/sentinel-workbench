@@ -39,7 +39,7 @@ public sealed record LibraryChange(LibraryItem Item, RuleSource? Target, Library
     internal string? Text { get; init; }
 
     /// <summary>True when the file would hold a rule that is switched on.</summary>
-    public bool Enabled => Document is not null && LibraryImporter.IsEnabled(Document);
+    public bool Enabled => Document is { IsEnabled: true };
 
     public bool Writes => Outcome is LibraryOutcome.New or LibraryOutcome.Update or LibraryOutcome.Overwrite;
 }
@@ -182,7 +182,7 @@ public sealed partial class LibraryImporter
         }
 
         // Whether the rule is on is this team's decision, so an update never changes it.
-        SetEnabled(document, IsEnabled(local));
+        SetEnabled(document, local.IsEnabled);
         var fields = RuleCanonical.Compare(local, document);
         var edited = !FromLibrary(local) || LibraryConverter.Fingerprint(local) != local.Metadata.Str("fingerprint");
         var outcome = fields.Count == 0 ? LibraryOutcome.Unchanged : !edited ? LibraryOutcome.Update : options.Overwrite ? LibraryOutcome.Overwrite : LibraryOutcome.Edited;
@@ -193,8 +193,6 @@ public sealed partial class LibraryImporter
             Current = local,
         };
     }
-
-    internal static bool IsEnabled(RuleDocument rule) => rule.Source == RuleSource.Sentinel ? rule.Body.Bool("enabled") != false : rule.Body.Str("status") == Defender.DetectionRule.Enabled;
 
     private static void SetEnabled(RuleDocument rule, bool enabled)
     {

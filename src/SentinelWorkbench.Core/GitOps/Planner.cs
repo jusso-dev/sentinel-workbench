@@ -93,10 +93,26 @@ public static class Planner
             live.Warnings);
     }
 
+    /// <summary>
+    /// Compares one file with the live rule for a command that names it. The file is what the user wants, so a difference is
+    /// a change to make and not drift, and a rule that Microsoft turned off is changed like any other.
+    /// </summary>
+    public static Plan BuildOne(RuleDocument desired, LiveRules live)
+    {
+        var plan = Build([desired], live, [.. live.Rules.Select(r => r.Document)]);
+        return plan with
+        {
+            Items = [.. plan.Items.Select(i => i.Change != ChangeKind.AutoDisabled ? i : i with
+            {
+                Note = "Microsoft turned this rule off. " + (desired.IsEnabled ? "This file turns it back on, so fix the cause first." : "It stays off, as in the file."),
+            })],
+        };
+    }
+
     private static PlanItem Compare(RuleDocument desired, LiveRule live, RuleDocument? previous)
     {
         var fields = RuleCanonical.Compare(live.Document, desired);
-        if (live.AutoDisabled)
+        if (live.AutoDisabled && desired.Source == RuleSource.Sentinel)
         {
             // Sentinel writes the failure reason into the description, so that difference is expected.
             fields = [.. fields.Where(f => f.Path != "description")];
@@ -115,7 +131,7 @@ public static class Planner
             return item with
             {
                 Note = item.QueryChanged
-                    ? "Microsoft turned this rule off. The query in Git is different, so apply will update it and turn it back on."
+                    ? "Microsoft turned this rule off. The query in Git is different, so apply will update it" + (desired.IsEnabled ? " and turn it back on." : ". It stays off, as in Git.")
                     : "Microsoft turned this rule off and the query has not changed. Fix the cause first. Apply skips it unless --reenable-auto-disabled is used.",
             };
         }

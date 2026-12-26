@@ -100,15 +100,12 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender)
                 return new(item, ApplyOutcome.Skipped, item.Note);
         }
 
-        if (!options.DryRun)
-        {
-            await WriteAsync(item, cancellationToken);
-        }
-
-        return new(item, item.Change == ChangeKind.Added ? ApplyOutcome.Created : ApplyOutcome.Updated);
+        var detail = options.DryRun ? null : await WriteAsync(item, cancellationToken);
+        return new(item, item.Change == ChangeKind.Added ? ApplyOutcome.Created : ApplyOutcome.Updated, detail);
     }
 
-    private async Task WriteAsync(PlanItem item, CancellationToken cancellationToken)
+    /// <summary>Returns anything the user should know about a write that went through.</summary>
+    private async Task<string?> WriteAsync(PlanItem item, CancellationToken cancellationToken)
     {
         var rule = item.Desired!;
         var payload = rule.ToPayload();
@@ -129,8 +126,29 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender)
             }
 
             await CheckUnchangedAsync(item.Live, cancellationToken);
-            await defender.UpdateAsync(rule.Id, payload, cancellationToken);
+            return CheckRemoved(rule, await defender.UpdateAsync(rule.Id, payload, cancellationToken));
         }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Microsoft says that settings left out of an update keep their value, and does not say whether that includes the parts
+    /// of detectionAction. The answer holds the whole detection, so look there for settings the file no longer has.
+    /// </summary>
+    private static string? CheckRemoved(RuleDocument desired, DetectionRule updated)
+    {
+        if (!updated.Raw.ContainsKey("id"))
+        {
+            return null;
+        }
+
+        const string Actions = "detectionAction.automatedActions.";
+        var kept = RuleCanonical.Compare(RuleDocument.From(updated), desired).Where(f => f.Desired is null).Select(f => f.Path).ToList();
+        var actions = kept.Where(p => p.StartsWith(Actions, StringComparison.Ordinal)).Select(p => p[Actions.Length..]).ToList();
+        return actions.Count > 0
+            ? throw new WorkbenchException($"Defender saved the update, but the detection still has response actions that are not in the file: {string.Join(", ", actions)}. Remove them in the Defender portal.")
+            : kept.Count == 0 ? null : $"Defender kept settings that are not in the file: {string.Join(", ", kept)}.";
     }
 
     /// <summary>

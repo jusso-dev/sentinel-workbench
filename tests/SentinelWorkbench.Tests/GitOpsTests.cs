@@ -480,6 +480,46 @@ public sealed class ApplierTests
         }
     }
 
+    [Theory]
+    [InlineData("isolateDevices", ApplyOutcome.Failed, "still has response actions that are not in the file: isolateDevices.")]
+    [InlineData("recommendedActions", ApplyOutcome.Updated, "Defender kept settings that are not in the file: detectionAction.alertTemplate.recommendedActions.")]
+    [InlineData(null, ApplyOutcome.Updated, null)]
+    public async Task Setting_that_defender_kept_after_it_was_removed_is_reported(string? kept, ApplyOutcome outcome, string? detail)
+    {
+        static JsonObject Version(string severity, string? extra)
+        {
+            var rule = Make.Detection();
+            var action = rule.Obj("detectionAction")!;
+            action.Obj("alertTemplate")!["severity"] = severity;
+            if (extra == "isolateDevices")
+            {
+                action["automatedActions"] = new JsonObject { [extra] = new JsonArray(new JsonObject { ["deviceIdColumn"] = "DeviceId" }) };
+            }
+            else if (extra is not null)
+            {
+                action.Obj("alertTemplate")![extra] = "Look at the device.";
+            }
+
+            return rule;
+        }
+
+        var live = Version("high", kept ?? "isolateDevices");
+        var (results, http) = await Apply([Make.Live(Version("low", null)).Document], [live], new(),
+            r => Make.Json((r.Method == HttpMethod.Get ? live : Version("low", kept)).ToText()));
+
+        var result = Assert.Single(results);
+        Assert.Contains(http.Requests, r => r.Method == HttpMethod.Patch);
+        Assert.Equal(outcome, result.Outcome);
+        if (detail is null)
+        {
+            Assert.Null(result.Detail);
+        }
+        else
+        {
+            Assert.Contains(detail, result.Detail);
+        }
+    }
+
     [Fact]
     public async Task Nothing_is_sent_when_in_sync_or_on_a_dry_run()
     {

@@ -27,6 +27,9 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
 
     public string? Query => Source == RuleSource.Sentinel ? Body.Str("query") : Body.Str("queryCondition", "queryText");
 
+    /// <summary>True when the rule would run. A Sentinel rule that does not say is on, as in <see cref="ToPayload"/>.</summary>
+    public bool IsEnabled => Source == RuleSource.Sentinel ? Body.Bool("enabled") != false : Body.Str("status") == DetectionRule.Enabled;
+
     public string Key => $"{Source}/{Id.ToLowerInvariant()}";
 
     public static RuleDocument From(AlertRule rule) =>

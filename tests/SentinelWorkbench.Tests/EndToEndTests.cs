@@ -140,6 +140,51 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Detection_update_shows_the_change_and_asks_first()
+    {
+        const string Id = "mailbox-forwarding-external";
+        const string File = "detections/defender/external-mailbox-forwarding-rule-created.yaml";
+        await Run("gitops", "pull", "--source", "defender");
+        Assert.Contains("1 in sync", (await Run("detections", "update", "--file", File)).Out);
+
+        var lines = _repo.Read(File).Split('\n').Where(l => !l.StartsWith("description:", StringComparison.Ordinal));
+        _repo.Write(File, string.Join('\n', lines).Replace("severity: medium", "severity: low"));
+        var before = _tenant.Detections[Id].ToText();
+        foreach (var (flag, exit) in new[] { ("--dry-run", 0), (null, 1) })
+        {
+            var shown = await Run([.. new[] { "detections", "update", "--file", File, flag }.OfType<string>()]);
+            Assert.Equal(exit, shown.ExitCode);
+            Assert.Contains("detectionAction.alertTemplate.severity: medium -> low", shown.Out);
+            Assert.Equal(before, _tenant.Detections[Id].ToText());
+        }
+
+        Assert.Equal(0, (await Run("detections", "update", "--file", File, "--yes")).ExitCode);
+        Assert.Equal(("low", ""), (_tenant.Detections[Id].Str("detectionAction", "alertTemplate", "severity"), _tenant.Detections[Id].Str("description")));
+
+        _repo.Write(File, _repo.Read(File).Replace("id: " + Id, "id: not-there"));
+        var missing = await Run("detections", "update", "--file", File, "--yes");
+        Assert.Equal(1, missing.ExitCode);
+        Assert.Contains("There is no custom detection with the ID 'not-there'.", missing.Error);
+    }
+
+    [Fact]
+    public async Task Update_says_when_it_turns_an_auto_disabled_detection_back_on()
+    {
+        const string File = "detections/defender/lsass-memory-read-by-unsigned-process.yaml";
+        await Run("gitops", "pull", "--source", "defender");
+        _repo.Write(File, _repo.Read(File).Replace("severity: high", "severity: low"));
+        _repo.Write(File, string.Join('\n', _repo.Read(File).Split('\n').Where(l => !l.StartsWith("description:", StringComparison.Ordinal))));
+        var dryRun = (await Run("detections", "update", "--file", File, "--dry-run")).Out;
+        Assert.Contains("It stays off, as in the file.", dryRun);
+        Assert.Matches(@"(?m)^    description: .+ -> ", dryRun);
+
+        _repo.Write(File, _repo.Read(File).Replace("status: disabled", "status: enabled"));
+        var update = await Run("detections", "update", "--file", File, "--yes");
+        Assert.Contains("This file turns it back on, so fix the cause first.", update.Out);
+        Assert.Equal((0, "enabled"), (update.ExitCode, _tenant.Detections["lsass-memory-read"].Str("status")));
+    }
+
+    [Fact]
     public async Task Incident_triage()
     {
         var list = await Run("incidents", "list", "--severity", "high");
