@@ -199,6 +199,18 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(0, (await Run("incidents", "comment", "4821", "Reset the password")).ExitCode);
         var close = await Run("incidents", "close", "4821", "--as", "truePositive", "--determination", "compromisedAccount");
         Assert.Contains("status resolved, owner sam@example.com, classification truePositive", close.Out);
+
+        // Without a terminal to ask in, someone else's decision is only replaced when told to.
+        var taken = await Run("incidents", "assign", "4821", "--to", "alex@example.com");
+        Assert.Equal((1, "Incident 4821 is assigned to sam@example.com. Replace that? Pass --yes to confirm when there is no terminal."), (taken.ExitCode, taken.Error.Trim()));
+        var overturned = await Run("incidents", "close", "4821", "--as", "falsePositive");
+        Assert.Equal(1, overturned.ExitCode);
+        Assert.Contains("is classified as true positive, compromised account. Replace that?", overturned.Error);
+        Assert.Equal(("sam@example.com", "truePositive"), (_tenant.Incidents["4821"].Str("assignedTo"), _tenant.Incidents["4821"].Str("classification")));
+
+        Assert.Contains("owner sam@example.com, classification falsePositive, determination unknown", (await Run("incidents", "close", "4821", "--as", "falsePositive", "--yes")).Out);
+        Assert.Contains("owner none", (await Run("incidents", "assign", "4821", "--clear")).Out);
+        Assert.Contains("'nope' is not a valid classification", (await Run("incidents", "close", "4821", "--as", "nope")).Error);
         Assert.Contains("Reset the password", (await Run("incidents", "show", "4821")).Out);
     }
 

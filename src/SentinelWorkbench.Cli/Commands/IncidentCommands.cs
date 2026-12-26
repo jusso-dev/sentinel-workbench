@@ -131,7 +131,8 @@ internal static class IncidentCommands
         var id = Id();
         var to = new Option<string?>("--to") { Description = "Who to assign it to, normally their sign-in name." };
         var clear = new Option<bool>("--clear") { Description = "Remove the current owner." };
-        var command = new Command("assign", "Set or clear the owner.") { id, to, clear };
+        var yes = Replace();
+        var command = new Command("assign", "Set or clear the owner.") { id, to, clear, yes };
         context.Handle(command, (parse, cancellationToken) =>
         {
             if (parse.GetValue(to) is null != parse.GetValue(clear))
@@ -139,7 +140,7 @@ internal static class IncidentCommands
                 throw new WorkbenchException("Use either --to <person> or --clear.");
             }
 
-            return Update(context, parse, id, new IncidentUpdate(AssignedTo: parse.GetValue(to), Unassign: parse.GetValue(clear)), cancellationToken);
+            return Update(context, parse, id, yes, new IncidentUpdate(AssignedTo: parse.GetValue(to), Unassign: parse.GetValue(clear)), cancellationToken);
         });
         return command;
     }
@@ -149,9 +150,10 @@ internal static class IncidentCommands
         var id = Id();
         var classification = Choice("--as", "Classification.", IncidentClient.Classifications, required: true);
         var determination = Choice("--determination", "What it turned out to be.", IncidentClient.Determinations);
-        var command = new Command("classify", "Set the classification and determination.") { id, classification, determination };
+        var yes = Replace();
+        var command = new Command("classify", "Set the classification and determination.") { id, classification, determination, yes };
         context.Handle(command, (parse, cancellationToken) =>
-            Update(context, parse, id, new IncidentUpdate(Classification: parse.GetValue(classification), Determination: parse.GetValue(determination)), cancellationToken));
+            Update(context, parse, id, yes, new IncidentUpdate(Classification: parse.GetValue(classification), Determination: parse.GetValue(determination)), cancellationToken));
         return command;
     }
 
@@ -175,15 +177,27 @@ internal static class IncidentCommands
         var classification = Choice("--as", "Classification.", IncidentClient.Classifications, required: true);
         var determination = Choice("--determination", "What it turned out to be.", IncidentClient.Determinations);
         var comment = new Option<string?>("--comment") { Description = "Why it was closed." };
-        var command = new Command("close", "Resolve an incident with a classification.") { id, classification, determination, comment };
-        context.Handle(command, (parse, cancellationToken) => Update(context, parse, id, new IncidentUpdate(
+        var yes = Replace();
+        var command = new Command("close", "Resolve an incident with a classification.") { id, classification, determination, comment, yes };
+        context.Handle(command, (parse, cancellationToken) => Update(context, parse, id, yes, new IncidentUpdate(
             Status: "resolved", Classification: parse.GetValue(classification), Determination: parse.GetValue(determination), ResolvingComment: parse.GetValue(comment)), cancellationToken));
         return command;
     }
 
-    private static async Task<int> Update(CommandContext context, ParseResult parse, Argument<string> id, IncidentUpdate update, CancellationToken cancellationToken)
+    private static Option<bool> Replace() => new("--yes", "-y") { Description = "Do not ask before replacing the owner or classification that someone else has set." };
+
+    private static async Task<int> Update(CommandContext context, ParseResult parse, Argument<string> id, Option<bool> yes, IncidentUpdate update, CancellationToken cancellationToken)
     {
-        JsonObject incident = await context.Open(parse).Incidents.UpdateAsync(parse.GetValue(id)!, update, seen: null, cancellationToken);
+        var client = context.Open(parse).Incidents;
+        IncidentClient.Check(update);
+        var number = parse.GetValue(id)!;
+        var seen = await client.GetStateAsync(number, cancellationToken);
+        if (seen.ReplacedBy(update) is { } decided && !context.Host.Confirm($"Incident {Text.Printable(number)} is {Text.Printable(decided)}. Replace that?", parse.GetValue(yes)))
+        {
+            return 1;
+        }
+
+        JsonObject incident = await client.UpdateAsync(number, update, seen, cancellationToken);
         context.Host.Out.WriteLine(
             $"Incident {incident.Str("id")}: status {incident.Str("status")}, owner {Text.Printable(incident.Str("assignedTo") ?? "none")}, classification {incident.Str("classification") ?? "unknown"}, determination {incident.Str("determination") ?? "unknown"}.");
         return 0;

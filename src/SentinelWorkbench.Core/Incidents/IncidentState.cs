@@ -36,6 +36,28 @@ public sealed record IncidentState(string? AssignedTo, string? Status, string? C
         }
     }
 
+    /// <summary>What an update would replace that someone has already decided, in words, or null when there is nothing.</summary>
+    public string? ReplacedBy(IncidentUpdate update)
+    {
+        var decided = new List<string>();
+        if (update.AssignedTo is not null && Known(AssignedTo) is { } owner && !Same(owner, update.AssignedTo))
+        {
+            decided.Add($"assigned to {owner}");
+        }
+
+        var verdict = Known(Classification) is { } known && update.Classification is not null && !Same(known, update.Classification);
+        if (verdict || (Known(Determination) is { } cause && update.Determination is not null && !Same(cause, update.Determination)))
+        {
+            decided.Add("classified as " + string.Join(", ", new[] { Known(Classification), Known(Determination) }.OfType<string>().Select(Words)));
+        }
+
+        return decided.Count == 0 ? null : string.Join(" and ", decided);
+    }
+
+    /// <summary>True when the determination belongs to a classification that the update replaces, such as phishing on a false positive.</summary>
+    public bool LeavesStaleDetermination(IncidentUpdate update) =>
+        update.Classification is not null && update.Determination is null && Known(Determination) is not null && !Same(Classification, update.Classification);
+
     private static bool Same(string? a, string? b) => string.Equals(Known(a), Known(b), StringComparison.OrdinalIgnoreCase);
 
     private static string? Known(string? value) => value is null or "" or "unknown" ? null : value;

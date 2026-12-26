@@ -407,6 +407,28 @@ public sealed class IncidentClientTests
         Assert.Equal(HttpMethod.Get, Assert.Single(http.Requests).Method);
     }
 
+    [Theory]
+    [InlineData("truePositive", "phishing", "falsePositive", null, "unknown")]
+    [InlineData("truePositive", "phishing", "falsePositive", "notMalicious", "notMalicious")]
+    [InlineData("truePositive", "phishing", "TruePositive", null, null)]
+    [InlineData("unknown", "unknown", "falsePositive", null, null)]
+    public async Task Determination_of_the_old_classification_does_not_stay(string was, string cause, string now, string? given, string? sent)
+    {
+        var http = new FakeHttp(_ => Make.Json($$"""{"classification":"{{was}}","determination":"{{cause}}"}"""));
+        await Client(http).UpdateAsync("7", new IncidentUpdate(Classification: now, Determination: given), new IncidentState(null, null, was, cause), default);
+        Assert.Equal(sent, http.Requests[^1].Json.Str("determination"));
+    }
+
+    [Theory]
+    [InlineData("sam@example.com", "unknown", "unknown", "alex@example.com", null, null, "assigned to sam@example.com")]
+    [InlineData("sam@example.com", "truePositive", "phishing", "alex@example.com", "falsePositive", null, "assigned to sam@example.com and classified as true positive, phishing")]
+    [InlineData(null, "truePositive", "phishing", null, "truePositive", "malware", "classified as true positive, phishing")]
+    [InlineData(null, "truePositive", "unknown", null, "truePositive", "malware", null)]
+    [InlineData("Sam@example.com", "truePositive", "phishing", "sam@example.com", "truePositive", "phishing", null)]
+    [InlineData(null, null, null, "alex@example.com", "truePositive", "malware", null)]
+    public void Only_a_decision_that_would_change_is_asked_about(string? owner, string? classification, string? determination, string? newOwner, string? newClassification, string? newDetermination, string? decided) =>
+        Assert.Equal(decided, new IncidentState(owner, "active", classification, determination).ReplacedBy(new IncidentUpdate(AssignedTo: newOwner, Classification: newClassification, Determination: newDetermination)));
+
     [Fact]
     public async Task Comment_carries_the_required_type()
     {

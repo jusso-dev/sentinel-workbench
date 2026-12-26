@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.6.0
+
+- `incidents assign`, `classify` and `close` now ask before they replace an owner or a classification that is already set, and say what it is. **Scripts that do this on purpose need `--yes`.** Nothing changes for an incident that nobody has worked on. A change that someone makes at the same moment is not overwritten either, as on the web page.
+- Changing an incident's classification without a new determination now clears the old one. Before, an incident changed from true positive to false positive could still say "phishing". This applies to the web page too.
+
 ## 0.5.3
 
 - A web or email address in a rule's name or settings no longer becomes a link in the plan comment on a pull request. GitHub makes such text clickable by itself, so a rule name could put a link to any site in a comment from your own pipeline.

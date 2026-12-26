@@ -235,7 +235,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections migrate --rule <id> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
 | `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since` |
 | `incidents show <id>` | Show one incident with its alerts, evidence and comments |
-| `incidents assign`, `classify`, `comment`, `close` | Triage an incident |
+| `incidents assign`, `classify`, `comment`, `close` | Triage an incident. Asks before it replaces an owner or classification that someone else has set |
 | `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
 | `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them |
 | `library list`, `library show <name>` | Browse published detections and hunting queries |

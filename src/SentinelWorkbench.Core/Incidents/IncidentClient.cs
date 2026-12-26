@@ -53,11 +53,37 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     public Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken) =>
         api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, $"{IncidentPath(id)}?$expand=alerts", null, cancellationToken);
 
+    /// <summary>The parts that analysts change, without the alerts, which can be large.</summary>
+    public async Task<IncidentState> GetStateAsync(string id, CancellationToken cancellationToken) =>
+        IncidentState.Of(await api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, IncidentPath(id), null, cancellationToken));
+
     /// <param name="seen">
     /// The incident as the user last saw it, or null to skip the check. Graph has no version tag for incidents, so it is read
     /// again and compared first. A change made in the instant between that read and the write can still be missed.
     /// </param>
     public async Task<JsonObject> UpdateAsync(string id, IncidentUpdate update, IncidentState? seen, CancellationToken cancellationToken)
+    {
+        var body = Body(update);
+        if (seen is not null)
+        {
+            if (seen.ChangesIn(await GetStateAsync(id, cancellationToken)) is { Count: > 0 } changes)
+            {
+                throw new IncidentChangedException(id, changes);
+            }
+
+            if (seen.LeavesStaleDetermination(update))
+            {
+                body["determination"] = "unknown";
+            }
+        }
+
+        return await api.SendAsync(Operations.WriteIncidents, HttpMethod.Patch, IncidentPath(id), body, cancellationToken);
+    }
+
+    /// <summary>Throws when a value is not one that can be set, so that a mistake is reported before anything is read or asked.</summary>
+    public static void Check(IncidentUpdate update) => Body(update);
+
+    private static JsonObject Body(IncidentUpdate update)
     {
         var body = new JsonObject();
         if (update.Unassign)
@@ -82,16 +108,7 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
             throw new WorkbenchException("Nothing to update.");
         }
 
-        if (seen is not null)
-        {
-            var current = await api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, IncidentPath(id), null, cancellationToken);
-            if (seen.ChangesIn(IncidentState.Of(current)) is { Count: > 0 } changes)
-            {
-                throw new IncidentChangedException(id, changes);
-            }
-        }
-
-        return await api.SendAsync(Operations.WriteIncidents, HttpMethod.Patch, IncidentPath(id), body, cancellationToken);
+        return body;
 
         void Set(string property, string? value, string[] allowed)
         {
