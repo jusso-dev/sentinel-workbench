@@ -1,0 +1,71 @@
+using System.Net;
+using SentinelWorkbench.Auth;
+using SentinelWorkbench.Http;
+
+namespace SentinelWorkbench.Diagnostics;
+
+public enum AccessProblem
+{
+    TokenRejected,
+    AzureRbac,
+    MissingGraphPermission,
+    DefenderRbac,
+    TenantOrLicence,
+}
+
+/// <summary>Explains a 401 or 403 in terms of the permission system that caused it.</summary>
+public sealed record AccessDiagnosis(AccessProblem Problem, string Summary, string Fix)
+{
+    public static AccessDiagnosis? For(ApiException error, string? workspaceScope = null)
+    {
+        if (!error.IsAccessDenied)
+        {
+            return null;
+        }
+
+        var operation = error.Operation;
+        if (operation.Resource != ApiResource.Graph)
+        {
+            if (error.Status == HttpStatusCode.Unauthorized)
+            {
+                return new(AccessProblem.TokenRejected,
+                    $"{error.Operation.Resource} rejected the access token. This is a sign-in or tenant problem, not a missing role.",
+                    "Check that tenantId matches the workspace's tenant, then sign in again.");
+            }
+
+            return new(AccessProblem.AzureRbac,
+                $"Azure RBAC denied {operation.AzureAction}.",
+                $"Assign the Azure role '{operation.AzureRole}' on {workspaceScope ?? "the workspace's resource group"}. " +
+                "Defender Unified RBAC and Entra roles do not grant this. New assignments can take up to 10 minutes to apply.");
+        }
+
+        var claims = error.Claims;
+        var needed = operation.GraphPermissions[0];
+        if (claims is not null && !claims.HasAny(operation.GraphPermissions))
+        {
+            var kind = claims.IsAppOnly ? "application" : "delegated";
+            var fix = claims.IsAzureCli && !claims.IsAppOnly
+                ? $"The Azure CLI's own app cannot be granted {needed}. Create an app registration with that delegated permission and run " +
+                  "'sentinel-workbench auth login --client-id <app id>'. Azure roles such as Microsoft Sentinel Contributor do not help here."
+                : $"Add the {kind} Graph permission {needed} to app {claims.AppName ?? claims.AppId ?? "(unknown)"} and grant admin consent.";
+            return new(AccessProblem.MissingGraphPermission, $"The Graph token does not carry {string.Join(" or ", operation.GraphPermissions)}.", fix);
+        }
+
+        if (error.Status == HttpStatusCode.Unauthorized)
+        {
+            return new(AccessProblem.TokenRejected, "Microsoft Graph rejected the access token.", "Check tenantId, then sign in again.");
+        }
+
+        if (claims?.IsAppOnly == true)
+        {
+            return new(AccessProblem.TenantOrLicence,
+                $"The app holds the right Graph permission, but Defender still refused to {operation.Description}.",
+                "Check that this tenant has Microsoft Defender XDR provisioned and licensed, and that the workspace is onboarded to the Defender portal.");
+        }
+
+        return new(AccessProblem.DefenderRbac,
+            $"The Graph permission is fine, but {claims?.User ?? "the signed-in user"} lacks a Defender role to {operation.Description}.",
+            $"Assign the Defender Unified RBAC permission '{operation.DefenderPermission}' in the Defender portal, or the Entra role {operation.EntraRoles}. " +
+            "Azure roles such as Microsoft Sentinel Contributor do not grant this.");
+    }
+}

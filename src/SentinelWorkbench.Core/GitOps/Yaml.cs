@@ -1,0 +1,249 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using SentinelWorkbench.Common;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
+
+namespace SentinelWorkbench.GitOps;
+
+/// <summary>YAML read into JSON nodes, with the line each key came from so findings can point at it.</summary>
+public sealed class YamlDocument(JsonObject root, IReadOnlyDictionary<string, int> lines)
+{
+    private const int MaxDepth = 32;
+
+    public JsonObject Root { get; } = root;
+
+    public int LineOf(string path)
+    {
+        while (path.Length > 0)
+        {
+            if (lines.TryGetValue(path, out var line))
+            {
+                return line;
+            }
+
+            var cut = path.LastIndexOf('/');
+            path = cut < 0 ? "" : path[..cut];
+        }
+
+        return 1;
+    }
+
+    /// <summary>Uses only YamlDotNet's event parser, which needs no reflection and so is safe for Native AOT.</summary>
+    public static YamlDocument Parse(string text, string name)
+    {
+        var lines = new Dictionary<string, int>();
+        try
+        {
+            var parser = new Parser(new StringReader(text));
+            parser.Consume<StreamStart>();
+            if (parser.Accept<StreamEnd>(out _))
+            {
+                return new YamlDocument([], lines);
+            }
+
+            parser.Consume<DocumentStart>();
+            var node = Read(parser, "", lines, 0);
+            parser.Consume<DocumentEnd>();
+            if (!parser.Accept<StreamEnd>(out _))
+            {
+                throw new WorkbenchException($"{name}: put one document in each file.");
+            }
+
+            return node switch
+            {
+                JsonObject obj => new YamlDocument(obj, lines),
+                null => new YamlDocument([], lines),
+                _ => throw new WorkbenchException($"{name}: expected 'key: value' pairs at the top level."),
+            };
+        }
+        catch (YamlException ex)
+        {
+            throw new WorkbenchException($"{name}:{ex.Start.Line}: {ex.InnerException?.Message ?? ex.Message}", ex);
+        }
+    }
+
+    private static JsonNode? Read(Parser parser, string path, Dictionary<string, int> lines, int depth)
+    {
+        var start = parser.Current!.Start;
+        if (depth > MaxDepth)
+        {
+            throw new YamlException(start, start, "This is nested too deeply.");
+        }
+
+        if (parser.Current is NodeEvent { Anchor.IsEmpty: false } or AnchorAlias)
+        {
+            throw new YamlException(start, start, "Anchors and aliases are not supported.");
+        }
+
+        if (parser.TryConsume<Scalar>(out var scalar))
+        {
+            return ReadScalar(scalar);
+        }
+
+        if (parser.TryConsume<SequenceStart>(out _))
+        {
+            var array = new JsonArray();
+            while (!parser.TryConsume<SequenceEnd>(out _))
+            {
+                var itemPath = $"{path}/{array.Count}";
+                lines[itemPath] = (int)parser.Current!.Start.Line;
+                array.Add(Read(parser, itemPath, lines, depth + 1));
+            }
+
+            return array;
+        }
+
+        parser.Consume<MappingStart>();
+        var result = new JsonObject();
+        while (!parser.TryConsume<MappingEnd>(out _))
+        {
+            var key = parser.Consume<Scalar>();
+            var keyPath = path.Length == 0 ? key.Value : $"{path}/{key.Value}";
+            lines[keyPath] = (int)key.Start.Line;
+            if (result.ContainsKey(key.Value))
+            {
+                throw new YamlException(key.Start, key.End, $"'{key.Value}' appears twice.");
+            }
+
+            result[key.Value] = Read(parser, keyPath, lines, depth + 1);
+        }
+
+        return result;
+    }
+
+    private static JsonValue? ReadScalar(Scalar scalar)
+    {
+        if (scalar.Style != ScalarStyle.Plain)
+        {
+            return JsonValue.Create(scalar.Value);
+        }
+
+        switch (scalar.Value)
+        {
+            case "" or "~" or "null" or "Null" or "NULL": return null;
+            case "true" or "True" or "TRUE": return JsonValue.Create(true);
+            case "false" or "False" or "FALSE": return JsonValue.Create(false);
+        }
+
+        if (long.TryParse(scalar.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer))
+        {
+            return JsonValue.Create(integer);
+        }
+
+        return YamlWriter.LooksNumeric(scalar.Value) && double.TryParse(scalar.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            ? JsonValue.Create(number)
+            : JsonValue.Create(scalar.Value);
+    }
+}
+
+/// <summary>Writes JSON nodes as plain, stable YAML that reads well in a pull request.</summary>
+public static partial class YamlWriter
+{
+    public static string Write(JsonObject root)
+    {
+        var output = new StringBuilder();
+        WriteObject(output, root, 0);
+        return output.ToString();
+    }
+
+    private static void WriteObject(StringBuilder output, JsonObject obj, int indent)
+    {
+        foreach (var (key, value) in obj)
+        {
+            output.Append(' ', indent).Append(Inline(key)).Append(':');
+            WriteValue(output, value, indent);
+        }
+    }
+
+    private static void WriteValue(StringBuilder output, JsonNode? value, int indent)
+    {
+        switch (value)
+        {
+            case JsonObject { Count: > 0 } obj:
+                output.Append('\n');
+                WriteObject(output, obj, indent + 2);
+                break;
+            case JsonArray { Count: > 0 } array:
+                output.Append('\n');
+                foreach (var item in array)
+                {
+                    WriteItem(output, item, indent + 2);
+                }
+
+                break;
+            default:
+                output.Append(' ').Append(ScalarText(value, indent + 2)).Append('\n');
+                break;
+        }
+    }
+
+    private static void WriteItem(StringBuilder output, JsonNode? item, int indent)
+    {
+        output.Append(' ', indent).Append('-');
+        if (item is JsonObject { Count: > 0 } obj)
+        {
+            // Put the first key on the dash line, which is the usual YAML style for lists of objects.
+            var body = new StringBuilder();
+            WriteObject(body, obj, indent + 2);
+            output.Append(' ').Append(body.ToString().AsSpan(indent + 2));
+        }
+        else
+        {
+            WriteValue(output, item, indent);
+        }
+    }
+
+    private static string ScalarText(JsonNode? value, int indent) => value switch
+    {
+        null => "null",
+        JsonObject => "{}",
+        JsonArray => "[]",
+        _ when value.GetValueKind() == JsonValueKind.String => Text(value.GetValue<string>(), indent),
+        _ => value.ToJsonString(),
+    };
+
+    private static string Text(string text, int indent)
+    {
+        if (!text.Contains('\n') || !CanUseBlock(text))
+        {
+            return Inline(text);
+        }
+
+        var trimmed = text.TrimEnd('\n');
+        var style = (text.Length - trimmed.Length) switch { 0 => "|-", 1 => "|", _ => "|+" };
+        var output = new StringBuilder(style);
+        foreach (var line in (style == "|+" ? text[..^1] : trimmed).Split('\n'))
+        {
+            output.Append('\n');
+            if (line.Length > 0)
+            {
+                output.Append(' ', indent).Append(line);
+            }
+        }
+
+        return output.ToString();
+    }
+
+    private static bool CanUseBlock(string text) =>
+        text[0] is not (' ' or '\n' or '\t') && text.All(c => c is '\n' or '\t' || (!char.IsControl(c) && c is not ('\u0085' or '\u2028' or '\u2029' or '\uFEFF')));
+
+    private static string Inline(string text) =>
+        (PlainText().IsMatch(text) || Guid.TryParseExact(text, "D", out _)) && !Reserved().IsMatch(text) && !LooksNumeric(text)
+            ? text
+            : JsonValue.Create(text).ToText().Replace("\u0085", "\\u0085").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029").Replace("\uFEFF", "\\uFEFF");
+
+    internal static bool LooksNumeric(string text) => NumberText().IsMatch(text);
+
+    [GeneratedRegex(@"^[A-Za-z_]([A-Za-z0-9 _./(),+@-]*[A-Za-z0-9_./()@-])?\z")]
+    private static partial Regex PlainText();
+
+    [GeneratedRegex(@"^(true|false|null|yes|no|on|off|y|n)\z", RegexOptions.IgnoreCase)]
+    private static partial Regex Reserved();
+
+    [GeneratedRegex(@"^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?\z")]
+    private static partial Regex NumberText();
+}

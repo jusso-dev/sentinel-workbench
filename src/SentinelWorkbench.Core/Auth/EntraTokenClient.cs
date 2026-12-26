@@ -1,0 +1,66 @@
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+
+namespace SentinelWorkbench.Auth;
+
+/// <summary>Calls the Entra ID v2.0 token endpoints directly.</summary>
+public sealed class EntraTokenClient(HttpClient http, Endpoints endpoints, string tenantId, TimeProvider time)
+{
+    public string TenantId => tenantId;
+
+    public static string Scope(ApiResource resource) => Endpoints.Audience(resource) + "/.default";
+
+    public string AuthorizeUrl(Dictionary<string, string> parameters) =>
+        $"{Url("authorize")}?{string.Join('&', parameters.Select(p => $"{p.Key}={Uri.EscapeDataString(p.Value)}"))}";
+
+    private Uri Url(string path) => new(endpoints.Login, $"/{Uri.EscapeDataString(tenantId)}/oauth2/v2.0/{path}");
+
+    public async Task<(JsonObject Body, bool Success)> PostAsync(string path, Dictionary<string, string> form, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await http.PostAsync(Url(path), new FormUrlEncodedContent(form), cancellationToken);
+            var body = JsonNodes.ParseObject(await response.Content.ReadAsStringAsync(cancellationToken), "The Entra ID response");
+            return (body, response.IsSuccessStatusCode);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AuthException($"Could not reach {endpoints.Login.Host} to sign in ({ex.Message}).", "Check your network and proxy settings.", ex);
+        }
+    }
+
+    public async Task<JsonObject> RequestTokenAsync(Dictionary<string, string> form, CancellationToken cancellationToken)
+    {
+        var (body, success) = await PostAsync("token", form, cancellationToken);
+        return success ? body : throw Failure(body);
+    }
+
+    public AccessToken ReadToken(JsonObject body) => new(
+        body.Str("access_token") ?? throw new AuthException("Entra ID did not return an access token."),
+        time.GetUtcNow().AddSeconds(body.Int("expires_in") ?? 300));
+
+    public static AuthException Failure(JsonObject body)
+    {
+        // The first line carries the AADSTS code. The rest is trace IDs and timestamps.
+        var description = (body.Str("error_description") ?? body.Str("error") ?? "unknown error").Split('\n', 2)[0].Trim();
+        string? fix = description switch
+        {
+            _ when description.Contains("AADSTS700016") => "Check auth.clientId and tenantId: the app registration does not exist in this tenant.",
+            _ when description.Contains("AADSTS50011") =>
+                "Add the redirect URI http://localhost to the app registration, under Authentication > Mobile and desktop applications.",
+            _ when description.Contains("AADSTS65004") || description.Contains("access_denied") => "The sign-in or consent was cancelled.",
+            _ when description.Contains("AADSTS700082") || description.Contains("AADSTS50173") || description.Contains("AADSTS70043") =>
+                "The saved sign-in has expired. Run 'sentinel-workbench auth login' again.",
+            _ when description.Contains("AADSTS70021") || description.Contains("AADSTS700213") =>
+                "The federated credential subject, issuer or audience on the app registration does not match this pipeline.",
+            _ when description.Contains("AADSTS7000215") => "The client secret is wrong or has been replaced.",
+            _ when description.Contains("AADSTS7000222") => "The client secret has expired. Create a new one or move to OIDC.",
+            _ when description.Contains("AADSTS7000218") => "Turn on 'Allow public client flows' for the app registration.",
+            _ when description.Contains("AADSTS65001") => "An administrator has not consented to the app's API permissions.",
+            _ when description.Contains("AADSTS53003") || description.Contains("AADSTS50199") || description.Contains("AADSTS530036") =>
+                "A Conditional Access policy blocked this sign-in. Many tenants block the device code flow on purpose, so use the browser sign-in ('auth login' without --device-code).",
+            _ => null,
+        };
+        return new AuthException($"Entra ID refused the sign-in: {description}", fix);
+    }
+}

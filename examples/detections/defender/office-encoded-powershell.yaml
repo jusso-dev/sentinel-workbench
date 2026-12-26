@@ -1,0 +1,25 @@
+apiVersion: sentinel-workbench/v1
+source: defender
+id: office-encoded-powershell
+displayName: Encoded PowerShell launched by Office
+description: An Office app started PowerShell with an encoded command, a common phishing payload.
+status: enabled
+queryFile: office-encoded-powershell.kql
+schedule:
+  frequency: PT1H
+detectionAction:
+  alertTemplate:
+    title: Encoded PowerShell launched by Office
+    description: An Office app started PowerShell with an encoded command.
+    severity: high
+    recommendedActions: Find the source document, then review the user's recent email.
+    entityMappings:
+      hosts:
+        - deviceIdColumn: DeviceId
+          nameColumn: DeviceName
+      accounts:
+        - sidColumn: AccountSid
+    tactics:
+      - tactic: Execution
+        techniques:
+          - technique: T1059.001

@@ -1,0 +1,290 @@
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Kql;
+using SentinelWorkbench.Sentinel;
+
+namespace SentinelWorkbench.Defender;
+
+public enum GapLevel
+{
+    /// <summary>The rule cannot be converted as it stands.</summary>
+    Blocker,
+
+    /// <summary>The converted rule would detect or alert differently until someone changes it.</summary>
+    Manual,
+
+    /// <summary>A platform difference to know about.</summary>
+    Info,
+}
+
+public sealed record MigrationGap(GapLevel Level, string Title, string Detail);
+
+public sealed record MigrationAssessment(string RuleId, string DisplayName, string Kind, IReadOnlyList<MigrationGap> Gaps, string? MatchingDetectionId)
+{
+    public string Verdict => Gaps.Any(g => g.Level == GapLevel.Blocker) ? "not eligible"
+        : Gaps.Any(g => g.Level == GapLevel.Manual) ? "needs changes"
+        : "ready";
+}
+
+/// <summary>
+/// Compares a Sentinel analytics rule with what custom detections support. The gaps come from Microsoft's own
+/// comparison page: https://learn.microsoft.com/azure/sentinel/compare-analytics-rules-custom-detections
+/// </summary>
+public static class Migration
+{
+    public static MigrationAssessment Assess(AlertRule rule, IEnumerable<DetectionRule> detections)
+    {
+        var match = detections.FirstOrDefault(d => d.DisplayName.Equals(rule.CleanDisplayName, StringComparison.OrdinalIgnoreCase)
+            || (rule.Query is { } query && d.Query is { } other && RuleCanonical.NormaliseQuery(query) == RuleCanonical.NormaliseQuery(other)));
+        return new(rule.Id, rule.CleanDisplayName, rule.Kind, Gaps(rule), match?.Id);
+    }
+
+    private static List<MigrationGap> Gaps(AlertRule rule)
+    {
+        var gaps = new List<MigrationGap>();
+        void Add(GapLevel level, string title, string detail) => gaps.Add(new(level, title, detail));
+
+        if (!RuleKinds.HasQuery(rule.Kind))
+        {
+            Add(GapLevel.Blocker, $"{rule.Kind} rules cannot be converted", rule.Kind switch
+            {
+                RuleKinds.Fusion => "The Defender XDR correlation engine replaces Fusion, and the rule is turned off when the workspace is onboarded.",
+                RuleKinds.IncidentCreation => "Not supported in the Defender portal. Defender creates these incidents itself.",
+                _ => "Only Scheduled and NRT rules have a query to convert.",
+            });
+            return gaps;
+        }
+
+        if (string.IsNullOrWhiteSpace(rule.Query))
+        {
+            Add(GapLevel.Blocker, "No query", "The rule has no KQL query.");
+            return gaps;
+        }
+
+        var properties = rule.Properties;
+        var analysis = KqlAnalysis.Run(rule.Query);
+        if (rule.IsAutoDisabled)
+        {
+            Add(GapLevel.Manual, "The rule is AUTO DISABLED", "Fix the query before converting it. The same failure is likely in Defender.");
+        }
+
+        var threshold = properties.Int("triggerThreshold") ?? 0;
+        var trigger = properties.Str("triggerOperator") ?? "GreaterThan";
+        if (rule.Kind == RuleKinds.Scheduled && !(trigger == "GreaterThan" && threshold == 0))
+        {
+            Add(GapLevel.Manual, "Alert threshold", $"Custom detections alert on any result. Build the '{trigger} {threshold}' threshold into the query.");
+        }
+
+        if (rule.Kind == RuleKinds.Scheduled)
+        {
+            var (frequency, exact) = Frequency(rule, analysis);
+            if (!exact)
+            {
+                Add(GapLevel.Manual, "Frequency", $"This query reads Defender XDR tables, so it can only run every 1, 3, 12 or 24 hours. {properties.Str("queryFrequency")} becomes {frequency}.");
+            }
+
+            Add(GapLevel.Info, "Lookback", $"Sentinel looks back {properties.Str("queryPeriod")}. {Lookback(frequency, analysis)}");
+        }
+        else if (RuleValidator.ContinuousBlockers(analysis) is { Count: > 0 } blockers)
+        {
+            Add(GapLevel.Manual, "Not eligible for continuous detection", $"The converted rule runs hourly because {string.Join(" Also, ", blockers)}");
+        }
+
+        if (properties.Bool("incidentConfiguration", "createIncident") == false)
+        {
+            Add(GapLevel.Manual, "Alerts without incidents", "Custom detections always create incidents. This rule is set to create alerts only.");
+        }
+
+        if (properties.Bool("suppressionEnabled") == true)
+        {
+            Add(GapLevel.Manual, "Suppression", $"Custom detections cannot pause after an alert. The {properties.Str("suppressionDuration")} suppression is lost.");
+        }
+
+        if (analysis.Words.Contains("workspace"))
+        {
+            Add(GapLevel.Manual, "Cross-workspace query", "The workspace() operator is not supported in custom detections yet.");
+        }
+
+        var overrides = properties.Obj("alertDetailsOverride");
+        if (overrides.Str("alertSeverityColumnName") is not null || overrides.Str("alertTacticsColumnName") is not null || overrides.Arr("alertDynamicProperties") is { Count: > 0 })
+        {
+            Add(GapLevel.Manual, "Dynamic alert properties", "Only the alert title and description can come from query results. Dynamic severity, tactics and other properties are dropped.");
+        }
+
+        foreach (var mapping in properties.Arr("entityMappings") ?? [])
+        {
+            foreach (var field in mapping.Arr("fieldMappings") ?? [])
+            {
+                if (!EntityTypes.Conversions.ContainsKey((mapping.Str("entityType") ?? "", field.Str("identifier") ?? "")))
+                {
+                    Add(GapLevel.Manual, "Entity mapping", $"{mapping.Str("entityType")}.{field.Str("identifier")} ({field.Str("columnName")}) has no direct Defender equivalent and is dropped.");
+                }
+            }
+        }
+
+        if (analysis.Columns is { IsExact: true } columns && !columns.Names.Overlaps(["Timestamp", "TimeGenerated"]))
+        {
+            Add(GapLevel.Info, "No event time column", "Return Timestamp or TimeGenerated. Without one, Defender uses the lookback window as the alert's event time.");
+        }
+
+        if (properties.Bool("incidentConfiguration", "groupingConfiguration", "enabled") == true)
+        {
+            Add(GapLevel.Info, "Alert grouping", "The Defender correlation engine decides grouping. Custom grouping settings do not carry over.");
+        }
+
+        if (properties.Str("eventGroupingSettings", "aggregationKind") == "AlertPerResult")
+        {
+            Add(GapLevel.Info, "Alert per event", "Custom detections group identical events themselves. There is no setting for one alert per result.");
+        }
+
+        if (properties.Strings("tactics").Count > 0)
+        {
+            Add(GapLevel.Info, "MITRE ATT&CK page", "Custom detections do not appear on the MITRE ATT&CK coverage page yet. Microsoft lists this as planned.");
+        }
+
+        Add(GapLevel.Info, "Automation rules", "Sentinel automation rules with incident or alert triggers do not support custom detections yet. Check which playbooks depend on this rule.");
+        return gaps;
+    }
+
+    /// <summary>
+    /// Builds a detection file from a Sentinel rule. It is always disabled, so both rules never alert at once
+    /// by accident.
+    /// </summary>
+    public static RuleDocument Scaffold(AlertRule rule)
+    {
+        if (!RuleKinds.HasQuery(rule.Kind) || string.IsNullOrWhiteSpace(rule.Query))
+        {
+            throw new WorkbenchException($"'{rule.CleanDisplayName}' is a {rule.Kind} rule with no query, so it cannot be converted to a custom detection.");
+        }
+
+        var properties = rule.Properties;
+        var analysis = KqlAnalysis.Run(rule.Query);
+        var overrides = properties.Obj("alertDetailsOverride");
+        var description = properties.Str("description");
+        var template = new JsonObject
+        {
+            ["title"] = overrides.Str("alertDisplayNameFormat") ?? rule.CleanDisplayName,
+            ["description"] = overrides.Str("alertDescriptionFormat") ?? description ?? rule.CleanDisplayName,
+            ["severity"] = (rule.Severity ?? "medium").ToLowerInvariant(),
+        };
+        if (Tactics(properties) is { Count: > 0 } tactics)
+        {
+            template["tactics"] = tactics;
+        }
+
+        if (Entities(properties) is { Count: > 0 } entities)
+        {
+            template["entityMappings"] = entities;
+        }
+
+        if (properties.Obj("customDetails") is { Count: > 0 } details)
+        {
+            template["customDetails"] = details.DeepClone();
+        }
+
+        var frequency = rule.Kind == RuleKinds.Nrt
+            ? RuleValidator.ContinuousBlockers(analysis).Count == 0 ? "PT0S" : "PT1H"
+            : Frequency(rule, analysis).Iso;
+        var body = new JsonObject { ["displayName"] = rule.CleanDisplayName };
+        if (description is { Length: > 0 })
+        {
+            body["description"] = description;
+        }
+
+        body["status"] = DetectionRule.Disabled;
+        body["queryCondition"] = new JsonObject { ["queryText"] = rule.Query };
+        body["schedule"] = new JsonObject { ["frequency"] = frequency };
+        body["detectionAction"] = new JsonObject { ["alertTemplate"] = template };
+        return new RuleDocument(RuleSource.Defender, RuleRepository.Slug(rule.CleanDisplayName), null, body);
+    }
+
+    private static (string Iso, bool IsExact) Frequency(AlertRule rule, KqlAnalysis analysis)
+    {
+        if (!Durations.TryParseIso(rule.Properties.Str("queryFrequency"), out var wanted))
+        {
+            return ("PT1H", false);
+        }
+
+        if (!analysis.Words.Overlaps(KqlTables.Defender))
+        {
+            return (Durations.ToIso(wanted), true);
+        }
+
+        double[] allowed = [1, 3, 12, 24];
+        // Round down, so the converted rule never checks less often than the original.
+        var hours = allowed.LastOrDefault(h => h <= wanted.TotalHours, 1);
+        return (Durations.ToIso(TimeSpan.FromHours(hours)), hours == wanted.TotalHours);
+    }
+
+    private static string Lookback(string frequency, KqlAnalysis analysis)
+    {
+        if (!analysis.Words.Overlaps(KqlTables.Defender))
+        {
+            return "Graph v1.0 has no lookback setting, so Defender picks a default from the frequency. Set a custom lookback in the Defender portal.";
+        }
+
+        var fixedLookback = frequency switch { "PT1H" => "4 hours", "PT3H" => "12 hours", "PT12H" => "48 hours", _ => "30 days" };
+        return $"For Defender XDR tables it is fixed at {fixedLookback} when running every {frequency}.";
+    }
+
+    /// <summary>Sentinel stores tactics and techniques as two separate lists, so the pairing between them is not known.</summary>
+    private static JsonArray Tactics(JsonObject properties)
+    {
+        var tactics = properties.Strings("tactics");
+        var techniques = properties.Strings("techniques").Concat(properties.Strings("subTechniques")).Distinct().ToList();
+        var result = new JsonArray();
+        foreach (var tactic in tactics)
+        {
+            var entry = new JsonObject { ["tactic"] = tactic };
+            if (tactics.Count == 1 && techniques.Count > 0)
+            {
+                var list = new JsonArray();
+                foreach (var technique in techniques)
+                {
+                    list.Add((JsonNode)new JsonObject { ["technique"] = technique });
+                }
+
+                entry["techniques"] = list;
+            }
+
+            result.Add((JsonNode)entry);
+        }
+
+        return result;
+    }
+
+    private static JsonObject Entities(JsonObject properties)
+    {
+        var groups = new JsonObject();
+        foreach (var mapping in properties.Arr("entityMappings") ?? [])
+        {
+            var converted = new Dictionary<string, JsonObject>();
+            foreach (var field in mapping.Arr("fieldMappings") ?? [])
+            {
+                if (field.Str("columnName") is { } column
+                    && EntityTypes.Conversions.TryGetValue((mapping.Str("entityType") ?? "", field.Str("identifier") ?? ""), out var target))
+                {
+                    if (!converted.TryGetValue(target.Group, out var entry))
+                    {
+                        converted[target.Group] = entry = [];
+                    }
+
+                    entry[target.Column] = column;
+                }
+            }
+
+            foreach (var (group, entry) in converted)
+            {
+                if (groups[group] is not JsonArray list)
+                {
+                    groups[group] = list = [];
+                }
+
+                list.Add((JsonNode)entry);
+            }
+        }
+
+        return groups;
+    }
+}

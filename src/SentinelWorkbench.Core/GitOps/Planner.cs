@@ -1,0 +1,126 @@
+using SentinelWorkbench.Defender;
+using SentinelWorkbench.Sentinel;
+
+namespace SentinelWorkbench.GitOps;
+
+public enum ChangeKind
+{
+    /// <summary>In Git but not in the tenant.</summary>
+    Added,
+
+    /// <summary>Changed in Git. The tenant still matches the base revision.</summary>
+    Modified,
+
+    /// <summary>Changed in the tenant outside Git.</summary>
+    Drifted,
+
+    /// <summary>Turned off by Microsoft after repeated failures.</summary>
+    AutoDisabled,
+
+    /// <summary>Removed from Git but still in the tenant.</summary>
+    Deleted,
+
+    /// <summary>In the tenant and never seen in Git.</summary>
+    Unmanaged,
+
+    InSync,
+}
+
+public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, string DisplayName, string? RuleKind, string? File)
+{
+    public IReadOnlyList<FieldChange> Fields { get; init; } = [];
+
+    public string? Note { get; init; }
+
+    public RuleDocument? Desired { get; init; }
+
+    public LiveRule? Live { get; init; }
+
+    /// <summary>Unattended response actions the desired rule would run.</summary>
+    public IReadOnlyList<string> AutomatedActions { get; init; } = [];
+
+    public bool QueryChanged => Fields.Any(f => f.Path is "query" or "queryCondition.queryText");
+}
+
+public sealed record Plan(IReadOnlyList<PlanItem> Items, IReadOnlyList<string> Warnings)
+{
+    public IEnumerable<PlanItem> Changes => Items.Where(i => i.Change != ChangeKind.InSync);
+
+    public bool HasChanges => Changes.Any();
+
+    public int Count(ChangeKind kind) => Items.Count(i => i.Change == kind);
+}
+
+public static class Planner
+{
+    /// <summary>
+    /// Compares Git with the tenant. The base revision tells apart a change made in Git (modified, deleted) from
+    /// one made in the portal (drifted, unmanaged). Without a base, every difference counts as drift.
+    /// </summary>
+    public static Plan Build(IReadOnlyList<RuleDocument> desired, LiveRules live, IReadOnlyList<RuleDocument>? baseRules)
+    {
+        var liveByKey = live.Rules.ToDictionary(r => r.Document.Key);
+        var baseByKey = (baseRules ?? []).DistinctBy(r => r.Key).ToDictionary(r => r.Key);
+        var items = new List<PlanItem>();
+        foreach (var rule in desired)
+        {
+            items.Add(liveByKey.Remove(rule.Key, out var current)
+                ? Compare(rule, current, baseByKey.GetValueOrDefault(rule.Key))
+                : Item(ChangeKind.Added, rule, null) with { AutomatedActions = DetectionRule.ActionsIn(rule.Body) });
+        }
+
+        foreach (var leftover in liveByKey.Values)
+        {
+            var known = baseByKey.TryGetValue(leftover.Document.Key, out var previous);
+            items.Add(Item(known ? ChangeKind.Deleted : ChangeKind.Unmanaged, leftover.Document, leftover) with
+            {
+                File = previous?.File,
+                Note = known ? "Removed from Git. Deleted from the tenant only with --prune." : "Not in Git. Run 'gitops pull' to add it.",
+            });
+        }
+
+        return new Plan(
+            [.. items.OrderBy(i => i.Change).ThenBy(i => i.Source).ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)],
+            live.Warnings);
+    }
+
+    private static PlanItem Compare(RuleDocument desired, LiveRule live, RuleDocument? previous)
+    {
+        var fields = RuleCanonical.Compare(live.Document, desired);
+        if (live.AutoDisabled)
+        {
+            // Sentinel writes the failure reason into the description, so that difference is expected.
+            fields = [.. fields.Where(f => f.Path != "description")];
+        }
+
+        // This includes a rule Microsoft turned off that Git also has as disabled: there is nothing left to change.
+        if (fields.Count == 0)
+        {
+            return Item(ChangeKind.InSync, desired, live);
+        }
+
+        var actions = DetectionRule.ActionsIn(desired.Body);
+        if (live.AutoDisabled)
+        {
+            var item = Item(ChangeKind.AutoDisabled, desired, live) with { Fields = fields, AutomatedActions = actions };
+            return item with
+            {
+                Note = item.QueryChanged
+                    ? "Microsoft turned this rule off. The query in Git is different, so apply will update it and turn it back on."
+                    : "Microsoft turned this rule off and the query has not changed. Fix the cause first. Apply skips it unless --reenable-auto-disabled is used.",
+            };
+        }
+
+        var changedInTenant = previous is null || !RuleCanonical.AreEqual(previous, live.Document);
+        var changedInGit = previous is not null && !RuleCanonical.AreEqual(previous, desired);
+        return Item(changedInTenant ? ChangeKind.Drifted : ChangeKind.Modified, desired, live) with
+        {
+            Fields = fields,
+            AutomatedActions = actions,
+            Note = changedInTenant && changedInGit ? "Changed both in Git and in the tenant. Apply overwrites the tenant's version." : null,
+        };
+    }
+
+    private static PlanItem Item(ChangeKind change, RuleDocument rule, LiveRule? live) =>
+        new(change, rule.Source, rule.Id, rule.DisplayName, rule.Kind, rule.File) { Desired = change is ChangeKind.Deleted or ChangeKind.Unmanaged ? null : rule, Live = live };
+}

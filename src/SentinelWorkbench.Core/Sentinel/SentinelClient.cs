@@ -1,0 +1,148 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+using SentinelWorkbench.Config;
+using SentinelWorkbench.Http;
+
+namespace SentinelWorkbench.Sentinel;
+
+public sealed record AlertRuleList(IReadOnlyList<AlertRule> Rules, string? Warning);
+
+public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
+{
+    private static readonly string[] ReadOnlyProperties = ["lastModifiedUtc"];
+    private static readonly string[] TemplateReadOnlyProperties = ["displayName", "description", "severity", "tactics", "techniques", "subTechniques"];
+
+    /// <summary>
+    /// Reads the stable API for the kinds it documents and the preview API for NRT, ML and Threat Intelligence.
+    /// If only the preview call fails, the stable rules are still returned along with a warning.
+    /// </summary>
+    public async Task<AlertRuleList> ListAsync(CancellationToken cancellationToken)
+    {
+        var stable = ReadAllAsync(workspace.ApiVersion, cancellationToken);
+        var preview = ReadAllAsync(workspace.PreviewApiVersion, cancellationToken);
+        var rules = (await stable).ToDictionary(r => r.Id, StringComparer.OrdinalIgnoreCase);
+        string? warning = null;
+        try
+        {
+            foreach (var rule in await preview)
+            {
+                if (RuleKinds.IsPreviewOnly(rule.Kind))
+                {
+                    rules[rule.Id] = rule;
+                }
+            }
+        }
+        catch (ApiException ex)
+        {
+            warning = $"NRT, ML and Threat Intelligence rules may be missing: API version {workspace.PreviewApiVersion} failed with HTTP {(int)ex.Status}. " +
+                "Set workspace.previewApiVersion to a version your region supports.";
+        }
+
+        return new AlertRuleList([.. rules.Values.OrderBy(r => r.CleanDisplayName, StringComparer.OrdinalIgnoreCase)], warning);
+    }
+
+    private async Task<List<AlertRule>> ReadAllAsync(string apiVersion, CancellationToken cancellationToken)
+    {
+        var rules = new List<AlertRule>();
+        await foreach (var item in api.ListAsync(Operations.ReadAlertRules, $"{RulesPath}?api-version={apiVersion}", cancellationToken))
+        {
+            rules.Add(new AlertRule(item));
+        }
+
+        return rules;
+    }
+
+    public async Task<AlertRule> GetAsync(string id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var rule = new AlertRule(await api.SendAsync(Operations.ReadAlertRules, HttpMethod.Get, RulePath(id, workspace.ApiVersion), null, cancellationToken));
+            if (!RuleKinds.IsPreviewOnly(rule.Kind))
+            {
+                return rule;
+            }
+        }
+        catch (ApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
+        {
+            // Preview-only kinds are not in the stable schema, so look there before reporting a missing rule.
+        }
+
+        return new AlertRule(await api.SendAsync(Operations.ReadAlertRules, HttpMethod.Get, RulePath(id, workspace.PreviewApiVersion), null, cancellationToken));
+    }
+
+    /// <summary>PUT replaces the whole rule. Passing the etag makes ARM reject the write if the rule changed since it was read.</summary>
+    public async Task<AlertRule> PutAsync(string id, string kind, JsonObject properties, string? etag, CancellationToken cancellationToken)
+    {
+        var body = new JsonObject { ["kind"] = kind, ["properties"] = Writable(kind, properties) };
+        if (etag is not null)
+        {
+            body["etag"] = etag;
+        }
+
+        return new AlertRule(await api.SendAsync(Operations.WriteAlertRules, HttpMethod.Put, RulePath(id, VersionFor(kind)), body, cancellationToken));
+    }
+
+    public Task DeleteAsync(string id, string kind, CancellationToken cancellationToken) =>
+        api.SendAsync(Operations.DeleteAlertRules, HttpMethod.Delete, RulePath(id, VersionFor(kind)), null, cancellationToken);
+
+    public async Task<AlertRule> SetEnabledAsync(string id, bool enabled, CancellationToken cancellationToken)
+    {
+        var rule = await GetAsync(id, cancellationToken);
+        if (rule.Enabled == enabled)
+        {
+            return rule;
+        }
+
+        var properties = rule.Properties.CloneObject();
+        properties["enabled"] = enabled;
+        if (enabled && rule.IsAutoDisabled)
+        {
+            properties["displayName"] = rule.CleanDisplayName;
+        }
+
+        return await PutAsync(rule.Id, rule.Kind, properties, rule.Etag, cancellationToken);
+    }
+
+    public async Task<AlertRule> SetQueryAsync(string id, string query, string? etag, CancellationToken cancellationToken)
+    {
+        var rule = await GetAsync(id, cancellationToken);
+        if (!RuleKinds.HasQuery(rule.Kind))
+        {
+            throw new WorkbenchException($"{rule.Kind} rules have no KQL query to edit.");
+        }
+
+        var properties = rule.Properties.CloneObject();
+        properties["query"] = query;
+        return await PutAsync(rule.Id, rule.Kind, properties, etag ?? rule.Etag, cancellationToken);
+    }
+
+    /// <summary>Finds the workspace GUID that the Log Analytics query API needs.</summary>
+    public async Task<string> GetWorkspaceIdAsync(CancellationToken cancellationToken)
+    {
+        if (workspace.WorkspaceId is { } configured)
+        {
+            return configured;
+        }
+
+        var body = await api.SendAsync(Operations.ReadWorkspace, HttpMethod.Get, $"{workspace.ResourcePath}?api-version=2023-09-01", null, cancellationToken);
+        return body.Str("properties", "customerId") ?? throw new WorkbenchException("The workspace response had no customerId. Set workspace.workspaceId.");
+    }
+
+    public static JsonObject Writable(string kind, JsonObject properties)
+    {
+        var result = properties.CloneObject();
+        foreach (var name in RuleKinds.IsTemplateManaged(kind) ? ReadOnlyProperties.Concat(TemplateReadOnlyProperties) : ReadOnlyProperties)
+        {
+            result.Remove(name);
+        }
+
+        return result;
+    }
+
+    private string RulesPath => $"{workspace.ResourcePath}/providers/Microsoft.SecurityInsights/alertRules";
+
+    private string RulePath(string id, string apiVersion) => $"{RulesPath}/{Uri.EscapeDataString(id)}?api-version={apiVersion}";
+
+    private string VersionFor(string kind) => RuleKinds.IsPreviewOnly(kind) ? workspace.PreviewApiVersion : workspace.ApiVersion;
+}

@@ -1,0 +1,70 @@
+# Applies detection rules to Microsoft Sentinel and Defender XDR after a merge to main.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables):
+#   AZURE_TENANT_ID        your Entra tenant ID
+#   AZURE_APPLY_CLIENT_ID  app registration with WRITE access (see docs/github-actions.md)
+#
+# The job runs in the "sentinel-production" environment. Scope the app's federated credential to that environment
+# and add required reviewers to it if you want an approval step before each deployment.
+name: Sentinel apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "detections/**"
+      - "sentinel-workbench.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never run two applies at once, and never cancel one that is part way through.
+  group: sentinel-apply
+  cancel-in-progress: false
+
+env:
+  SENTINEL_WORKBENCH_VERSION: v0.1.0
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: sentinel-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_APPLY_CLIENT_ID }}
+      SENTINEL_WORKBENCH_AUTH: oidc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install sentinel-workbench
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset="sentinel-workbench-linux-x64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/swb"
+          cd "$RUNNER_TEMP/swb"
+          gh release download "$SENTINEL_WORKBENCH_VERSION" --repo jusso-dev/sentinel-workbench --pattern "$asset" --pattern SHA256SUMS
+          grep " $asset\$" SHA256SUMS | sha256sum --check --strict
+          tar -xzf "$asset"
+          echo "$RUNNER_TEMP/swb" >> "$GITHUB_PATH"
+
+      - name: Validate rules
+        run: sentinel-workbench gitops validate
+
+      # Rules that exist only in the tenant are reported and kept. Add --prune to delete them.
+      - name: Apply
+        env:
+          BEFORE_SHA: ${{ github.event.before || 'HEAD' }}
+        run: |
+          set -euo pipefail
+          sentinel-workbench gitops apply --yes --base-ref "$BEFORE_SHA" | tee "$RUNNER_TEMP/apply.txt"
+          { echo '```text'; cat "$RUNNER_TEMP/apply.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,249 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using SentinelWorkbench.Auth;
+using SentinelWorkbench.Cli.Commands;
+using SentinelWorkbench.Common;
+using SentinelWorkbench.Defender;
+using SentinelWorkbench.Diagnostics;
+using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Http;
+using SentinelWorkbench.Incidents;
+using SentinelWorkbench.Kql;
+using SentinelWorkbench.Output;
+using SentinelWorkbench.Sentinel;
+
+namespace SentinelWorkbench.Cli.Web;
+
+public sealed record HealthResponse(string Status, string Version);
+
+public sealed record ErrorResponse(string Error, string? Fix);
+
+public sealed record EnabledRequest(bool Enabled);
+
+public sealed record QueryRequest(string Query, string? Etag);
+
+public sealed record CommentRequest(string Comment);
+
+public sealed record KqlRequest(string Query, string Engine, string? Since);
+
+public sealed record IncidentRequest(string? AssignedTo, bool Unassign, string? Status, string? Classification, string? Determination, string? ResolvingComment);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(HealthResponse))]
+[JsonSerializable(typeof(ErrorResponse))]
+[JsonSerializable(typeof(EnabledRequest))]
+[JsonSerializable(typeof(QueryRequest))]
+[JsonSerializable(typeof(CommentRequest))]
+[JsonSerializable(typeof(KqlRequest))]
+[JsonSerializable(typeof(IncidentRequest))]
+[JsonSerializable(typeof(JsonNode))]
+[JsonSerializable(typeof(JsonObject))]
+[JsonSerializable(typeof(JsonArray))]
+public sealed partial class WebJson : JsonSerializerContext;
+
+internal static class WebApi
+{
+    public static void Map(RouteGroupBuilder api, CliHost host, Workbench workbench)
+    {
+        api.MapGet("/status", () => Json(new JsonObject
+        {
+            ["version"] = CliHost.Version,
+            ["workspace"] = workbench.Config.Workspace.Name,
+            ["configFile"] = workbench.Config.FilePath,
+            ["authMode"] = workbench.Config.AuthMode,
+            ["canSignIn"] = workbench.Config is { ClientId: not null, TenantId: not null, AuthMode: "auto" or "browser" or "device-code" },
+        }));
+        api.MapPost("/sign-in", async (CancellationToken cancellationToken) =>
+        {
+            var token = await workbench.SignInAsync(null, null, url =>
+            {
+                if (!host.OpenBrowser(url))
+                {
+                    throw new AuthException("No browser could be opened.", "Run 'sentinel-workbench auth login' in a terminal.");
+                }
+            }, cancellationToken);
+            return Json(new JsonObject { ["user"] = TokenClaims.TryParse(token.Value)?.User });
+        });
+        api.MapGet("/doctor", async (CancellationToken cancellationToken) => Json(AuthCommands.ToJson(await workbench.Doctor.RunAsync(cancellationToken))));
+
+        api.MapGet("/rules", (CancellationToken cancellationToken) => ListRulesAsync(workbench, cancellationToken));
+        api.MapGet("/rules/sentinel/{id}", async (string id, CancellationToken cancellationToken) =>
+        {
+            var rule = await workbench.Sentinel.GetAsync(id, cancellationToken);
+            return Json(Detail(Row(rule), RuleDocument.From(rule)));
+        });
+        api.MapGet("/rules/defender/{id}", async (string id, CancellationToken cancellationToken) =>
+        {
+            var rule = await workbench.Defender.GetAsync(id, cancellationToken);
+            return Json(Detail(Row(rule), RuleDocument.From(rule)));
+        });
+        api.MapPost("/rules/sentinel/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
+            Json(Row(await workbench.Sentinel.SetEnabledAsync(id, body.Enabled, cancellationToken))));
+        api.MapPost("/rules/defender/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
+            Json(Row(await workbench.Defender.SetEnabledAsync(id, body.Enabled, cancellationToken))));
+        api.MapPut("/rules/sentinel/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
+            Json(Row(await workbench.Sentinel.SetQueryAsync(id, Checked(body.Query), body.Etag, cancellationToken))));
+        api.MapPut("/rules/defender/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
+            Json(Row(await workbench.Defender.SetQueryAsync(id, Checked(body.Query), cancellationToken))));
+
+        api.MapGet("/incidents", async (string? severity, string? status, string? owner, string? since, int? limit, CancellationToken cancellationToken) =>
+        {
+            var filter = new IncidentFilter(Blank(severity), Blank(status), Blank(owner), Blank(since) is { } period ? Durations.ParseFlexible(period) : null, limit ?? 100);
+            return Json(new JsonObject { ["incidents"] = CommandContext.ToArray(await workbench.Incidents.ListAsync(filter, cancellationToken)) });
+        });
+        api.MapGet("/incidents/{id}", async (string id, CancellationToken cancellationToken) => Json(await workbench.Incidents.GetAsync(id, cancellationToken)));
+        api.MapPatch("/incidents/{id}", async (string id, IncidentRequest body, CancellationToken cancellationToken) =>
+            Json(await workbench.Incidents.UpdateAsync(id, new IncidentUpdate(
+                Blank(body.AssignedTo), body.Unassign, Blank(body.Status), Blank(body.Classification), Blank(body.Determination), Blank(body.ResolvingComment)), cancellationToken)));
+        api.MapPost("/incidents/{id}/comments", async (string id, CommentRequest body, CancellationToken cancellationToken) =>
+        {
+            await workbench.Incidents.CommentAsync(id, body.Comment, cancellationToken);
+            return Json(await workbench.Incidents.GetAsync(id, cancellationToken));
+        });
+
+        api.MapPost("/kql", async (KqlRequest body, CancellationToken cancellationToken) =>
+        {
+            var started = host.Time.GetTimestamp();
+            var result = await workbench.Kql.RunAsync(KqlCommands.ParseEngine(body.Engine), body.Query, Durations.ParseFlexible(Blank(body.Since) ?? "24h"), cancellationToken);
+            return Json(new JsonObject
+            {
+                ["columns"] = CommandContext.ToArray(result.Columns.Select(c => new JsonObject { ["name"] = c.Name, ["type"] = c.Type })),
+                ["rows"] = new JsonArray([.. result.Rows.Select(r => (JsonNode)new JsonArray(r))]),
+                ["warning"] = result.Warning,
+                ["milliseconds"] = (long)host.Time.GetElapsedTime(started).TotalMilliseconds,
+            });
+        });
+        api.MapPost("/kql/validate", (KqlRequest body) => Json(new JsonObject
+        {
+            ["issues"] = CommandContext.ToArray(KqlAnalysis.Run(body.Query).Issues.Select(i => new JsonObject
+            {
+                ["error"] = i.IsError,
+                ["line"] = i.Line,
+                ["column"] = i.Column,
+                ["message"] = i.Message,
+            })),
+        }));
+
+        api.MapGet("/health-issues", async (CancellationToken cancellationToken) =>
+            Json(RuleCommands.ToJson(RuleHealth.Check((await workbench.Sentinel.ListAsync(cancellationToken)).Rules))));
+        api.MapGet("/plan", async (CancellationToken cancellationToken) =>
+            Json(PlanRenderer.Json((await workbench.PlanAsync(host, null, null, cancellationToken)).Plan)));
+    }
+
+    /// <summary>Turns expected failures into a status code, a message and a fix that the page can show.</summary>
+    public static async ValueTask<object?> HandleErrors(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        try
+        {
+            return await next(context);
+        }
+        catch (WorkbenchException ex)
+        {
+            // Never pass an upstream 401 through: the page reads 401 as "the local session key is wrong".
+            var status = ex switch
+            {
+                ApiException { IsAccessDenied: true } or AuthException => StatusCodes.Status403Forbidden,
+                ApiException api => (int)api.Status is >= 400 and < 500 ? (int)api.Status : StatusCodes.Status502BadGateway,
+                _ => StatusCodes.Status400BadRequest,
+            };
+            return Results.Json(Describe(ex), WebJson.Default.ErrorResponse, statusCode: status);
+        }
+    }
+
+    private static ErrorResponse Describe(WorkbenchException ex) => ex switch
+    {
+        ApiException api when AccessDiagnosis.For(api) is { } diagnosis => new($"{ex.Message} {diagnosis.Summary}", diagnosis.Fix),
+        AuthException auth => new(ex.Message, auth.Fix),
+        _ => new(ex.Message, null),
+    };
+
+    /// <summary>If one source fails the other is still shown, because the two use separate permission systems.</summary>
+    private static async Task<IResult> ListRulesAsync(Workbench workbench, CancellationToken cancellationToken)
+    {
+        var rules = new JsonArray();
+        var problems = new JsonArray();
+        var sentinel = workbench.Sentinel.ListAsync(cancellationToken);
+        var defender = workbench.Defender.ListAsync(cancellationToken);
+        try
+        {
+            var list = await sentinel;
+            foreach (var rule in list.Rules)
+            {
+                rules.Add((JsonNode)Row(rule));
+            }
+
+            if (list.Warning is not null)
+            {
+                problems.Add((JsonNode)Problem("sentinel", new ErrorResponse(list.Warning, null)));
+            }
+        }
+        catch (WorkbenchException ex)
+        {
+            problems.Add((JsonNode)Problem("sentinel", Describe(ex)));
+        }
+
+        try
+        {
+            foreach (var rule in await defender)
+            {
+                rules.Add((JsonNode)Row(rule));
+            }
+        }
+        catch (WorkbenchException ex)
+        {
+            problems.Add((JsonNode)Problem("defender", Describe(ex)));
+        }
+
+        return Json(new JsonObject { ["rules"] = rules, ["problems"] = problems });
+
+        static JsonObject Problem(string source, ErrorResponse error) => new() { ["source"] = source, ["error"] = error.Error, ["fix"] = error.Fix };
+    }
+
+    private static JsonObject Row(AlertRule rule) => new()
+    {
+        ["source"] = "sentinel",
+        ["id"] = rule.Id,
+        ["name"] = rule.CleanDisplayName,
+        ["kind"] = rule.Kind,
+        ["severity"] = rule.Severity?.ToLowerInvariant(),
+        ["status"] = rule.IsAutoDisabled ? "autoDisabled" : rule.Enabled ? "enabled" : "disabled",
+        ["modified"] = rule.LastModified?.ToString("O"),
+        ["query"] = rule.Query,
+        // Every write changes the etag, so the page needs the new one before it can save again.
+        ["etag"] = rule.Etag,
+    };
+
+    private static JsonObject Row(DetectionRule rule) => new()
+    {
+        ["source"] = "defender",
+        ["id"] = rule.Id,
+        ["name"] = rule.DisplayName,
+        ["kind"] = rule.Frequency == "PT0S" ? "Continuous" : "Scheduled",
+        ["severity"] = rule.Severity?.ToLowerInvariant(),
+        ["status"] = rule.Status,
+        ["modified"] = rule.LastModified?.ToString("O"),
+        ["query"] = rule.Query,
+        ["automatedActions"] = rule.AutomatedActions.ToJsonArray(),
+    };
+
+    private static JsonObject Detail(JsonObject row, RuleDocument document)
+    {
+        row["yaml"] = document.ToYaml(null);
+        row["description"] = document.Body.Str("description");
+        return row;
+    }
+
+    /// <summary>Stops an obviously broken query from being saved to a live rule.</summary>
+    private static string Checked(string query) =>
+        KqlAnalysis.Run(query).Issues.FirstOrDefault(i => i.IsError) is { } issue
+            ? throw new WorkbenchException($"The query was not saved. Line {issue.Line}: {issue.Message}")
+            : query;
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static IResult Json(JsonNode node) => Results.Text(node.ToText(), "application/json; charset=utf-8");
+}

@@ -1,0 +1,75 @@
+# Builds Native AOT binaries for a version tag and attaches them to a GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, rid: linux-x64 }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
+          - { os: macos-latest, rid: osx-arm64 }
+          - { os: macos-latest, rid: osx-x64, cross: true }
+          - { os: windows-latest, rid: win-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Publish
+        shell: bash
+        run: dotnet publish src/SentinelWorkbench.Cli -c Release -r ${{ matrix.rid }} -p:Version="${GITHUB_REF_NAME#v}" -o out
+      - name: Smoke test the binary
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: scripts/smoke-test.sh out/sentinel-workbench
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir package
+          if [ "${{ matrix.rid }}" = "win-x64" ]; then
+            cp LICENSE README.md out/
+            (cd out && 7z a "../package/sentinel-workbench-${{ matrix.rid }}.zip" sentinel-workbench.exe LICENSE README.md)
+          else
+            cp LICENSE README.md out/
+            tar -czf "package/sentinel-workbench-${{ matrix.rid }}.tar.gz" -C out sentinel-workbench LICENSE README.md
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.rid }}
+          path: package/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum sentinel-workbench-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes sentinel-workbench-* SHA256SUMS

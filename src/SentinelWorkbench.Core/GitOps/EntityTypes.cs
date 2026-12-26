@@ -1,0 +1,98 @@
+namespace SentinelWorkbench.GitOps;
+
+/// <summary>Entity types from the Sentinel entities reference and the Graph v1.0 entity mapping resources.</summary>
+public static class EntityTypes
+{
+    public static readonly IReadOnlyDictionary<string, string[]> Sentinel = new Dictionary<string, string[]>
+    {
+        ["Account"] = ["FullName", "Name", "NTDomain", "DnsDomain", "UPNSuffix", "Sid", "AadTenantId", "AadUserId", "PUID", "IsDomainJoined", "DisplayName", "ObjectGuid"],
+        ["Host"] = ["DnsDomain", "NTDomain", "HostName", "FullName", "NetBiosName", "AzureID", "OMSAgentID", "OSFamily", "OSVersion", "IsDomainJoined"],
+        ["IP"] = ["Address", "AddressScope"],
+        ["Malware"] = ["Name", "Category"],
+        ["File"] = ["Directory", "Name"],
+        ["Process"] = ["ProcessId", "CommandLine", "ElevationToken", "CreationTimeUtc"],
+        ["CloudApplication"] = ["AppId", "Name", "InstanceName"],
+        ["DNS"] = ["DomainName"],
+        ["AzureResource"] = ["ResourceId"],
+        ["FileHash"] = ["Algorithm", "Value"],
+        ["RegistryKey"] = ["Hive", "Key"],
+        ["RegistryValue"] = ["Name", "Value", "ValueType"],
+        ["SecurityGroup"] = ["DistinguishedName", "SID", "ObjectGuid"],
+        ["URL"] = ["Url"],
+        ["Mailbox"] = ["MailboxPrimaryAddress", "DisplayName", "Upn", "ExternalDirectoryObjectId", "RiskLevel"],
+        ["MailCluster"] =
+        [
+            "NetworkMessageIds", "CountByDeliveryStatus", "CountByThreatType", "CountByProtectionStatus", "Threats", "Query", "QueryTime", "MailCount", "IsVolumeAnomaly",
+            "Source", "ClusterSourceIdentifier", "ClusterSourceType", "ClusterQueryStartTime", "ClusterQueryEndTime", "ClusterGroup",
+        ],
+        ["MailMessage"] =
+        [
+            "Recipient", "Urls", "Threats", "Sender", "P1Sender", "P1SenderDisplayName", "P1SenderDomain", "SenderIP", "P2Sender", "P2SenderDisplayName", "P2SenderDomain",
+            "ReceivedDate", "NetworkMessageId", "InternetMessageId", "Subject", "BodyFingerprintBin1", "BodyFingerprintBin2", "BodyFingerprintBin3", "BodyFingerprintBin4",
+            "BodyFingerprintBin5", "AntispamDirection", "DeliveryAction", "DeliveryLocation", "Language", "ThreatDetectionMethods",
+        ],
+        ["SubmissionMail"] =
+            ["NetworkMessageId", "Timestamp", "Recipient", "Sender", "SenderIp", "Subject", "ReportType", "SubmissionId", "SubmissionDate", "Submitter"],
+    };
+
+    /// <summary>An empty list means the group is known but its columns are not checked.</summary>
+    public static readonly IReadOnlyDictionary<string, string[]> Defender = new Dictionary<string, string[]>
+    {
+        ["accounts"] = ["aadUserIdColumn", "dnsDomainColumn", "nameColumn", "ntDomainColumn", "sidColumn", "upnColumn", "upnSuffixColumn"],
+        ["hosts"] = ["deviceIdColumn", "dnsDomainColumn", "nameColumn", "netBiosNameColumn", "ntDomainColumn"],
+        ["ips"] = ["addressColumn", "scopeColumn"],
+        ["files"] = ["nameColumn", "sha1Column", "sha256Column"],
+        ["processes"] = ["sha1Column", "sha256Column"],
+        ["urls"] = ["addressColumn"],
+        ["mailboxes"] = ["primaryAddressColumn"],
+        ["dns"] = ["domainNameColumn", "hostIpAddressColumn", "serverIpColumn"],
+        ["azureResources"] = ["resourceIdColumn"],
+        ["cloudApplications"] = ["appIdColumn", "nameColumn"],
+        ["registryValues"] = ["keyColumn", "valueNameColumn"],
+        ["securityGroups"] = ["distinguishedNameColumn", "objectIdColumn", "sidColumn"],
+        ["mailMessages"] = ["networkMessageIdColumn", "recipientColumn", "senderColumn", "subjectColumn"],
+        ["mailClusters"] = ["queryColumn", "sourceColumn"],
+        ["amazonResources"] = [],
+        ["googleCloudResources"] = [],
+        ["oAuthApplications"] = [],
+    };
+
+    /// <summary>
+    /// Sentinel identifiers with a direct Defender equivalent. FullName is left out on purpose: it holds a combined
+    /// value such as DOMAIN\user, which no single Defender column accepts.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<(string Type, string Identifier), (string Group, string Column)> Conversions =
+        new Dictionary<(string, string), (string, string)>
+        {
+            [("Account", "Name")] = ("accounts", "nameColumn"),
+            [("Account", "NTDomain")] = ("accounts", "ntDomainColumn"),
+            [("Account", "DnsDomain")] = ("accounts", "dnsDomainColumn"),
+            [("Account", "UPNSuffix")] = ("accounts", "upnSuffixColumn"),
+            [("Account", "Sid")] = ("accounts", "sidColumn"),
+            [("Account", "AadUserId")] = ("accounts", "aadUserIdColumn"),
+            [("Host", "HostName")] = ("hosts", "nameColumn"),
+            [("Host", "NetBiosName")] = ("hosts", "netBiosNameColumn"),
+            [("Host", "NTDomain")] = ("hosts", "ntDomainColumn"),
+            [("Host", "DnsDomain")] = ("hosts", "dnsDomainColumn"),
+            [("IP", "Address")] = ("ips", "addressColumn"),
+            [("IP", "AddressScope")] = ("ips", "scopeColumn"),
+            [("File", "Name")] = ("files", "nameColumn"),
+            [("URL", "Url")] = ("urls", "addressColumn"),
+            [("DNS", "DomainName")] = ("dns", "domainNameColumn"),
+            [("AzureResource", "ResourceId")] = ("azureResources", "resourceIdColumn"),
+            [("CloudApplication", "AppId")] = ("cloudApplications", "appIdColumn"),
+            [("CloudApplication", "Name")] = ("cloudApplications", "nameColumn"),
+            [("RegistryKey", "Key")] = ("registryValues", "keyColumn"),
+            [("RegistryValue", "Name")] = ("registryValues", "valueNameColumn"),
+            [("SecurityGroup", "DistinguishedName")] = ("securityGroups", "distinguishedNameColumn"),
+            [("SecurityGroup", "SID")] = ("securityGroups", "sidColumn"),
+            [("SecurityGroup", "ObjectGuid")] = ("securityGroups", "objectIdColumn"),
+            [("Mailbox", "MailboxPrimaryAddress")] = ("mailboxes", "primaryAddressColumn"),
+            [("MailMessage", "NetworkMessageId")] = ("mailMessages", "networkMessageIdColumn"),
+            [("MailMessage", "Recipient")] = ("mailMessages", "recipientColumn"),
+            [("MailMessage", "Sender")] = ("mailMessages", "senderColumn"),
+            [("MailMessage", "Subject")] = ("mailMessages", "subjectColumn"),
+            [("MailCluster", "Query")] = ("mailClusters", "queryColumn"),
+            [("MailCluster", "Source")] = ("mailClusters", "sourceColumn"),
+        };
+}

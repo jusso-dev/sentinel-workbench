@@ -1,0 +1,274 @@
+[
+  {
+    "name": "73e01a99-5cd7-4139-a149-9f2736ff2ab5",
+    "etag": "\"etag-73e0\"",
+    "type": "Microsoft.SecurityInsights/alertRules",
+    "kind": "Scheduled",
+    "properties": {
+      "displayName": "Password spray against Entra ID accounts",
+      "description": "One address failing to sign in to many accounts within an hour.",
+      "severity": "High",
+      "enabled": true,
+      "query": "// Many accounts failing from one address points to a spray\nlet threshold = 15;\nSigninLogs\n| where ResultType in (\"50126\", \"50053\")\n| summarize FailedAttempts = count(), Accounts = dcount(UserPrincipalName) by IPAddress, bin(TimeGenerated, 1h)\n| where Accounts > threshold",
+      "queryFrequency": "PT1H",
+      "queryPeriod": "PT1H",
+      "triggerOperator": "GreaterThan",
+      "triggerThreshold": 0,
+      "suppressionDuration": "PT5H",
+      "suppressionEnabled": false,
+      "tactics": [
+        "CredentialAccess"
+      ],
+      "techniques": [
+        "T1110"
+      ],
+      "alertRuleTemplateName": null,
+      "eventGroupingSettings": {
+        "aggregationKind": "SingleAlert"
+      },
+      "incidentConfiguration": {
+        "createIncident": true,
+        "groupingConfiguration": {
+          "enabled": false,
+          "reopenClosedIncident": false,
+          "lookbackDuration": "PT5H",
+          "matchingMethod": "AllEntities",
+          "groupByEntities": [],
+          "groupByAlertDetails": [],
+          "groupByCustomDetails": []
+        }
+      },
+      "entityMappings": [
+        {
+          "entityType": "IP",
+          "fieldMappings": [
+            {
+              "identifier": "Address",
+              "columnName": "IPAddress"
+            }
+          ]
+        }
+      ],
+      "lastModifiedUtc": "2026-12-18T03:12:09Z"
+    }
+  },
+  {
+    "name": "0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001",
+    "etag": "\"etag-0c1f\"",
+    "type": "Microsoft.SecurityInsights/alertRules",
+    "kind": "Scheduled",
+    "properties": {
+      "displayName": "AUTO DISABLED Rare process on domain controllers",
+      "description": "The alert rule was disabled due to too many consecutive failures. Reason: 'LegacyProcessTable_CL' could not be resolved. Flags processes rarely seen on domain controllers.",
+      "severity": "Medium",
+      "enabled": false,
+      "query": "LegacyProcessTable_CL\n| where Computer startswith \"DC\"\n| project TimeGenerated, Computer, IPAddress",
+      "queryFrequency": "PT1H",
+      "queryPeriod": "PT1H",
+      "triggerOperator": "GreaterThan",
+      "triggerThreshold": 0,
+      "suppressionDuration": "PT5H",
+      "suppressionEnabled": false,
+      "tactics": [
+        "CredentialAccess"
+      ],
+      "techniques": [
+        "T1110"
+      ],
+      "alertRuleTemplateName": null,
+      "eventGroupingSettings": {
+        "aggregationKind": "SingleAlert"
+      },
+      "incidentConfiguration": {
+        "createIncident": true,
+        "groupingConfiguration": {
+          "enabled": false,
+          "reopenClosedIncident": false,
+          "lookbackDuration": "PT5H",
+          "matchingMethod": "AllEntities",
+          "groupByEntities": [],
+          "groupByAlertDetails": [],
+          "groupByCustomDetails": []
+        }
+      },
+      "entityMappings": [
+        {
+          "entityType": "IP",
+          "fieldMappings": [
+            {
+              "identifier": "Address",
+              "columnName": "IPAddress"
+            }
+          ]
+        }
+      ],
+      "lastModifiedUtc": "2026-12-18T03:12:09Z"
+    }
+  },
+  {
+    "name": "5f0c9f7e-1c0e-49a5-8a43-0f5a4b1c0002",
+    "etag": "\"etag-5f0c\"",
+    "type": "Microsoft.SecurityInsights/alertRules",
+    "kind": "Scheduled",
+    "properties": {
+      "displayName": "Impossible travel for privileged users",
+      "description": "Two sign-ins too far apart for the time between them.",
+      "severity": "Medium",
+      "enabled": false,
+      "query": "SigninLogs\n| where ResultType == 0\n| project TimeGenerated, UserPrincipalName, IPAddress, Location",
+      "queryFrequency": "PT1H",
+      "queryPeriod": "PT1H",
+      "triggerOperator": "GreaterThan",
+      "triggerThreshold": 0,
+      "suppressionDuration": "PT5H",
+      "suppressionEnabled": false,
+      "tactics": [
+        "CredentialAccess"
+      ],
+      "techniques": [
+        "T1110"
+      ],
+      "alertRuleTemplateName": null,
+      "eventGroupingSettings": {
+        "aggregationKind": "SingleAlert"
+      },
+      "incidentConfiguration": {
+        "createIncident": true,
+        "groupingConfiguration": {
+          "enabled": false,
+          "reopenClosedIncident": false,
+          "lookbackDuration": "PT5H",
+          "matchingMethod": "AllEntities",
+          "groupByEntities": [],
+          "groupByAlertDetails": [],
+          "groupByCustomDetails": []
+        }
+      },
+      "entityMappings": [
+        {
+          "entityType": "IP",
+          "fieldMappings": [
+            {
+              "identifier": "Address",
+              "columnName": "IPAddress"
+            }
+          ]
+        }
+      ],
+      "lastModifiedUtc": "2026-12-18T03:12:09Z"
+    }
+  },
+  {
+    "name": "a4b7e2d1-93c6-4f0b-8f0f-6b7c8d9e0003",
+    "etag": "\"etag-a4b7\"",
+    "type": "Microsoft.SecurityInsights/alertRules",
+    "kind": "Scheduled",
+    "properties": {
+      "displayName": "Mass download from SharePoint",
+      "description": "Unusually large downloads by one user.",
+      "severity": "Medium",
+      "enabled": true,
+      "query": "OfficeActivity\n| where Operation == \"FileDownloaded\"\n| summarize Files = count() by UserId, IPAddress = ClientIP, bin(TimeGenerated, 1h)",
+      "queryFrequency": "PT1H",
+      "queryPeriod": "PT30M",
+      "triggerOperator": "GreaterThan",
+      "triggerThreshold": 200,
+      "suppressionDuration": "PT5H",
+      "suppressionEnabled": false,
+      "tactics": [
+        "Exfiltration"
+      ],
+      "techniques": [
+        "T1567"
+      ],
+      "alertRuleTemplateName": null,
+      "eventGroupingSettings": {
+        "aggregationKind": "SingleAlert"
+      },
+      "incidentConfiguration": {
+        "createIncident": false,
+        "groupingConfiguration": {
+          "enabled": false
+        }
+      },
+      "entityMappings": [
+        {
+          "entityType": "IP",
+          "fieldMappings": [
+            {
+              "identifier": "Address",
+              "columnName": "IPAddress"
+            }
+          ]
+        }
+      ],
+      "lastModifiedUtc": "2026-12-18T03:12:09Z"
+    }
+  },
+  {
+    "name": "c9d8e7f6-a5b4-4c3d-8e2f-1a2b3c4d0004",
+    "etag": "\"etag-c9d8\"",
+    "type": "Microsoft.SecurityInsights/alertRules",
+    "kind": "NRT",
+    "properties": {
+      "displayName": "Break glass account used",
+      "description": "Any sign-in by an emergency access account.",
+      "severity": "High",
+      "enabled": true,
+      "query": "SigninLogs\n| where UserPrincipalName startswith \"breakglass\"\n| project TimeGenerated, UserPrincipalName, IPAddress",
+      "suppressionDuration": "PT5H",
+      "suppressionEnabled": false,
+      "tactics": [
+        "InitialAccess"
+      ],
+      "techniques": [
+        "T1078"
+      ],
+      "alertRuleTemplateName": null,
+      "eventGroupingSettings": {
+        "aggregationKind": "SingleAlert"
+      },
+      "incidentConfiguration": {
+        "createIncident": true,
+        "groupingConfiguration": {
+          "enabled": false,
+          "reopenClosedIncident": false,
+          "lookbackDuration": "PT5H",
+          "matchingMethod": "AllEntities",
+          "groupByEntities": [],
+          "groupByAlertDetails": [],
+          "groupByCustomDetails": []
+        }
+      },
+      "entityMappings": [
+        {
+          "entityType": "IP",
+          "fieldMappings": [
+            {
+              "identifier": "Address",
+              "columnName": "IPAddress"
+            }
+          ]
+        }
+      ],
+      "lastModifiedUtc": "2026-12-18T03:12:09Z"
+    }
+  },
+  {
+    "name": "BuiltInFusion",
+    "etag": "\"etag-fusion\"",
+    "kind": "Fusion",
+    "properties": {
+      "displayName": "Advanced Multistage Attack Detection",
+      "description": "Correlates low fidelity alerts into incidents.",
+      "alertRuleTemplateName": "f71aba3d-28fb-450b-b192-4e76a83015c8",
+      "enabled": false,
+      "severity": "High",
+      "tactics": [
+        "Collection",
+        "Exfiltration"
+      ],
+      "lastModifiedUtc": "2026-09-01T00:00:00Z"
+    }
+  }
+]

@@ -1,0 +1,334 @@
+using System.Net;
+using System.Text;
+using SentinelWorkbench.Auth;
+using SentinelWorkbench.Cli;
+using SentinelWorkbench.Cli.Web;
+using SentinelWorkbench.Config;
+using SentinelWorkbench.GitOps;
+using SentinelWorkbench.MockTenant;
+using YamlDotNet.RepresentationModel;
+
+namespace SentinelWorkbench.Tests;
+
+/// <summary>Whole command lines against the mock tenant, over real HTTP.</summary>
+public sealed class CliTests : IAsyncLifetime
+{
+    private const string Config = """
+        tenantId: contoso.example
+        workspace:
+          subscriptionId: sub
+          resourceGroup: rg
+          name: ws
+        """;
+
+    private readonly TempRepo _repo = new(Config);
+    private MockServer _tenant = null!;
+
+    public async ValueTask InitializeAsync() => _tenant = await MockServer.StartAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        _repo.Dispose();
+        await _tenant.DisposeAsync();
+    }
+
+    private Task<CliResult> Run(params string[] args) => Cli.RunAsync(_repo.Root, new SocketsHttpHandler(), new()
+    {
+        [Endpoints.TestEndpointVariable] = _tenant.Url,
+        ["AZURE_CLIENT_ID"] = "client",
+        ["AZURE_CLIENT_SECRET"] = "secret",
+    }, args);
+
+    [Fact]
+    public async Task GitOps_round_trip_pull_plan_change_apply()
+    {
+        Assert.Equal(0, (await Run("gitops", "pull")).ExitCode);
+        var validate = await Run("gitops", "validate");
+        // The seeded download rule looks back less than it runs, which is a real error for Git to catch.
+        Assert.Equal(1, validate.ExitCode);
+        Assert.Contains("mass-download-from-sharepoint.yaml:", validate.Error);
+        _repo.Write("detections/sentinel/mass-download-from-sharepoint.yaml",
+            _repo.Read("detections/sentinel/mass-download-from-sharepoint.yaml").Replace("queryPeriod: PT30M", "queryPeriod: PT1H"));
+        Assert.Equal(0, (await Run("gitops", "validate")).ExitCode);
+        await _repo.GitAsync("init", "--quiet");
+        await _repo.GitAsync("add", ".");
+        await _repo.GitAsync("commit", "--quiet", "-m", "pull");
+
+        var path = "detections/sentinel/password-spray-against-entra-id-accounts.kql";
+        _repo.Write(path, _repo.Read(path).Replace("threshold = 15", "threshold = 25"));
+        var plan = await Run("gitops", "plan", "--detailed-exitcode", "--format", "markdown");
+        Assert.Equal(2, plan.ExitCode);
+        Assert.Contains("+ let threshold = 25;", plan.Out);
+        Assert.Contains("| modified | sentinel |", plan.Out);
+
+        Assert.Equal(1, (await Run("gitops", "apply")).ExitCode);
+        Assert.DoesNotContain(_tenant.Calls, c => c.StartsWith("PUT", StringComparison.Ordinal));
+
+        var apply = await Run("gitops", "apply", "--yes");
+        Assert.Equal(0, apply.ExitCode);
+        Assert.Contains("threshold = 25", (string)_tenant.AlertRules["73e01a99-5cd7-4139-a149-9f2736ff2ab5"]["properties"]!["query"]!);
+
+        _repo.Write("detections/sentinel/mass-download-from-sharepoint.yaml", _repo.Read("detections/sentinel/mass-download-from-sharepoint.yaml"));
+        Assert.Contains("No changes", (await Run("gitops", "plan", "--format", "markdown", "--source", "sentinel")).Out);
+    }
+
+    [Fact]
+    public async Task Rules_health_and_enable()
+    {
+        var health = await Run("rules", "health", "--fail-on-issues");
+        Assert.Equal(1, health.ExitCode);
+        Assert.Contains("AUTO DISABLED", health.Out);
+
+        Assert.Contains("is enabled", (await Run("rules", "enable", "0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001")).Out);
+        Assert.Equal("Rare process on domain controllers", (string)_tenant.AlertRules["0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001"]["properties"]!["displayName"]!);
+        Assert.Contains("Break glass account used", (await Run("rules", "list", "--kind", "nrt")).Out);
+    }
+
+    [Fact]
+    public async Task Detection_is_scaffolded_from_a_sentinel_rule_and_created()
+    {
+        Assert.Contains("not eligible", (await Run("detections", "migrate")).Out);
+        var migrate = await Run("detections", "migrate", "--rule", "73e01a99-5cd7-4139-a149-9f2736ff2ab5", "--scaffold", "out");
+        Assert.Equal(0, migrate.ExitCode);
+
+        var create = await Run("detections", "create", "--file", "out/password-spray-against-entra-id-accounts.yaml");
+        Assert.Equal((0, ""), (create.ExitCode, create.Error));
+        Assert.Equal("disabled", (string)_tenant.Detections["password-spray-against-entra-id-accounts"]["status"]!);
+
+        Assert.Equal(1, (await Run("detections", "delete", "lsass-memory-read")).ExitCode);
+        Assert.Equal(0, (await Run("detections", "delete", "lsass-memory-read", "--yes")).ExitCode);
+        Assert.False(_tenant.Detections.ContainsKey("lsass-memory-read"));
+    }
+
+    [Fact]
+    public async Task Incident_triage()
+    {
+        var list = await Run("incidents", "list", "--severity", "high");
+        Assert.Contains("4821", list.Out);
+        Assert.DoesNotContain("4817", list.Out);
+
+        Assert.Equal(0, (await Run("incidents", "assign", "4821", "--to", "sam@example.com")).ExitCode);
+        Assert.Equal(0, (await Run("incidents", "comment", "4821", "Reset the password")).ExitCode);
+        var close = await Run("incidents", "close", "4821", "--as", "truePositive", "--determination", "compromisedAccount");
+        Assert.Contains("status resolved, owner sam@example.com, classification truePositive", close.Out);
+        Assert.Contains("Reset the password", (await Run("incidents", "show", "4821")).Out);
+    }
+
+    [Fact]
+    public async Task Kql_formats_and_live_validation()
+    {
+        Assert.Contains("'=HYPERLINK", (await Run("kql", "run", "SigninLogs", "-o", "csv")).Out);
+        Assert.Contains("ws-042", (await Run("kql", "run", "DeviceProcessEvents", "--engine", "hunting")).Out);
+
+        _repo.Write("good.kql", "SigninLogs | take 5\n");
+        _repo.Write("bad.kql", "SigninLogs | takee 5\n");
+        _repo.Write("missing.kql", "NoSuchTable\n");
+        Assert.Equal(0, (await Run("kql", "validate", "good.kql", "--live")).ExitCode);
+        Assert.Contains("bad.kql:1: error: 'takee'", (await Run("kql", "validate", "good.kql", "bad.kql")).Error);
+        Assert.Contains("The service rejected the query", (await Run("kql", "validate", "missing.kql", "--live")).Error);
+    }
+
+    [Fact]
+    public async Task Access_errors_name_the_cause_and_fix()
+    {
+        _tenant.GraphRoles.Remove("CustomDetection.ReadWrite.All");
+
+        var list = await Run("detections", "list");
+        Assert.Equal(1, list.ExitCode);
+        Assert.Contains("cause: The Graph token does not carry CustomDetection.Read.All", list.Error);
+        Assert.Contains("fix:", list.Error);
+
+        var doctor = await Run("auth", "doctor");
+        Assert.Equal(1, doctor.ExitCode);
+        Assert.Contains("Azure RBAC and Defender RBAC disagree", doctor.Out);
+
+        // A plan must fail, not treat the unreadable source as an empty tenant.
+        Assert.Equal(1, (await Run("gitops", "plan")).ExitCode);
+    }
+}
+
+public sealed class ScaffolderTests
+{
+    [Theory]
+    [InlineData("github", 5)]
+    [InlineData("azdo", 5)]
+    [InlineData("both", 7)]
+    public async Task Init_writes_a_repository_that_validates(string provider, int files)
+    {
+        using var repo = new TempRepo();
+        File.Delete(Path.Combine(repo.Root, "sentinel-workbench.yaml"));
+        var http = new FakeHttp(_ => throw new InvalidOperationException("init and validate must work offline"));
+
+        Assert.Equal(0, (await Cli.RunAsync(repo.Root, http, null, "gitops", "init", "--provider", provider)).ExitCode);
+        Assert.Equal(files, Directory.GetFiles(repo.Root, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Length);
+        var validate = await Cli.RunAsync(repo.Root, http, null, "gitops", "validate");
+        Assert.Equal(0, validate.ExitCode);
+        Assert.Contains("Replace the all-zero IDs", validate.Out);
+    }
+
+    [Fact]
+    public async Task Init_keeps_existing_files_and_uses_given_values()
+    {
+        using var repo = new TempRepo();
+        repo.Write(".github/workflows/sentinel-plan.yml", "mine");
+        await Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, "gitops", "init", "--provider", "github");
+        Assert.Equal("mine", repo.Read(".github/workflows/sentinel-plan.yml"));
+
+        await Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, "gitops", "init", "--force", "--resource-group", "rg: odd", "--workspace", "ws-1", "--tenant-id", "contoso.example");
+        Assert.Equal(("contoso.example", "rg: odd", "ws-1"), (repo.Config.TenantId, repo.Config.Workspace.ResourceGroup, repo.Config.Workspace.Name));
+        Assert.NotEqual("mine", repo.Read(".github/workflows/sentinel-plan.yml"));
+    }
+
+    [Theory]
+    [InlineData("github-actions/sentinel-plan.yml", "id-token: write", "gitops plan", "--format markdown", "pull-requests: write", "sha256sum --check")]
+    [InlineData("github-actions/sentinel-apply.yml", "id-token: write", "gitops apply --yes", "environment: sentinel-production", "cancel-in-progress: false", "sha256sum --check")]
+    [InlineData("azure-devops/sentinel-plan.yml", "AzureCLI@2", "SYSTEM_ACCESSTOKEN: $(System.AccessToken)", "pullRequests/", "gitops plan", "sha256sum --check")]
+    [InlineData("azure-devops/sentinel-apply.yml", "AzureCLI@2", "gitops apply --yes", "environment: sentinel-production", "SENTINEL_WORKBENCH_AUTH: azure-cli", "sha256sum --check")]
+    public void Templates_are_valid_yaml_with_the_parts_that_matter(string name, params string[] parts)
+    {
+        var text = EmbeddedFiles.Template(name);
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(text));
+        Assert.IsType<YamlMappingNode>(yaml.Documents[0].RootNode);
+        Assert.All(parts, p => Assert.Contains(p, text));
+
+        // Deleting rules must stay a deliberate choice, so no template turns it on.
+        Assert.DoesNotContain(text.Split('\n'), l => !l.TrimStart().StartsWith('#') && l.Contains("--prune", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Templates_look_for_the_marker_the_plan_writes()
+    {
+        Assert.Contains(Output.PlanRenderer.Marker, EmbeddedFiles.Template("github-actions/sentinel-plan.yml"));
+        Assert.Contains(Output.PlanRenderer.Marker, EmbeddedFiles.Template("azure-devops/sentinel-plan.yml"));
+    }
+}
+
+public sealed class WebServerTests : IAsyncLifetime
+{
+    private readonly TempRepo _repo = new("tenantId: contoso.example\nworkspace:\n  subscriptionId: sub\n  resourceGroup: rg\n  name: ws\nauth:\n  clientId: client\n");
+    private readonly HttpClient _http = new();
+    private MockServer _tenant = null!;
+    private WebServer _server = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        _tenant = await MockServer.StartAsync();
+        var host = Cli.Host(_repo.Root, new SocketsHttpHandler(), new() { [Endpoints.TestEndpointVariable] = _tenant.Url, ["AZURE_CLIENT_SECRET"] = "s" });
+        _server = new WebServer(host, new Workbench(host, WorkbenchConfig.Load(null, _repo.Root, host.Env)), 0);
+        await _server.StartAsync(default);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _http.Dispose();
+        await _server.DisposeAsync();
+        await _tenant.DisposeAsync();
+        _repo.Dispose();
+    }
+
+    private async Task<(HttpStatusCode Status, JsonObject Body)> Send(HttpMethod method, string path, string? json = null, string? key = null, string? hostHeader = null)
+    {
+        using var request = new HttpRequestMessage(method, _server.BaseUrl + path);
+        request.Headers.Add(WebServer.KeyHeader, key ?? _server.Key);
+        request.Headers.Host = hostHeader;
+        request.Content = json is null ? null : new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, text.StartsWith('{') ? JsonNodes.ParseObject(text, "response") : []);
+    }
+
+    [Fact]
+    public async Task Page_and_health_load_without_a_key_and_carry_security_headers()
+    {
+        Assert.StartsWith("http://127.0.0.1:", _server.BaseUrl);
+        Assert.Contains("#key=" + _server.Key, _server.SignInUrl);
+        foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/app.css", "text/css"), ("/icon.svg", "image/svg+xml"), ("/healthz", "application/json") })
+        {
+            using var response = await _http.GetAsync(_server.BaseUrl + path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(type, response.Content.Headers.ContentType!.MediaType);
+            Assert.Contains("default-src 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+            Assert.DoesNotContain(_server.Key, await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Api_refuses_a_missing_key_a_wrong_key_and_a_foreign_host()
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(HttpMethod.Get, "/api/rules", key: "")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(HttpMethod.Get, "/api/rules", key: new string('a', 64))).Status);
+        Assert.Equal(HttpStatusCode.MisdirectedRequest, (await Send(HttpMethod.Get, "/api/rules", hostHeader: "evil.example")).Status);
+        Assert.Equal(HttpStatusCode.MisdirectedRequest, (await Send(HttpMethod.Get, "/", hostHeader: "evil.example")).Status);
+        Assert.Empty(_tenant.Calls);
+    }
+
+    [Fact]
+    public async Task Rules_from_both_sources_are_listed_and_switched()
+    {
+        var (_, body) = await Send(HttpMethod.Get, "/api/rules");
+        var rules = body.Arr("rules")!;
+        Assert.Contains(rules, r => r.Str("source") == "sentinel" && r.Str("status") == "autoDisabled" && r.Str("name") == "Rare process on domain controllers");
+        Assert.Contains(rules, r => r.Str("source") == "defender" && r.Str("status") == "autoDisabled");
+
+        var (status, updated) = await Send(HttpMethod.Post, "/api/rules/defender/office-encoded-powershell/enabled", """{"enabled":false}""");
+        Assert.Equal((HttpStatusCode.OK, "disabled"), (status, updated.Str("status")));
+        Assert.Equal("disabled", (string)_tenant.Detections["office-encoded-powershell"]["status"]!);
+    }
+
+    [Fact]
+    public async Task One_unreadable_source_does_not_hide_the_other()
+    {
+        _tenant.GraphRoles.Clear();
+        var (status, body) = await Send(HttpMethod.Get, "/api/rules");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.NotEmpty(body.Arr("rules")!);
+        var problem = Assert.Single(body.Arr("problems")!);
+        Assert.Equal("defender", problem.Str("source"));
+        Assert.NotNull(problem.Str("fix"));
+
+        // A tenant refusal must not look like a bad session key.
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, "/api/incidents")).Status);
+    }
+
+    [Fact]
+    public async Task Query_edits_are_checked_saved_and_protected_from_overwrites()
+    {
+        const string Path = "/api/rules/sentinel/5f0c9f7e-1c0e-49a5-8a43-0f5a4b1c0002";
+        var etag = (await Send(HttpMethod.Get, Path)).Body.Str("etag");
+
+        string Body(string query) => new JsonObject { ["query"] = query, ["etag"] = etag }.ToText();
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, Path + "/query", Body("SigninLogs | wher x"))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, Path + "/query", Body("SigninLogs | take 1"))).Status);
+        var (status, conflict) = await Send(HttpMethod.Put, Path + "/query", Body("SigninLogs | take 2"));
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("Newer instance", conflict.Str("error"));
+
+        // Switching the rule returns its new etag, so the same page can save straight afterwards.
+        etag = (await Send(HttpMethod.Post, Path + "/enabled", """{"enabled":true}""")).Body.Str("etag");
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, Path + "/query", Body("SigninLogs | take 3"))).Status);
+    }
+
+    [Fact]
+    public async Task Incidents_are_triaged()
+    {
+        Assert.Equal(2, (await Send(HttpMethod.Get, "/api/incidents?status=active")).Body.Arr("incidents")!.Count);
+        await Send(HttpMethod.Patch, "/api/incidents/4821", """{"assignedTo":"sam@example.com","unassign":false}""");
+        await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"resolved","classification":"truePositive","determination":"phishing"}""");
+        var (_, incident) = await Send(HttpMethod.Post, "/api/incidents/4821/comments", """{"comment":"Done"}""");
+        Assert.Equal(("resolved", "sam@example.com", "phishing"), (incident.Str("status"), incident.Str("assignedTo"), incident.Str("determination")));
+        Assert.Equal("Done", incident.Arr("comments")![0].Str("comment"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"nope"}""")).Status);
+    }
+
+    [Fact]
+    public async Task Kql_plan_and_doctor_endpoints_answer()
+    {
+        var (_, result) = await Send(HttpMethod.Post, "/api/kql", """{"query":"SigninLogs","engine":"logs","since":"1h"}""");
+        Assert.Equal((4, 3), (result.Arr("columns")!.Count, result.Arr("rows")!.Count));
+        Assert.Single((await Send(HttpMethod.Post, "/api/kql/validate", """{"query":"T | nope","engine":"logs"}""")).Body.Arr("issues")!);
+        Assert.Equal(9, (await Send(HttpMethod.Get, "/api/plan")).Body.Int("summary", "unmanaged"));
+        Assert.True((await Send(HttpMethod.Get, "/api/doctor")).Body.Bool("healthy"));
+        Assert.Equal("ws", (await Send(HttpMethod.Get, "/api/status")).Body.Str("workspace"));
+    }
+}

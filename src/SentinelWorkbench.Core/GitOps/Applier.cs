@@ -1,0 +1,134 @@
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+using SentinelWorkbench.Defender;
+using SentinelWorkbench.Diagnostics;
+using SentinelWorkbench.Http;
+using SentinelWorkbench.Sentinel;
+
+namespace SentinelWorkbench.GitOps;
+
+public sealed record ApplyOptions(bool DryRun = false, bool Prune = false, int MaxPrune = 10, bool ReenableAutoDisabled = false);
+
+public enum ApplyOutcome
+{
+    Created,
+    Updated,
+    Deleted,
+    Skipped,
+    Failed,
+}
+
+public sealed record ApplyResult(PlanItem Item, ApplyOutcome Outcome, string? Detail = null);
+
+public sealed class Applier(SentinelClient sentinel, DefenderClient defender)
+{
+    /// <summary>Checks the blast radius before anything is written. Throws when a prune looks like a mistake.</summary>
+    public static void CheckPrune(Plan plan, IReadOnlyList<RuleDocument> desired, ApplyOptions options)
+    {
+        if (!options.Prune)
+        {
+            return;
+        }
+
+        var doomed = plan.Items.Where(IsPrunable).ToList();
+        foreach (var source in doomed.Select(i => i.Source).Distinct())
+        {
+            if (!desired.Any(r => r.Source == source))
+            {
+                throw new WorkbenchException($"Refusing to prune: Git has no {source.Key()} rules, so this would delete every one in the tenant. Check the folder path, or run 'gitops pull' first.");
+            }
+        }
+
+        if (doomed.Count > options.MaxPrune)
+        {
+            throw new WorkbenchException($"Refusing to prune: {doomed.Count} rules would be deleted and the limit is {options.MaxPrune}. Raise it with --max-prune if this is intended.");
+        }
+    }
+
+    public async Task<IReadOnlyList<ApplyResult>> RunAsync(Plan plan, ApplyOptions options, Action<ApplyResult>? progress, CancellationToken cancellationToken)
+    {
+        var results = new List<ApplyResult>();
+        foreach (var item in plan.Changes)
+        {
+            ApplyResult result;
+            try
+            {
+                result = await ApplyAsync(item, options, cancellationToken);
+            }
+            catch (WorkbenchException ex)
+            {
+                // Carry on, so one bad rule does not block the others. The command still exits with an error.
+                var detail = ex is ApiException api && AccessDiagnosis.For(api) is { } diagnosis ? $"{ex.Message} {diagnosis.Fix}" : ex.Message;
+                result = new(item, ApplyOutcome.Failed, detail);
+            }
+
+            results.Add(result);
+            progress?.Invoke(result);
+        }
+
+        return results;
+    }
+
+    private static bool IsPrunable(PlanItem item) =>
+        item.Change is ChangeKind.Deleted or ChangeKind.Unmanaged && !RuleKinds.IsTemplateManaged(item.RuleKind ?? "");
+
+    private async Task<ApplyResult> ApplyAsync(PlanItem item, ApplyOptions options, CancellationToken cancellationToken)
+    {
+        switch (item.Change)
+        {
+            case ChangeKind.Deleted or ChangeKind.Unmanaged:
+                if (!IsPrunable(item))
+                {
+                    return new(item, ApplyOutcome.Skipped, $"{item.RuleKind} rules are managed by Microsoft and are never pruned.");
+                }
+
+                if (!options.Prune)
+                {
+                    return new(item, ApplyOutcome.Skipped, "Not in Git. Use --prune to delete it.");
+                }
+
+                if (!options.DryRun)
+                {
+                    await (item.Source == RuleSource.Sentinel
+                        ? sentinel.DeleteAsync(item.Id, item.RuleKind!, cancellationToken)
+                        : defender.DeleteAsync(item.Id, cancellationToken));
+                }
+
+                return new(item, ApplyOutcome.Deleted);
+
+            case ChangeKind.AutoDisabled when !item.QueryChanged && !options.ReenableAutoDisabled:
+                return new(item, ApplyOutcome.Skipped, item.Note);
+        }
+
+        if (!options.DryRun)
+        {
+            await WriteAsync(item, cancellationToken);
+        }
+
+        return new(item, item.Change == ChangeKind.Added ? ApplyOutcome.Created : ApplyOutcome.Updated);
+    }
+
+    private async Task WriteAsync(PlanItem item, CancellationToken cancellationToken)
+    {
+        var rule = item.Desired!;
+        var payload = rule.ToPayload();
+        if (rule.Source == RuleSource.Sentinel)
+        {
+            await sentinel.PutAsync(rule.Id, rule.Kind!, payload, item.Live?.Etag, cancellationToken);
+        }
+        else if (item.Change == ChangeKind.Added)
+        {
+            await defender.CreateAsync(payload, cancellationToken);
+        }
+        else
+        {
+            // PATCH keeps anything left out, so a description removed in Git has to be cleared explicitly.
+            if (item.Live!.Document.Body.ContainsKey("description"))
+            {
+                payload.TryAdd("description", "");
+            }
+
+            await defender.UpdateAsync(rule.Id, payload, cancellationToken);
+        }
+    }
+}

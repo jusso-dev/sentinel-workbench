@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>sentinel-workbench</AssemblyName>
+    <RootNamespace>SentinelWorkbench.Cli</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <NativeDebugSymbols>false</NativeDebugSymbols>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+  </PropertyGroup>
+  <!-- On macOS the linker drops symbols itself. The default step runs dsymutil, which fills the log with complaints about the runtime. -->
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <StripSymbols>false</StripSymbols>
+  </PropertyGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <LinkerArg Include="-Wl,-S,-x" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+    <ProjectReference Include="../SentinelWorkbench.Core/SentinelWorkbench.Core.csproj" />
+    <InternalsVisibleTo Include="SentinelWorkbench.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot/**/*" LogicalName="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../templates/**/*" LogicalName="templates/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

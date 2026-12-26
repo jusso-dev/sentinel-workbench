@@ -1,0 +1,480 @@
+using SentinelWorkbench.Auth;
+using SentinelWorkbench.Config;
+using SentinelWorkbench.Defender;
+using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Output;
+using SentinelWorkbench.Sentinel;
+
+namespace SentinelWorkbench.Tests;
+
+public sealed class YamlTests
+{
+    [Theory]
+    [InlineData("plain text")]
+    [InlineData("true")]
+    [InlineData("No")]
+    [InlineData("1.0")]
+    [InlineData("1e5")]
+    [InlineData("0x1F")]
+    [InlineData("")]
+    [InlineData(" leading and trailing ")]
+    [InlineData("key: value # not a comment")]
+    [InlineData("Alert from {{Computer}}")]
+    [InlineData("quote \" and \\ backslash")]
+    [InlineData("- dash")]
+    [InlineData("73e01a99-5cd7-4139-a149-9f2736ff2ab5")]
+    [InlineData("line one\nline two")]
+    [InlineData("ends with newline\n")]
+    [InlineData("two newlines\n\n")]
+    [InlineData("blank\n\nmiddle")]
+    [InlineData("  indented first line\nsecond")]
+    [InlineData("tab\tinside\n\tand at the start")]
+    [InlineData("trailing spaces  \nnext")]
+    [InlineData("caf\u00e9 \u65e5\u672c \u2028 \u0007")]
+    [InlineData("a\r\nb")]
+    [InlineData("name\n")]
+    [InlineData("---")]
+    [InlineData("---\n...\n")]
+    public void Any_text_survives_a_round_trip(string text)
+    {
+        var root = new JsonObject { ["value"] = text, ["list"] = new JsonArray(text, new JsonObject { ["nested"] = text, ["other"] = 1 }), [text + "k"] = 1 };
+        var yaml = YamlWriter.Write(root);
+        Assert.True(JsonNode.DeepEquals(root, YamlDocument.Parse(yaml, "test").Root), yaml);
+    }
+
+    [Fact]
+    public void Structures_and_scalars_survive_a_round_trip()
+    {
+        var root = JsonNodes.ParseObject("""{"a":true,"b":null,"c":[],"d":{},"e":[[1,2],[{"x":[{"y":-3}]}]],"f":1.5,"g":[{"h":{"i":"j"}}]}""", "test");
+        var yaml = YamlWriter.Write(root);
+        Assert.True(JsonNode.DeepEquals(root, YamlDocument.Parse(yaml, "test").Root), yaml);
+    }
+
+    [Theory]
+    [InlineData("a: 1\na: 2", "appears twice")]
+    [InlineData("a: &x 1\nb: *x", "Anchors and aliases")]
+    [InlineData("a: [1", "f.yaml:")]
+    [InlineData("a: 1\n---\nb: 2", "one document")]
+    [InlineData("- a", "key: value")]
+    public void Unsafe_or_broken_yaml_is_rejected(string yaml, string message) =>
+        Assert.Contains(message, Assert.Throws<WorkbenchException>(() => YamlDocument.Parse(yaml, "f.yaml")).Message);
+}
+
+public sealed class ConfigTests
+{
+    [Fact]
+    public void Environment_overrides_the_file()
+    {
+        var env = new Dictionary<string, string> { ["AZURE_TENANT_ID"] = "from-env", ["SENTINEL_WORKSPACE_NAME"] = "ws-env" };
+        var config = WorkbenchConfig.Parse("tenantId: from-file\nworkspace:\n  name: ws-file\n  resourceGroup: rg\n", "/r", null, env.GetValueOrDefault);
+
+        Assert.Equal(("from-env", "ws-env", "rg"), (config.TenantId, config.Workspace.Name, config.Workspace.ResourceGroup));
+        Assert.False(config.Workspace.IsComplete);
+        Assert.Throws<WorkbenchException>(() => config.Workspace.ResourcePath);
+    }
+
+    [Theory]
+    [InlineData("tennantId: x")]
+    [InlineData("auth:\n  clientSecret: oops")]
+    [InlineData("gitops:\n  sentinelPath: ../elsewhere")]
+    [InlineData("gitops:\n  sentinelPath: /etc")]
+    [InlineData("gitops:\n  sources: [splunk]")]
+    [InlineData("tenantId: a/../b")]
+    public void Bad_settings_are_rejected(string yaml) =>
+        Assert.Throws<WorkbenchException>(() => WorkbenchConfig.Parse(yaml, "/r", null, _ => null));
+
+    [Fact]
+    public void Config_is_found_in_a_parent_folder()
+    {
+        using var repo = new TempRepo();
+        var child = Directory.CreateDirectory(Path.Combine(repo.Root, "a", "b")).FullName;
+        Assert.Equal(repo.Root, WorkbenchConfig.Load(null, child, _ => null).RootDirectory);
+    }
+}
+
+public sealed class RepositoryTests
+{
+    private const string Header = "apiVersion: sentinel-workbench/v1\nid: r1\nkind: Scheduled\n";
+
+    private static IReadOnlyList<Finding> Errors(TempRepo repo) => [.. RuleValidator.Validate(RuleRepository.Load(repo.Config)).Where(f => f.IsError)];
+
+    [Fact]
+    public void Live_rules_written_to_disk_load_back_unchanged_and_valid()
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "one");
+        repo.WriteRule(Make.Detection(), "two");
+
+        var set = RuleRepository.Load(repo.Config);
+
+        Assert.Empty(set.Findings);
+        Assert.True(RuleCanonical.AreEqual(Make.Live(Make.Scheduled()).Document, set.Rules[0]));
+        Assert.True(RuleCanonical.AreEqual(Make.Live(Make.Detection()).Document, set.Rules[1]));
+        Assert.DoesNotContain(RuleValidator.Validate(set), f => f.IsError);
+        Assert.DoesNotContain("query:", repo.Read("detections/sentinel/one.yaml"));
+        Assert.DoesNotContain("createdBy", repo.Read("detections/defender/two.yaml"));
+    }
+
+    [Theory]
+    [InlineData("../../secrets.kql")]
+    [InlineData("../../../../etc/passwd")]
+    [InlineData("/etc/passwd")]
+    [InlineData("C:\\x.kql")]
+    [InlineData("notes.txt")]
+    public void Query_files_cannot_point_outside_the_detection_folders(string queryFile)
+    {
+        using var repo = new TempRepo();
+        repo.Write("secrets.kql", "TOP SECRET");
+        repo.Write("detections/sentinel/notes.txt", "x");
+        repo.Write("detections/sentinel/r.yaml", Header + $"queryFile: '{queryFile}'\n");
+
+        var error = Assert.Single(Errors(repo));
+        Assert.Equal(4, error.Line);
+        Assert.DoesNotContain("TOP SECRET", error.Message);
+    }
+
+    [Fact]
+    public void Symbolic_links_are_refused()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var repo = new TempRepo();
+        repo.Write("secret.txt", "TOP SECRET");
+        Directory.CreateDirectory(Path.Combine(repo.Root, "detections/sentinel"));
+        File.CreateSymbolicLink(Path.Combine(repo.Root, "detections/sentinel/r.kql"), Path.Combine(repo.Root, "secret.txt"));
+
+        Assert.Contains("Symbolic links", Assert.Single(Errors(repo)).Message);
+    }
+
+    [Fact]
+    public void Duplicate_ids_are_reported_with_both_files()
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "one");
+        repo.WriteRule(Make.Scheduled(), "two");
+        var error = Assert.Single(Errors(repo));
+        Assert.Equal("detections/sentinel/two.yaml", error.File);
+        Assert.Contains("one.yaml", error.Message);
+    }
+
+    [Theory]
+    [InlineData("severity", "Critical", "not valid for 'severity'")]
+    [InlineData("queryFrequency", "1h", "ISO 8601")]
+    [InlineData("queryFrequency", "PT1M", "between 5 minutes and 14 days")]
+    [InlineData("queryFrequency", "PT2H", "cannot be longer than 'queryPeriod'")]
+    [InlineData("queryPeriod", "P1M", "ISO 8601")]
+    [InlineData("triggerOperator", "gt", "not valid")]
+    [InlineData("query", "SigninLogs | wher x", "Did you mean 'where'?")]
+    [InlineData("query", "search *", "rejects rules")]
+    [InlineData("query", "union isfuzzy=true * | where x", "rejects rules")]
+    [InlineData("typo", "x", "not a known setting")]
+    public void Sentinel_mistakes_are_caught(string property, string value, string message) =>
+        Assert.Contains(RuleValidator.Validate(Make.Live(Make.Scheduled().With(property, value)).Document), f => f.IsError && f.Message.Contains(message));
+
+    [Fact]
+    public void Auto_disabled_state_cannot_be_kept_in_git()
+    {
+        var rule = Make.Live(Make.Scheduled()).Document;
+        rule.Body["displayName"] = "AUTO DISABLED x";
+        Assert.Contains("Remove 'AUTO DISABLED'", Assert.Single(RuleValidator.Validate(rule)).Message);
+
+        Assert.Equal("disabled", Make.Live(Make.Detection(status: "autoDisabled")).Document.Body.Str("status"));
+    }
+
+    [Fact]
+    public void Entity_mappings_are_checked_against_the_query_columns()
+    {
+        static JsonObject Map(string type, string identifier, string column) =>
+            new() { ["entityType"] = type, ["fieldMappings"] = new JsonArray(new JsonObject { ["identifier"] = identifier, ["columnName"] = column }) };
+
+        IReadOnlyList<Finding> Check(JsonObject mapping, string query) =>
+            [.. RuleValidator.Validate(Make.Live(Make.Scheduled(query: query).With("entityMappings", new JsonArray(mapping))).Document)];
+
+        const string Query = "SigninLogs | project TimeGenerated, IPAddress";
+        Assert.Empty(Check(Map("IP", "Address", "IPAddress"), Query));
+        Assert.Contains("does not return column 'SourceIP'", Assert.Single(Check(Map("IP", "Address", "SourceIP"), Query)).Message);
+        Assert.Contains("not an identifier for IP", Assert.Single(Check(Map("IP", "Name", "IPAddress"), Query)).Message);
+        Assert.Contains("Unknown entity type", Assert.Single(Check(Map("Ip", "Address", "IPAddress"), Query)).Message);
+
+        // The columns of a bare table are only known to the service, so nothing is claimed about them.
+        Assert.Empty(Check(Map("IP", "Address", "SourceIP"), "SigninLogs | where x"));
+    }
+
+    [Theory]
+    [InlineData("""{"isEnabled":true}""", "deprecated")]
+    [InlineData("""{"status":"autoDisabled"}""", "set by Defender")]
+    [InlineData("""{"schedule":{"frequency":"PT2H"}}""", "every 1, 3, 12 or 24 hours")]
+    [InlineData("""{"schedule":{"frequency":"PT1H","lookback":"PT4H"}}""", "only supports 'frequency'")]
+    [InlineData("""{"detectionAction":{"alertTemplate":{"title":"x","severity":"High"}}}""", "not valid for 'severity'")]
+    [InlineData("""{"detectionAction":{"alertTemplate":{"title":"x","severity":"high","entityMappings":{"hosts":[{"name":"DeviceId"}]}}}}""", "not valid for hosts")]
+    [InlineData("""{"queryCondition":{"queryText":"DeviceEvents | join X on Y"},"schedule":{"frequency":"PT0S"}}""", "uses join")]
+    public void Defender_mistakes_are_caught(string change, string message)
+    {
+        var rule = Make.Live(Make.Detection()).Document;
+        foreach (var (key, value) in JsonNodes.ParseObject(change, "test"))
+        {
+            rule.Body[key] = value?.DeepClone();
+        }
+
+        Assert.Contains(RuleValidator.Validate(rule), f => f.IsError && f.Message.Contains(message));
+    }
+}
+
+public sealed class PlannerTests
+{
+    private static readonly RuleDocument Original = Make.Live(Make.Scheduled()).Document;
+    private static readonly RuleDocument Edited = Make.Live(Make.Scheduled().With("severity", "High")).Document;
+
+    private static PlanItem Plan(RuleDocument? git, JsonObject? live, RuleDocument? previous) =>
+        Assert.Single(Planner.Build(git is null ? [] : [git], new LiveRules(live is null ? [] : [Make.Live(live)], []), previous is null ? null : [previous]).Items);
+
+    [Fact]
+    public void Each_kind_of_change_is_named_correctly()
+    {
+        var live = Make.Scheduled();
+        Assert.Equal(ChangeKind.InSync, Plan(Original, live, Original).Change);
+        Assert.Equal(ChangeKind.Added, Plan(Original, null, null).Change);
+        Assert.Equal(ChangeKind.Modified, Plan(Edited, live, Original).Change);
+        Assert.Equal(ChangeKind.Drifted, Plan(Original, live.With("severity", "Low"), Original).Change);
+        Assert.Equal(ChangeKind.Drifted, Plan(Edited, live, null).Change);
+        Assert.Equal(ChangeKind.Deleted, Plan(null, live, Original).Change);
+        Assert.Equal(ChangeKind.Unmanaged, Plan(null, live, null).Change);
+    }
+
+    [Fact]
+    public void A_change_on_both_sides_is_drift_with_a_warning() =>
+        Assert.Contains("Changed both in Git and in the tenant", Plan(Edited, Make.Scheduled().With("severity", "Low"), Original).Note);
+
+    [Fact]
+    public void Service_noise_is_not_drift()
+    {
+        var live = Make.Scheduled()
+            .With("queryFrequency", "PT60M").With("queryPeriod", "PT1H0M").With("alertRuleTemplateName", null).With("customDetails", new JsonObject())
+            .With("query", "SigninLogs  \r\n| project TimeGenerated, IPAddress\r\n\r\n").With("lastModifiedUtc", "2030-01-01T00:00:00Z")
+            .With("eventGroupingSettings", new JsonObject { ["aggregationKind"] = "SingleAlert" })
+            .With("incidentConfiguration", new JsonObject { ["createIncident"] = true, ["groupingConfiguration"] = new JsonObject { ["enabled"] = false, ["lookbackDuration"] = "PT5H" } });
+
+        Assert.Equal(ChangeKind.InSync, Plan(Original, live, Original).Change);
+    }
+
+    [Fact]
+    public void Auto_disabled_rules_are_called_out_and_not_reported_as_renamed()
+    {
+        var live = Make.Scheduled(name: "AUTO DISABLED Test rule", enabled: false).With("description", "Disabled because of errors. Finds things.");
+
+        var item = Plan(Original, live, Original);
+
+        Assert.Equal(ChangeKind.AutoDisabled, item.Change);
+        Assert.Equal(["enabled"], item.Fields.Select(f => f.Path));
+        Assert.Contains("query has not changed", item.Note);
+
+        // If Git has accepted that the rule is off, there is nothing to report.
+        var off = Make.Live(Make.Scheduled(enabled: false)).Document;
+        Assert.Equal(ChangeKind.InSync, Plan(off, live, off).Change);
+    }
+
+    [Fact]
+    public void Defender_auto_disabled_status_is_recognised()
+    {
+        var git = Make.Live(Make.Detection()).Document;
+        Assert.Equal(ChangeKind.AutoDisabled, Plan(git, Make.Detection(status: "autoDisabled"), git).Change);
+    }
+
+    [Fact]
+    public void Markdown_starts_with_the_marker_and_neutralises_hostile_names()
+    {
+        var hostile = Make.Scheduled(name: "x | <img src=y> @everyone [l](http://e) `c`").With("query", "T\n```\n| where y");
+        var plan = Planner.Build([Original], new LiveRules([Make.Live(hostile)], []), null);
+
+        var markdown = PlanRenderer.Markdown(plan);
+
+        Assert.StartsWith(PlanRenderer.Marker, markdown);
+        Assert.DoesNotContain("<img", markdown);
+        Assert.DoesNotContain("@everyone", markdown);
+        Assert.Contains("````diff", markdown);
+        Assert.Contains("+ SigninLogs", markdown);
+    }
+
+    [Fact]
+    public void Markdown_stays_under_the_comment_limit()
+    {
+        var live = Enumerable.Range(0, 900).Select(i => Make.Live(Make.Scheduled($"r{i}", $"Rule {i} {new string('x', 200)}"))).ToList();
+        var markdown = PlanRenderer.Markdown(Planner.Build([], new LiveRules(live, []), null));
+        Assert.InRange(markdown.Length, 1000, 60_000);
+        Assert.Contains("more changes are not listed", markdown);
+    }
+
+    [Fact]
+    public void Json_output_has_counts_and_changes()
+    {
+        var json = PlanRenderer.Json(Planner.Build([Edited], new LiveRules([Make.Live(Make.Scheduled())], ["careful"]), [Original]));
+        Assert.Equal(1, json.Int("summary", "modified"));
+        Assert.Equal("severity", json.Arr("changes")![0]!.Arr("fields")![0].Str("path"));
+        Assert.Equal(["careful"], json.Strings("warnings"));
+    }
+}
+
+public sealed class ApplierTests
+{
+    private static readonly RuleDocument Sentinel = Make.Live(Make.Scheduled()).Document;
+
+    private static async Task<(IReadOnlyList<ApplyResult> Results, FakeHttp Http)> Apply(IReadOnlyList<RuleDocument> git, JsonObject[] live, ApplyOptions options, Func<SentRequest, HttpResponseMessage>? respond = null)
+    {
+        var http = new FakeHttp(respond ?? (_ => Make.Json("{}")));
+        var api = Make.Api(http);
+        var plan = Planner.Build(git, new LiveRules([.. live.Select(Make.Live)], []), null);
+        Applier.CheckPrune(plan, git, options);
+        return (await new Applier(new SentinelClient(api, Make.Workspace), new DefenderClient(api)).RunAsync(plan, options, null, default), http);
+    }
+
+    [Fact]
+    public async Task New_rules_are_created_with_the_required_defaults()
+    {
+        var body = Sentinel.Body.CloneObject();
+        body.Remove("suppressionDuration");
+        body.Remove("suppressionEnabled");
+        var (results, http) = await Apply([Sentinel with { Body = body }, Make.Live(Make.Detection()).Document], [], new());
+
+        Assert.All(results, r => Assert.Equal(ApplyOutcome.Created, r.Outcome));
+        Assert.Equal([HttpMethod.Put, HttpMethod.Post], http.Requests.Select(r => r.Method));
+        Assert.Equal("PT5H", http.Requests[0].Json.Str("properties", "suppressionDuration"));
+        Assert.Equal("det-1", http.Requests[1].Json.Str("id"));
+    }
+
+    [Fact]
+    public async Task Updates_send_the_etag_and_clear_a_removed_description()
+    {
+        var (_, http) = await Apply([Sentinel], [Make.Scheduled().With("severity", "Low")], new());
+        Assert.Equal("\"v1\"", http.Requests[0].Json.Str("etag"));
+
+        (_, http) = await Apply([Make.Live(Make.Detection()).Document], [Make.Detection().With("description", "old")], new());
+        Assert.Equal(HttpMethod.Patch, http.Requests[0].Method);
+        Assert.Equal("", http.Requests[0].Json.Str("description"));
+    }
+
+    [Fact]
+    public async Task Nothing_is_sent_when_in_sync_or_on_a_dry_run()
+    {
+        Assert.Empty((await Apply([Sentinel], [Make.Scheduled()], new())).Http.Requests);
+
+        var (results, http) = await Apply([Sentinel], [Make.Scheduled("other", "Other")], new(DryRun: true, Prune: true));
+        Assert.Equal([ApplyOutcome.Created, ApplyOutcome.Deleted], results.Select(r => r.Outcome));
+        Assert.Empty(http.Requests);
+    }
+
+    [Fact]
+    public async Task Tenant_only_rules_are_kept_unless_prune_is_set()
+    {
+        JsonObject[] live = [Make.Scheduled(), Make.Scheduled("extra", "Extra")];
+        var (results, http) = await Apply([Sentinel], live, new());
+        Assert.Equal(ApplyOutcome.Skipped, Assert.Single(results).Outcome);
+        Assert.Empty(http.Requests);
+
+        (results, http) = await Apply([Sentinel], live, new(Prune: true));
+        Assert.Equal(ApplyOutcome.Deleted, Assert.Single(results).Outcome);
+        Assert.EndsWith("/alertRules/extra", Assert.Single(http.Requests).Url.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task Prune_refuses_an_empty_repository_and_too_many_deletions()
+    {
+        await Assert.ThrowsAsync<WorkbenchException>(() => Apply([], [Make.Scheduled()], new(Prune: true)));
+
+        JsonObject[] many = [.. Enumerable.Range(0, 4).Select(i => Make.Scheduled($"x{i}", $"X{i}"))];
+        await Assert.ThrowsAsync<WorkbenchException>(() => Apply([Sentinel], many, new(Prune: true, MaxPrune: 3)));
+        Assert.Equal(5, (await Apply([Sentinel], many, new(Prune: true, MaxPrune: 4))).Results.Count);
+    }
+
+    [Fact]
+    public async Task Prune_never_deletes_rules_microsoft_manages()
+    {
+        var fusion = new JsonObject { ["name"] = "f", ["kind"] = "Fusion", ["properties"] = new JsonObject { ["displayName"] = "Fusion", ["enabled"] = true } };
+        var (results, http) = await Apply([Sentinel], [Make.Scheduled(), fusion], new(Prune: true));
+        Assert.Equal(ApplyOutcome.Skipped, Assert.Single(results).Outcome);
+        Assert.Empty(http.Requests);
+    }
+
+    [Fact]
+    public async Task Auto_disabled_rules_come_back_only_with_a_new_query_or_the_flag()
+    {
+        var broken = Make.Scheduled(name: "AUTO DISABLED Test rule", enabled: false);
+        Assert.Equal(ApplyOutcome.Skipped, Assert.Single((await Apply([Sentinel], [broken], new())).Results).Outcome);
+        Assert.Equal(ApplyOutcome.Updated, Assert.Single((await Apply([Sentinel], [broken], new(ReenableAutoDisabled: true))).Results).Outcome);
+
+        var (results, http) = await Apply([Make.Live(Make.Scheduled(query: "SigninLogs | project IPAddress")).Document], [broken], new());
+        Assert.Equal(ApplyOutcome.Updated, Assert.Single(results).Outcome);
+        Assert.Equal("Test rule", http.Requests[0].Json.Str("properties", "displayName"));
+    }
+
+    [Fact]
+    public async Task One_failure_does_not_stop_the_rest_and_explains_the_role()
+    {
+        var second = Make.Live(Make.Scheduled("rule-2", "Zeta")).Document;
+        var (results, _) = await Apply([Sentinel, second], [], new(),
+            r => r.Url.AbsolutePath.EndsWith("rule-1", StringComparison.Ordinal) ? Make.Error(System.Net.HttpStatusCode.Forbidden) : Make.Json("{}"));
+
+        Assert.Equal([ApplyOutcome.Failed, ApplyOutcome.Created], results.Select(r => r.Outcome));
+        Assert.Contains("Microsoft Sentinel Contributor", results[0].Detail);
+    }
+}
+
+public sealed class PullAndGitTests
+{
+    [Fact]
+    public void Pull_writes_new_rules_then_reports_no_changes()
+    {
+        using var repo = new TempRepo();
+        var live = new LiveRules([Make.Live(Make.Scheduled(name: "Odd / name: here")), Make.Live(Make.Scheduled("rule-2", "Odd name here")), Make.Live(Make.Detection())], []);
+
+        Assert.All(Puller.Run(repo.Config, live, dryRun: true), r => Assert.Equal(PullOutcome.Created, r.Outcome));
+        Assert.False(Directory.Exists(Path.Combine(repo.Root, "detections")));
+
+        Assert.Equal(["detections/sentinel/odd-name-here.yaml", "detections/sentinel/odd-name-here-2.yaml", "detections/defender/test-detection.yaml"], Puller.Run(repo.Config, live, false).Select(r => r.File));
+        Assert.Equal("SigninLogs\n| project TimeGenerated, IPAddress\n", repo.Read("detections/sentinel/odd-name-here.kql"));
+        Assert.All(Puller.Run(repo.Config, live, false), r => Assert.Equal(PullOutcome.Unchanged, r.Outcome));
+    }
+
+    [Fact]
+    public void Pull_keeps_file_locations_and_the_git_version_of_auto_disabled_rules()
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "identity/moved");
+        repo.Write("detections/sentinel/identity/moved.yaml", repo.Read("detections/sentinel/identity/moved.yaml").Replace("identity/moved.kql", "moved.kql"));
+
+        var updated = Assert.Single(Puller.Run(repo.Config, new LiveRules([Make.Live(Make.Scheduled().With("severity", "High"))], []), false));
+        Assert.Equal((PullOutcome.Updated, "detections/sentinel/identity/moved.yaml"), (updated.Outcome, updated.File));
+        Assert.Contains("severity: High", repo.Read(updated.File));
+
+        var broken = Make.Live(Make.Scheduled(name: "AUTO DISABLED Test rule", enabled: false));
+        Assert.Equal(PullOutcome.KeptLocal, Assert.Single(Puller.Run(repo.Config, new LiveRules([broken], []), false)).Outcome);
+        Assert.Contains("enabled: true", repo.Read(updated.File));
+
+        Assert.Equal(PullOutcome.OnlyInGit, Assert.Single(Puller.Run(repo.Config, new LiveRules([], []), false)).Outcome);
+        Assert.True(repo.Exists(updated.File));
+    }
+
+    [Fact]
+    public async Task Base_revision_is_read_from_git_history()
+    {
+        using var repo = new TempRepo();
+        Assert.Null(await GitBase.LoadAsync(new ProcessRunner(), repo.Config, null, default));
+
+        await repo.GitAsync("init", "--quiet");
+        repo.WriteRule(Make.Scheduled(), "one");
+        repo.WriteRule(Make.Detection(), "two");
+        await repo.GitAsync("add", ".");
+        await repo.GitAsync("commit", "--quiet", "-m", "first");
+        File.Delete(Path.Combine(repo.Root, "detections/sentinel/one.yaml"));
+
+        var set = await GitBase.LoadAsync(new ProcessRunner(), repo.Config, "HEAD", default);
+
+        Assert.Equal(["rule-1", "det-1"], set!.Rules.Select(r => r.Id));
+        Assert.True(RuleCanonical.AreEqual(Make.Live(Make.Scheduled()).Document, set.Rules[0]));
+        Assert.Null(await GitBase.LoadAsync(new ProcessRunner(), repo.Config, new string('0', 40), default));
+        await Assert.ThrowsAsync<WorkbenchException>(() => GitBase.LoadAsync(new ProcessRunner(), repo.Config, "no-such-branch", default));
+        await Assert.ThrowsAsync<WorkbenchException>(() => GitBase.LoadAsync(new ProcessRunner(), repo.Config, "--output=/tmp/x", default));
+    }
+}

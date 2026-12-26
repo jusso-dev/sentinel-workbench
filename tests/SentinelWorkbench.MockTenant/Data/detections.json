@@ -1,0 +1,137 @@
+[
+  {
+    "@odata.type": "#microsoft.graph.security.detectionRule",
+    "id": "office-encoded-powershell",
+    "displayName": "Encoded PowerShell launched by Office",
+    "description": "Encoded PowerShell launched by Office.",
+    "status": "enabled",
+    "createdBy": "alex@example.com",
+    "createdDateTime": "2026-10-02T01:00:00Z",
+    "lastModifiedBy": "alex@example.com",
+    "lastModifiedDateTime": "2026-12-10T05:20:00Z",
+    "queryCondition": {
+      "queryText": "DeviceProcessEvents\n| where InitiatingProcessFileName in~ (\"winword.exe\", \"excel.exe\", \"outlook.exe\")\n| where FileName =~ \"powershell.exe\" and ProcessCommandLine has \"-enc\"\n| project Timestamp, ReportId, DeviceId, DeviceName, AccountSid"
+    },
+    "schedule": {
+      "frequency": "PT0S"
+    },
+    "detectionAction": {
+      "alertTemplate": {
+        "title": "Encoded PowerShell launched by Office",
+        "description": "Encoded PowerShell launched by Office.",
+        "severity": "high",
+        "recommendedActions": null,
+        "entityMappings": {
+          "hosts": [
+            {
+              "deviceIdColumn": "DeviceId",
+              "nameColumn": "DeviceName"
+            }
+          ]
+        },
+        "tactics": [
+          {
+            "tactic": "Execution",
+            "techniques": [
+              {
+                "technique": "T1059.001"
+              }
+            ]
+          }
+        ]
+      },
+      "automatedActions": {
+        "isolateDevices": [
+          {
+            "deviceIdColumn": "DeviceId",
+            "isolationType": "full"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "@odata.type": "#microsoft.graph.security.detectionRule",
+    "id": "mailbox-forwarding-external",
+    "displayName": "External mailbox forwarding rule created",
+    "description": "External mailbox forwarding rule created.",
+    "status": "enabled",
+    "createdBy": "alex@example.com",
+    "createdDateTime": "2026-10-02T01:00:00Z",
+    "lastModifiedBy": "alex@example.com",
+    "lastModifiedDateTime": "2026-12-10T05:20:00Z",
+    "queryCondition": {
+      "queryText": "CloudAppEvents\n| where ActionType == \"New-InboxRule\"\n| project Timestamp, ReportId, AccountObjectId"
+    },
+    "schedule": {
+      "frequency": "PT1H"
+    },
+    "detectionAction": {
+      "alertTemplate": {
+        "title": "External mailbox forwarding rule created",
+        "description": "External mailbox forwarding rule created.",
+        "severity": "medium",
+        "recommendedActions": null,
+        "entityMappings": {
+          "accounts": [
+            {
+              "aadUserIdColumn": "AccountObjectId"
+            }
+          ]
+        },
+        "tactics": [
+          {
+            "tactic": "Execution",
+            "techniques": [
+              {
+                "technique": "T1059.001"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "@odata.type": "#microsoft.graph.security.detectionRule",
+    "id": "lsass-memory-read",
+    "displayName": "LSASS memory read by unsigned process",
+    "description": "LSASS memory read by unsigned process.",
+    "status": "autoDisabled",
+    "createdBy": "alex@example.com",
+    "createdDateTime": "2026-10-02T01:00:00Z",
+    "lastModifiedBy": "alex@example.com",
+    "lastModifiedDateTime": "2026-12-10T05:20:00Z",
+    "queryCondition": {
+      "queryText": "DeviceEvents\n| where ActionType == \"OpenProcessApiCall\"\n| project Timestamp, ReportId, DeviceId"
+    },
+    "schedule": {
+      "frequency": "PT1H"
+    },
+    "detectionAction": {
+      "alertTemplate": {
+        "title": "LSASS memory read by unsigned process",
+        "description": "LSASS memory read by unsigned process.",
+        "severity": "high",
+        "recommendedActions": null,
+        "entityMappings": {
+          "hosts": [
+            {
+              "deviceIdColumn": "DeviceId"
+            }
+          ]
+        },
+        "tactics": [
+          {
+            "tactic": "Execution",
+            "techniques": [
+              {
+                "technique": "T1059.001"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

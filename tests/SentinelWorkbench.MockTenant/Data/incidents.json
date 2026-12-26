@@ -1,0 +1,135 @@
+[
+  {
+    "id": "4821",
+    "displayName": "Password spray followed by successful sign-in for one user",
+    "severity": "high",
+    "status": "active",
+    "assignedTo": null,
+    "classification": "unknown",
+    "determination": "unknown",
+    "createdDateTime": "2026-12-26T01:22:00Z",
+    "lastUpdateDateTime": "2026-12-26T01:22:00Z",
+    "incidentWebUrl": "https://security.microsoft.com/incident2/4821/overview",
+    "redirectIncidentId": null,
+    "description": "An address that sprayed 63 accounts later signed in as one of them.",
+    "customTags": [],
+    "comments": [],
+    "alerts": [
+      {
+        "id": "sn-1",
+        "title": "Password spray against Entra ID accounts",
+        "severity": "high",
+        "status": "new",
+        "productName": "Microsoft Sentinel",
+        "serviceSource": "microsoftSentinel",
+        "mitreTechniques": [
+          "T1110.003"
+        ],
+        "createdDateTime": "2026-12-26T01:15:00Z",
+        "alertWebUrl": "https://security.microsoft.com/alerts/sn-1",
+        "assignedTo": null
+      },
+      {
+        "id": "sn-2",
+        "title": "Unfamiliar sign-in properties",
+        "severity": "medium",
+        "status": "new",
+        "productName": "Microsoft Entra ID Protection",
+        "serviceSource": "microsoftSentinel",
+        "mitreTechniques": [
+          "T1078"
+        ],
+        "createdDateTime": "2026-12-26T01:21:00Z",
+        "alertWebUrl": "https://security.microsoft.com/alerts/sn-2",
+        "assignedTo": null
+      }
+    ]
+  },
+  {
+    "id": "4820",
+    "displayName": "Encoded PowerShell launched by Office on ws-042",
+    "severity": "high",
+    "status": "inProgress",
+    "assignedTo": "sam@example.com",
+    "classification": "unknown",
+    "determination": "unknown",
+    "createdDateTime": "2026-12-25T22:04:00Z",
+    "lastUpdateDateTime": "2026-12-25T22:04:00Z",
+    "incidentWebUrl": "https://security.microsoft.com/incident2/4820/overview",
+    "redirectIncidentId": null,
+    "description": null,
+    "customTags": [],
+    "comments": [
+      {
+        "comment": "Device isolated. Checking the source email.",
+        "createdByDisplayName": "Sam Lee",
+        "createdDateTime": "2026-12-25T22:18:00Z"
+      }
+    ],
+    "alerts": [
+      {
+        "id": "cd-1",
+        "title": "Encoded PowerShell launched by Office",
+        "severity": "high",
+        "status": "inProgress",
+        "productName": "Microsoft Defender XDR",
+        "serviceSource": "microsoftSentinel",
+        "mitreTechniques": [
+          "T1059.001"
+        ],
+        "createdDateTime": "2026-12-25T22:03:00Z",
+        "alertWebUrl": "https://security.microsoft.com/alerts/cd-1",
+        "assignedTo": null
+      }
+    ]
+  },
+  {
+    "id": "4817",
+    "displayName": "<img src=x onerror=alert(1)> external forwarding rule",
+    "severity": "medium",
+    "status": "active",
+    "assignedTo": null,
+    "classification": "unknown",
+    "determination": "unknown",
+    "createdDateTime": "2026-12-25T06:41:00Z",
+    "lastUpdateDateTime": "2026-12-25T06:41:00Z",
+    "incidentWebUrl": "https://security.microsoft.com/incident2/4817/overview",
+    "redirectIncidentId": null,
+    "description": null,
+    "customTags": [],
+    "comments": [],
+    "alerts": [
+      {
+        "id": "cd-2",
+        "title": "External mailbox forwarding rule created",
+        "severity": "medium",
+        "status": "new",
+        "productName": "Microsoft Defender XDR",
+        "serviceSource": "microsoftSentinel",
+        "mitreTechniques": [
+          "T1114.003"
+        ],
+        "createdDateTime": "2026-12-25T06:40:00Z",
+        "alertWebUrl": "https://security.microsoft.com/alerts/cd-2",
+        "assignedTo": null
+      }
+    ]
+  },
+  {
+    "id": "4809",
+    "displayName": "Mass download from SharePoint by one user",
+    "severity": "medium",
+    "status": "resolved",
+    "assignedTo": "alex@example.com",
+    "classification": "informationalExpectedActivity",
+    "determination": "confirmedActivity",
+    "createdDateTime": "2026-12-23T03:10:00Z",
+    "lastUpdateDateTime": "2026-12-23T03:10:00Z",
+    "incidentWebUrl": "https://security.microsoft.com/incident2/4809/overview",
+    "redirectIncidentId": null,
+    "description": null,
+    "customTags": [],
+    "comments": [],
+    "alerts": []
+  }
+]

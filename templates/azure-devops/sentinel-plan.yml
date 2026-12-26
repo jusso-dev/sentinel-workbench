@@ -1,0 +1,80 @@
+# Shows what a pull request would change in Microsoft Sentinel and Defender XDR, as a thread on the PR.
+#
+# Setup (details in docs/azure-devops.md):
+#   1. Variable group "sentinel-workbench" with:
+#        planServiceConnection   Azure Resource Manager connection using workload identity federation, READ access only
+#   2. For Azure Repos, add this pipeline under Branch policies > Build validation on main. Azure Repos ignores "pr:" triggers.
+#   3. Give the "<project> Build Service" account "Contribute to pull requests" on the repository.
+trigger: none
+
+pr:
+  branches:
+    include: [main]
+  paths:
+    include:
+      - detections/*
+      - sentinel-workbench.yaml
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: sentinel-workbench
+  - name: SENTINEL_WORKBENCH_VERSION
+    value: v0.1.0
+
+steps:
+  - checkout: self
+    # The plan compares against the target branch to tell Git changes apart from portal drift.
+    fetchDepth: 0
+
+  - bash: |
+      set -euo pipefail
+      asset="sentinel-workbench-linux-x64.tar.gz"
+      base="https://github.com/jusso-dev/sentinel-workbench/releases/download/$SENTINEL_WORKBENCH_VERSION"
+      mkdir -p "$AGENT_TEMPDIRECTORY/swb"
+      cd "$AGENT_TEMPDIRECTORY/swb"
+      curl -fsSL --retry 3 -O "$base/$asset" -O "$base/SHA256SUMS"
+      grep " $asset\$" SHA256SUMS | sha256sum --check --strict
+      tar -xzf "$asset"
+      echo "##vso[task.prependpath]$AGENT_TEMPDIRECTORY/swb"
+    displayName: Install sentinel-workbench
+
+  - bash: sentinel-workbench gitops validate
+    displayName: Validate rules
+
+  # AzureCLI@2 signs in with the service connection. The tool then reuses that session for ARM, Log Analytics and Graph.
+  - task: AzureCLI@2
+    displayName: Plan
+    inputs:
+      azureSubscription: $(planServiceConnection)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        target="${SYSTEM_PULLREQUEST_TARGETBRANCH:-refs/heads/main}"
+        sentinel-workbench gitops plan --base-ref "origin/${target#refs/heads/}" --format markdown > "$AGENT_TEMPDIRECTORY/plan.md"
+        cat "$AGENT_TEMPDIRECTORY/plan.md"
+        echo "##vso[task.uploadsummary]$AGENT_TEMPDIRECTORY/plan.md"
+    env:
+      SENTINEL_WORKBENCH_AUTH: azure-cli
+
+  - bash: |
+      set -euo pipefail
+      marker='<!-- sentinel-workbench-plan -->'
+      threads="${SYSTEM_COLLECTIONURI}${SYSTEM_TEAMPROJECTID}/_apis/git/repositories/${BUILD_REPOSITORY_ID}/pullRequests/${SYSTEM_PULLREQUEST_PULLREQUESTID}/threads"
+      call() { curl -fsS --retry 3 -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H 'Content-Type: application/json' "$@"; }
+
+      existing=$(call "$threads?api-version=7.1" | jq -r --arg marker "$marker" \
+        '[.value[] | select(.isDeleted != true) | . as $t | .comments[0]? | select((.content // "") | startswith($marker)) | "\($t.id)/comments/\(.id)"][0] // empty')
+      if [ -n "$existing" ]; then
+        jq -Rs '{content: .}' "$AGENT_TEMPDIRECTORY/plan.md" | call -X PATCH --data-binary @- "$threads/$existing?api-version=7.1" > /dev/null
+      else
+        # Status 4 (closed) keeps the thread from blocking policies that require every comment to be resolved.
+        jq -Rs '{comments: [{parentCommentId: 0, content: ., commentType: 1}], status: 4}' "$AGENT_TEMPDIRECTORY/plan.md" \
+          | call -X POST --data-binary @- "$threads?api-version=7.1" > /dev/null
+      fi
+    displayName: Comment on the pull request
+    condition: and(succeeded(), eq(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.Repository.Provider'], 'TfsGit'))
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)

@@ -1,0 +1,248 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using SentinelWorkbench.Auth;
+
+namespace SentinelWorkbench.Tests;
+
+public sealed class AuthTests : IDisposable
+{
+    private const string TokenJson = """{"access_token":"at","expires_in":3600,"refresh_token":"rt-2"}""";
+    private readonly string _home = Directory.CreateTempSubdirectory("swb-auth-").FullName;
+
+    public void Dispose() => Directory.Delete(_home, recursive: true);
+
+    private static EntraTokenClient Entra(FakeHttp http) => new(new HttpClient(http), Endpoints.Public, "tenant-1", TimeProvider.System);
+
+    private TokenBroker Broker(FakeHttp http, string mode, Dictionary<string, string> env, IProcessRunner? processes = null) => TokenBroker.Create(
+        new AuthSettings(mode, "tenant-1", "client-1"), new HttpClient(http), Endpoints.Public,
+        processes ?? new FakeProcesses((_, _) => null), new SessionStore(_home), env.GetValueOrDefault, TimeProvider.System);
+
+    [Fact]
+    public async Task Azure_cli_token_is_requested_for_the_right_audience()
+    {
+        IReadOnlyList<string>? seen = null;
+        var source = new AzureCliTokenSource(new FakeProcesses((program, args) =>
+        {
+            Assert.Equal("az", program);
+            seen = args;
+            return new ProcessResult(0, Encoding.UTF8.GetBytes("""{"accessToken":"cli-token","expires_on":1900000000}"""), "");
+        }), "tenant-1");
+
+        var token = await source.GetTokenAsync(ApiResource.LogAnalytics, default);
+
+        Assert.Equal("cli-token", token.Value);
+        Assert.Equal(1900000000, token.ExpiresOn.ToUnixTimeSeconds());
+        Assert.Contains("https://api.loganalytics.io", seen!);
+        Assert.Equal(["--tenant", "tenant-1"], seen!.TakeLast(2));
+    }
+
+    [Fact]
+    public async Task Missing_or_signed_out_azure_cli_says_how_to_fix_it()
+    {
+        var missing = await Assert.ThrowsAsync<AuthException>(() => new AzureCliTokenSource(new FakeProcesses((_, _) => null), null).GetTokenAsync(ApiResource.Arm, default));
+        Assert.Contains("auth login", missing.Fix);
+
+        var signedOut = new FakeProcesses((_, _) => new ProcessResult(1, [], "ERROR: Please run 'az login' to setup account."));
+        var error = await Assert.ThrowsAsync<AuthException>(() => new AzureCliTokenSource(signedOut, "t").GetTokenAsync(ApiResource.Arm, default));
+        Assert.Equal("Run 'az login --tenant t' and try again.", error.Fix);
+    }
+
+    [Fact]
+    public async Task Client_secret_is_used_when_set()
+    {
+        var http = new FakeHttp(_ => Make.Json(TokenJson));
+        var broker = Broker(http, "auto", new() { ["AZURE_CLIENT_SECRET"] = "s3cret" });
+
+        await broker.GetTokenAsync(ApiResource.Arm, default);
+
+        var request = Assert.Single(http.Requests);
+        Assert.Equal("https://login.microsoftonline.com/tenant-1/oauth2/v2.0/token", request.Url.ToString());
+        Assert.Equal("s3cret", request.Form["client_secret"]);
+        Assert.Equal("https://management.azure.com/.default", request.Form["scope"]);
+    }
+
+    [Fact]
+    public async Task GitHub_oidc_token_is_exchanged_for_an_entra_token()
+    {
+        var http = new FakeHttp(r => r.Url.Host == "actions.example" ? Make.Json("""{"value":"github-jwt"}""") : Make.Json(TokenJson));
+        var broker = Broker(http, "auto", new() { ["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://actions.example/token?v=1", ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "runner" });
+
+        await broker.GetTokenAsync(ApiResource.Graph, default);
+
+        Assert.Equal("?v=1&audience=api%3A%2F%2FAzureADTokenExchange", http.Requests[0].Url.Query);
+        Assert.Equal("Bearer runner", http.Requests[0].Authorization);
+        Assert.Equal("github-jwt", http.Requests[1].Form["client_assertion"]);
+        Assert.Equal("https://graph.microsoft.com/.default", http.Requests[1].Form["scope"]);
+    }
+
+    [Fact]
+    public async Task Federated_token_file_is_read_again_for_each_exchange()
+    {
+        var file = Path.Combine(_home, "token");
+        var http = new FakeHttp(_ => Make.Json(TokenJson));
+        var broker = Broker(http, "oidc", new() { ["AZURE_FEDERATED_TOKEN_FILE"] = file });
+
+        await File.WriteAllTextAsync(file, "first\n");
+        await broker.GetTokenAsync(ApiResource.Arm, default);
+        await File.WriteAllTextAsync(file, "second\n");
+        await broker.GetTokenAsync(ApiResource.Graph, default);
+
+        Assert.Equal(["first", "second"], http.Requests.Select(r => r.Form["client_assertion"]));
+    }
+
+    [Fact]
+    public async Task Tokens_are_cached_per_api()
+    {
+        var http = new FakeHttp(_ => Make.Json(TokenJson));
+        var broker = Broker(http, "client-secret", new() { ["AZURE_CLIENT_SECRET"] = "x" });
+
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => broker.GetTokenAsync(ApiResource.Arm, default)));
+        await broker.GetTokenAsync(ApiResource.Graph, default);
+
+        Assert.Equal(2, http.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Browser_sign_in_uses_pkce_and_saves_the_session()
+    {
+        var http = new FakeHttp(_ => Make.Json(TokenJson));
+        var store = new SessionStore(_home);
+        using var browser = new HttpClient();
+        Dictionary<string, string> sent = [];
+        Task<string>? page = null;
+
+        var token = await new UserSignIn(Entra(http), "client-1", store).SignInWithBrowserAsync(url =>
+        {
+            Assert.StartsWith("https://login.microsoftonline.com/tenant-1/oauth2/v2.0/authorize?", url);
+            sent = new Uri(url).Query.TrimStart('?').Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
+            page = Visit();
+
+            async Task<string> Visit()
+            {
+                // A callback with the wrong state is ignored, so another page cannot inject its own code.
+                var forged = await browser.GetAsync($"{sent["redirect_uri"]}/?code=forged&state=wrong");
+                Assert.Equal(HttpStatusCode.NotFound, forged.StatusCode);
+                return await browser.GetStringAsync($"{sent["redirect_uri"]}/?code=good&state={sent["state"]}");
+            }
+        }, default);
+
+        Assert.Equal("at", token.Value);
+        Assert.Contains("You are signed in", await page!);
+        Assert.StartsWith("http://localhost:", sent["redirect_uri"]);
+        Assert.Equal("S256", sent["code_challenge_method"]);
+        var form = Assert.Single(http.Requests).Form;
+        Assert.Equal("good", form["code"]);
+        Assert.Equal(sent["redirect_uri"], form["redirect_uri"]);
+        Assert.Equal(sent["code_challenge"], System.Buffers.Text.Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"]))));
+        Assert.Equal("rt-2", store.Read("tenant-1", "client-1"));
+    }
+
+    [Fact]
+    public async Task Browser_sign_in_reports_the_entra_error()
+    {
+        using var browser = new HttpClient();
+        var signIn = new UserSignIn(Entra(new FakeHttp(_ => Make.Json(TokenJson))), "client-1", new SessionStore(_home));
+
+        var error = await Assert.ThrowsAsync<AuthException>(() => signIn.SignInWithBrowserAsync(url =>
+        {
+            var query = new Uri(url).Query.TrimStart('?').Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
+            _ = browser.GetAsync($"{query["redirect_uri"]}/?error=access_denied&error_description=AADSTS65004%3A%20User%20declined&state={query["state"]}");
+        }, default));
+
+        Assert.Contains("AADSTS65004", error.Message);
+        Assert.False(signIn.HasSession);
+    }
+
+    [Fact]
+    public async Task Device_code_flow_waits_until_the_user_finishes()
+    {
+        var answers = new Queue<HttpResponseMessage>(
+        [
+            Make.Json("""{"device_code":"dc","user_code":"ABC-123","verification_uri":"https://microsoft.com/devicelogin","interval":5}"""),
+            Make.Json("""{"error":"authorization_pending"}""", HttpStatusCode.BadRequest),
+            Make.Json("""{"error":"slow_down"}""", HttpStatusCode.BadRequest),
+            Make.Json(TokenJson),
+        ]);
+        var waits = new List<TimeSpan>();
+        DeviceCodePrompt? shown = null;
+        var signIn = new UserSignIn(Entra(new FakeHttp(_ => answers.Dequeue())), "client-1", new SessionStore(_home), (wait, _) =>
+        {
+            waits.Add(wait);
+            return Task.CompletedTask;
+        });
+
+        var token = await signIn.SignInWithDeviceCodeAsync(p => shown = p, default);
+
+        Assert.Equal("at", token.Value);
+        Assert.Equal("ABC-123", shown!.UserCode);
+        Assert.Equal([5, 5, 10], waits.Select(w => w.TotalSeconds));
+        Assert.True(signIn.HasSession);
+    }
+
+    [Fact]
+    public async Task Auto_mode_uses_the_sign_in_for_graph_and_falls_back_to_it_when_the_cli_is_missing()
+    {
+        new SessionStore(_home).Write("tenant-1", "client-1", "rt-1");
+        var http = new FakeHttp(_ => Make.Json(TokenJson));
+        var broker = Broker(http, "auto", []);
+
+        await broker.GetTokenAsync(ApiResource.Graph, default);
+        await broker.GetTokenAsync(ApiResource.Arm, default);
+
+        Assert.Equal(["https://graph.microsoft.com/.default offline_access", "https://management.azure.com/.default offline_access"], http.Requests.Select(r => r.Form["scope"]));
+        Assert.Equal(["rt-1", "rt-2"], http.Requests.Select(r => r.Form["refresh_token"]));
+        Assert.Equal("Entra ID sign-in", broker.Describe(ApiResource.Arm));
+    }
+
+    [Fact]
+    public void Session_file_is_private_and_tied_to_one_tenant_and_app()
+    {
+        var store = new SessionStore(Path.Combine(_home, "nested"));
+        store.Write("t", "c", "secret");
+
+        Assert.Equal("secret", store.Read("t", "c"));
+        Assert.Null(store.Read("other", "c"));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(store.FilePath));
+        }
+
+        Assert.True(store.Delete());
+        Assert.False(store.Delete());
+    }
+
+    [Fact]
+    public async Task Unreachable_entra_is_a_clear_error_not_a_crash()
+    {
+        using var directory = new TempRepo();
+        var http = new FakeHttp(_ => throw new HttpRequestException("no route to host"));
+
+        var result = await Cli.RunAsync(directory.Root, http, new() { ["AZURE_CLIENT_ID"] = "c", ["AZURE_CLIENT_SECRET"] = "s" }, "detections", "list");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("error: Could not reach login.microsoftonline.com", result.Error);
+        Assert.DoesNotContain("   at ", result.Error);
+    }
+
+    [Theory]
+    [InlineData("https://evil.example")]
+    [InlineData("http://10.0.0.5:80")]
+    [InlineData("not a url")]
+    public void Test_endpoint_must_be_loopback(string url) =>
+        Assert.Throws<WorkbenchException>(() => Endpoints.FromEnvironment(_ => url));
+
+    [Fact]
+    public void Claims_tell_users_and_apps_apart()
+    {
+        var user = TokenClaims.TryParse(Make.Token(new { appid = TokenClaims.AzureCliAppId, upn = "a@b.c", scp = "User.Read Group.Read.All" }))!;
+        var app = TokenClaims.TryParse(Make.Token(new { appid = "x", roles = new[] { "CustomDetection.Read.All" } }))!;
+
+        Assert.True(user.IsAzureCli);
+        Assert.False(user.IsAppOnly);
+        Assert.True(app.IsAppOnly);
+        Assert.True(app.HasAny(["CustomDetection.Read.All"]));
+        Assert.Null(TokenClaims.TryParse("opaque"));
+        Assert.Null(TokenClaims.TryParse("a.!!!.c"));
+    }
+}

@@ -1,0 +1,152 @@
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+using SentinelWorkbench.Http;
+
+namespace SentinelWorkbench.Incidents;
+
+public sealed record IncidentFilter(string? Severity = null, string? Status = null, string? Owner = null, TimeSpan? Since = null, int Limit = 50)
+{
+    /// <summary>Owner value that means "nobody is assigned".</summary>
+    public const string Unassigned = "none";
+}
+
+public sealed record IncidentUpdate(string? AssignedTo = null, bool Unassign = false, string? Status = null, string? Classification = null, string? Determination = null, string? ResolvingComment = null);
+
+/// <summary>Unified incidents and alerts through Microsoft Graph v1.0.</summary>
+public sealed class IncidentClient(ApiClient api, TimeProvider time)
+{
+    private const string IncidentsPath = "/v1.0/security/incidents";
+    private const string AlertsPath = "/v1.0/security/alerts_v2";
+
+    public static readonly string[] Severities = ["high", "medium", "low", "informational"];
+    public static readonly string[] Statuses = ["active", "inProgress", "resolved", "redirected", "awaitingAction"];
+    public static readonly string[] SettableStatuses = ["active", "inProgress", "resolved"];
+    public static readonly string[] AlertStatuses = ["new", "inProgress", "resolved"];
+    public static readonly string[] Classifications = ["truePositive", "falsePositive", "informationalExpectedActivity"];
+
+    public static readonly string[] Determinations =
+    [
+        "apt", "malware", "securityPersonnel", "securityTesting", "unwantedSoftware", "other", "multiStagedAttack", "compromisedAccount",
+        "phishing", "maliciousUserActivity", "notMalicious", "notEnoughDataToValidate", "confirmedActivity", "lineOfBusinessApplication",
+    ];
+
+    public Task<IReadOnlyList<JsonObject>> ListAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
+        ReadAsync(Operations.ReadIncidents, IncidentsPath, filter, Statuses, 50, cancellationToken);
+
+    public Task<IReadOnlyList<JsonObject>> ListAlertsAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
+        ReadAsync(Operations.ReadAlerts, AlertsPath, filter, AlertStatuses, 100, cancellationToken);
+
+    public Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken) =>
+        api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, $"{IncidentPath(id)}?$expand=alerts", null, cancellationToken);
+
+    public Task<JsonObject> UpdateAsync(string id, IncidentUpdate update, CancellationToken cancellationToken)
+    {
+        var body = new JsonObject();
+        if (update.Unassign)
+        {
+            body["assignedTo"] = null;
+        }
+        else if (update.AssignedTo is { } owner)
+        {
+            body["assignedTo"] = owner;
+        }
+
+        Set("status", update.Status, SettableStatuses);
+        Set("classification", update.Classification, Classifications);
+        Set("determination", update.Determination, Determinations);
+        if (update.ResolvingComment is { Length: > 0 } comment)
+        {
+            body["resolvingComment"] = comment;
+        }
+
+        if (body.Count == 0)
+        {
+            throw new WorkbenchException("Nothing to update.");
+        }
+
+        return api.SendAsync(Operations.WriteIncidents, HttpMethod.Patch, IncidentPath(id), body, cancellationToken);
+
+        void Set(string property, string? value, string[] allowed)
+        {
+            if (value is not null)
+            {
+                body[property] = Match(property, value, allowed);
+            }
+        }
+    }
+
+    public Task CommentAsync(string id, string comment, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            throw new WorkbenchException("The comment is empty.");
+        }
+
+        return api.SendAsync(Operations.WriteIncidents, HttpMethod.Post, $"{IncidentPath(id)}/comments", new JsonObject
+        {
+            ["@odata.type"] = "microsoft.graph.security.alertComment",
+            ["comment"] = comment,
+        }, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<JsonObject>> ReadAsync(ApiOperation operation, string path, IncidentFilter filter, string[] statuses, int pageSize, CancellationToken cancellationToken)
+    {
+        if (filter.Limit is < 1 or > 1000)
+        {
+            throw new WorkbenchException("The limit must be between 1 and 1000.");
+        }
+
+        var clauses = new List<string>();
+        if (filter.Severity is { } severity)
+        {
+            clauses.Add($"severity eq '{Match("severity", severity, Severities)}'");
+        }
+
+        if (filter.Status is { } status)
+        {
+            clauses.Add($"status eq '{Match("status", status, statuses)}'");
+        }
+
+        if (filter.Since is { } since)
+        {
+            clauses.Add($"createdDateTime ge {(time.GetUtcNow() - since).UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}");
+        }
+
+        // Unassigned is filtered here because Microsoft does not document null comparison for assignedTo.
+        var unassigned = string.Equals(filter.Owner, IncidentFilter.Unassigned, StringComparison.OrdinalIgnoreCase);
+        if (filter.Owner is { } owner && !unassigned)
+        {
+            clauses.Add($"assignedTo eq '{owner.Replace("'", "''")}'");
+        }
+
+        var query = $"?$top={Math.Min(pageSize, filter.Limit)}";
+        if (clauses.Count > 0)
+        {
+            query += "&$filter=" + Uri.EscapeDataString(string.Join(" and ", clauses));
+        }
+
+        var items = new List<JsonObject>();
+        await foreach (var item in api.ListAsync(operation, path + query, cancellationToken))
+        {
+            if (unassigned && !string.IsNullOrEmpty(item.Str("assignedTo")))
+            {
+                continue;
+            }
+
+            items.Add(item);
+            if (items.Count == filter.Limit)
+            {
+                break;
+            }
+        }
+
+        // The API has no $orderby, so sort the page that came back.
+        return [.. items.OrderByDescending(i => i.Date("createdDateTime"))];
+    }
+
+    private static string IncidentPath(string id) => $"{IncidentsPath}/{Uri.EscapeDataString(id)}";
+
+    private static string Match(string name, string value, string[] allowed) =>
+        allowed.FirstOrDefault(a => a.Equals(value, StringComparison.OrdinalIgnoreCase))
+        ?? throw new WorkbenchException($"'{value}' is not a valid {name}. Use one of: {string.Join(", ", allowed)}.");
+}

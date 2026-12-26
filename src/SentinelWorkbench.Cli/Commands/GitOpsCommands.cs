@@ -1,0 +1,205 @@
+using System.CommandLine;
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Kql;
+using SentinelWorkbench.Output;
+
+namespace SentinelWorkbench.Cli.Commands;
+
+internal static class GitOpsCommands
+{
+    public static Command Build(CommandContext context) => new("gitops", "Keep detections in Git and deploy them from there.")
+    {
+        Init(context),
+        Pull(context),
+        Validate(context),
+        Plan(context),
+        Apply(context),
+    };
+
+    /// <summary>Prints findings in the file:line: form that editors and CI logs link to. Returns true if any is an error.</summary>
+    public static bool PrintFindings(CommandContext context, IReadOnlyList<Finding> findings)
+    {
+        foreach (var finding in findings)
+        {
+            (finding.IsError ? context.Host.Error : context.Host.Out)
+                .WriteLine($"{finding.File}:{finding.Line}: {(finding.IsError ? "error" : "warning")}: {Text.Printable(finding.Message)}");
+        }
+
+        return findings.Any(f => f.IsError);
+    }
+
+    private static Option<string?> SourceOption()
+    {
+        var option = new Option<string?>("--source") { Description = "Only sentinel or only defender. Defaults to gitops.sources in the config." };
+        option.AcceptOnlyFromAmong("sentinel", "defender");
+        return option;
+    }
+
+    private static IReadOnlyList<RuleSource>? Sources(ParseResult parse, Option<string?> option) =>
+        parse.GetValue(option) is { } source ? [RuleSources.Parse(source)] : null;
+
+    private static Option<string?> BaseRefOption() => new("--base-ref")
+    {
+        Description = "Git revision to compare with, so changes made in Git can be told apart from changes made in the portal. Defaults to HEAD.",
+    };
+
+    private static Command Init(CommandContext context)
+    {
+        var provider = new Option<string>("--provider") { Description = "github, azdo or both.", DefaultValueFactory = _ => "both" };
+        provider.AcceptOnlyFromAmong(Scaffolder.Providers);
+        var directory = new Option<string>("--dir", "-d") { Description = "Repository folder.", DefaultValueFactory = _ => "." };
+        var force = new Option<bool>("--force") { Description = "Overwrite files that already exist." };
+        var tenant = new Option<string?>("--tenant-id") { Description = "Entra tenant ID." };
+        var subscription = new Option<string?>("--subscription-id") { Description = "Azure subscription ID." };
+        var resourceGroup = new Option<string?>("--resource-group") { Description = "Resource group of the workspace." };
+        var workspace = new Option<string?>("--workspace") { Description = "Log Analytics workspace name." };
+        var workspaceId = new Option<string?>("--workspace-id") { Description = "Log Analytics Workspace ID (GUID)." };
+        var command = new Command("init", "Create the folder layout, config file and pipelines.") { provider, directory, force, tenant, subscription, resourceGroup, workspace, workspaceId };
+        context.Handle(command, (parse, _) =>
+        {
+            var config = Scaffolder.ConfigTemplate(
+                parse.GetValue(tenant), parse.GetValue(subscription), parse.GetValue(resourceGroup), parse.GetValue(workspace), parse.GetValue(workspaceId));
+            var root = Path.GetFullPath(parse.GetValue(directory)!, context.Host.WorkingDirectory);
+            foreach (var result in Scaffolder.Write(root, Scaffolder.Files(parse.GetValue(provider)!, config, EmbeddedFiles.Template), parse.GetValue(force)))
+            {
+                context.Host.Out.WriteLine($"{(result.Written ? "wrote  " : "kept   ")} {result.Path}");
+            }
+
+            context.Host.Out.WriteLine("\nNext: fill in sentinel-workbench.yaml, run 'sentinel-workbench auth doctor', then 'sentinel-workbench gitops pull'.");
+            return Task.FromResult(0);
+        });
+        return command;
+    }
+
+    private static Command Pull(CommandContext context)
+    {
+        var source = SourceOption();
+        var dryRun = new Option<bool>("--dry-run") { Description = "List what would be written without writing it." };
+        var command = new Command("pull", "Save live rules to Git-friendly YAML and .kql files.") { source, dryRun };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var workbench = context.Open(parse);
+            var config = Sources(parse, source) is { } only ? workbench.Config with { Sources = only } : workbench.Config;
+            var live = await LiveRules.FetchAsync(workbench.Sentinel, workbench.Defender, config.Sources, cancellationToken);
+            var results = Puller.Run(config, live, parse.GetValue(dryRun));
+            foreach (var result in results.Where(r => r.Outcome != PullOutcome.Unchanged))
+            {
+                var label = result.Outcome switch { PullOutcome.KeptLocal => "kept", PullOutcome.OnlyInGit => "git only", _ => result.Outcome.ToString().ToLowerInvariant() };
+                context.Host.Out.WriteLine($"{label,-9}{result.File}{(result.Note is null ? "" : $"  ({result.Note})")}");
+            }
+
+            foreach (var warning in live.Warnings)
+            {
+                context.Host.Error.WriteLine($"warning: {warning}");
+            }
+
+            int Count(PullOutcome outcome) => results.Count(r => r.Outcome == outcome);
+            context.Host.Out.WriteLine(
+                $"{(parse.GetValue(dryRun) ? "Dry run: " : "")}{Count(PullOutcome.Created)} created, {Count(PullOutcome.Updated)} updated, {Count(PullOutcome.Unchanged)} unchanged, {Count(PullOutcome.KeptLocal)} kept, {Count(PullOutcome.OnlyInGit)} only in Git.");
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command Validate(CommandContext context)
+    {
+        var live = new Option<bool>("--live") { Description = "Also ask the service to compile each query. Needs query access." };
+        var command = new Command("validate", "Check every rule file. Exits with 1 if there is an error.") { live };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var workbench = context.Open(parse);
+            var config = workbench.Config;
+            var set = RuleRepository.Load(config);
+            var findings = RuleValidator.Validate(set).ToList();
+            if (parse.GetValue(live) && !findings.Any(f => f.IsError))
+            {
+                foreach (var rule in set.Rules.Where(r => r.Query is not null))
+                {
+                    await KqlCommands.DryRun(
+                        workbench, rule.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, rule.Query!, rule.QueryFile ?? rule.File!, rule, findings, cancellationToken);
+                }
+            }
+
+            var failed = PrintFindings(context, findings);
+            if (config.FilePath is null)
+            {
+                context.Host.Out.WriteLine($"warning: no {Config.WorkbenchConfig.FileName} was found, so defaults were used.");
+            }
+            else if (config.HasPlaceholders)
+            {
+                context.Host.Out.WriteLine($"{Path.GetFileName(config.FilePath)}:1: warning: Replace the all-zero IDs with your own before running plan or apply.");
+            }
+
+            context.Host.Out.WriteLine($"{set.Rules.Count} rules checked. {findings.Count(f => f.IsError)} errors, {findings.Count(f => !f.IsError)} warnings.");
+            return failed ? 1 : 0;
+        });
+        return command;
+    }
+
+    private static Command Plan(CommandContext context)
+    {
+        var format = new Option<string>("--format") { Description = "text, markdown (for pull request comments) or json.", DefaultValueFactory = _ => "text" };
+        format.AcceptOnlyFromAmong("text", "markdown", "json");
+        var source = SourceOption();
+        var baseRef = BaseRefOption();
+        var detailed = new Option<bool>("--detailed-exitcode") { Description = "Exit with 2 when there are changes, for scheduled drift checks." };
+        var command = new Command("plan", "Show how Git and the tenant differ. Changes nothing.") { format, source, baseRef, detailed };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var (plan, _) = await context.Open(parse).PlanAsync(context.Host, parse.GetValue(baseRef), Sources(parse, source), cancellationToken);
+            switch (parse.GetValue(format))
+            {
+                case "json": context.WriteJson(PlanRenderer.Json(plan)); break;
+                case "markdown": context.Host.Out.Write(PlanRenderer.Markdown(plan)); break;
+                default: context.Host.Out.Write(PlanRenderer.Text(plan)); break;
+            }
+
+            return parse.GetValue(detailed) && plan.HasChanges ? 2 : 0;
+        });
+        return command;
+    }
+
+    private static Command Apply(CommandContext context)
+    {
+        var source = SourceOption();
+        var baseRef = BaseRefOption();
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show what would happen without changing anything." };
+        var prune = new Option<bool>("--prune") { Description = "Delete rules that are in the tenant but not in Git. Off by default." };
+        var maxPrune = new Option<int>("--max-prune") { Description = "Stop if --prune would delete more rules than this.", DefaultValueFactory = _ => 10 };
+        var reenable = new Option<bool>("--reenable-auto-disabled") { Description = "Turn AUTO DISABLED rules back on even if their query has not changed." };
+        var yes = CommandContext.Yes();
+        var command = new Command("apply", "Make the tenant match Git.") { source, baseRef, dryRun, prune, maxPrune, reenable, yes };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var workbench = context.Open(parse);
+            var options = new ApplyOptions(parse.GetValue(dryRun), parse.GetValue(prune), parse.GetValue(maxPrune), parse.GetValue(reenable));
+            var (plan, desired) = await workbench.PlanAsync(context.Host, parse.GetValue(baseRef), Sources(parse, source), cancellationToken);
+            context.Host.Out.Write(PlanRenderer.Text(plan));
+            if (!plan.HasChanges)
+            {
+                return 0;
+            }
+
+            Applier.CheckPrune(plan, desired.Rules, options);
+            if (!options.DryRun && !context.Host.Confirm(options.Prune ? "Apply these changes, including deletions?" : "Apply these changes?", parse.GetValue(yes)))
+            {
+                return 1;
+            }
+
+            return await ApplyPlan(context, workbench, plan, options, cancellationToken);
+        });
+        return command;
+    }
+
+    public static async Task<int> ApplyPlan(CommandContext context, Workbench workbench, Plan plan, ApplyOptions options, CancellationToken cancellationToken)
+    {
+        var output = context.Host.Out;
+        output.WriteLine(options.DryRun ? "\nDry run, nothing was changed:" : "\nApplying:");
+        var results = await new Applier(workbench.Sentinel, workbench.Defender).RunAsync(plan, options, result =>
+            output.WriteLine($"  {result.Outcome.ToString().ToLowerInvariant(),-8} {result.Item.Source.Key(),-9} {Text.Printable(result.Item.DisplayName)}{(result.Detail is null ? "" : ": " + Text.Printable(result.Detail))}"), cancellationToken);
+        output.WriteLine(string.Join(", ", Enum.GetValues<ApplyOutcome>().Select(o => $"{results.Count(r => r.Outcome == o)} {o.ToString().ToLowerInvariant()}")) + ".");
+        return results.Any(r => r.Outcome == ApplyOutcome.Failed) ? 1 : 0;
+    }
+}

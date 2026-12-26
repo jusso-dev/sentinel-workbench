@@ -1,0 +1,173 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Auth;
+using SentinelWorkbench.Common;
+
+namespace SentinelWorkbench.Http;
+
+public sealed class ApiException(ApiOperation operation, HttpStatusCode status, string? code, string message, string? requestId, TokenClaims? claims)
+    : WorkbenchException($"Could not {operation.Description}: HTTP {(int)status}{(code is null ? "" : " " + code)}: {message}")
+{
+    public ApiOperation Operation { get; } = operation;
+
+    public HttpStatusCode Status { get; } = status;
+
+    public string? Code { get; } = code;
+
+    public string ApiMessage { get; } = message;
+
+    public string? RequestId { get; } = requestId;
+
+    public TokenClaims? Claims { get; } = claims;
+
+    public bool IsAccessDenied => Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+}
+
+/// <summary>Sends JSON requests with a bearer token, retries throttling, and turns errors into <see cref="ApiException"/>.</summary>
+public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints endpoints, Func<TimeSpan, CancellationToken, Task>? delay = null)
+{
+    private const int MaxAttempts = 4;
+    private const int MaxPages = 200;
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(60);
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+
+    public ITokenSource Tokens => tokens;
+
+    public async Task<JsonObject> SendAsync(ApiOperation operation, HttpMethod method, string path, JsonNode? body, CancellationToken cancellationToken)
+    {
+        var url = Resolve(operation.Resource, path);
+        var content = body?.ToText();
+        for (var attempt = 1; ; attempt++)
+        {
+            var token = await tokens.GetTokenAsync(operation.Resource, cancellationToken);
+            using var request = new HttpRequestMessage(method, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (operation.Resource == ApiResource.Graph)
+            {
+                // Without this, newer enum members such as awaitingAction come back as unknownFutureValue.
+                request.Headers.TryAddWithoutValidation("Prefer", "include-unknown-enum-members");
+            }
+
+            if (content is not null)
+            {
+                request.Content = new StringContent(content, Encoding.UTF8, "application/json");
+            }
+
+            HttpResponseMessage response;
+            try
+            {
+                response = await http.SendAsync(request, cancellationToken);
+            }
+            catch (HttpRequestException ex)
+            {
+                throw new WorkbenchException($"Could not {operation.Description}: could not reach {url.Host} ({ex.Message}).", ex);
+            }
+            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new WorkbenchException($"Could not {operation.Description}: {url.Host} did not answer in time.", ex);
+            }
+
+            using (response)
+            {
+                if (attempt < MaxAttempts && ShouldRetry(method, response.StatusCode))
+                {
+                    await _delay(RetryDelay(response, attempt), cancellationToken);
+                    continue;
+                }
+
+                var text = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw Failure(operation, response, text, token);
+                }
+
+                return string.IsNullOrWhiteSpace(text) ? [] : JsonNodes.ParseObject(text, $"The response from {url.Host}");
+            }
+        }
+    }
+
+    /// <summary>Follows nextLink (ARM) and @odata.nextLink (Graph), and refuses to leave the original host.</summary>
+    public async IAsyncEnumerable<JsonObject> ListAsync(ApiOperation operation, string path, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? next = path;
+        for (var page = 0; next is not null; page++)
+        {
+            if (page == MaxPages)
+            {
+                throw new WorkbenchException($"Could not {operation.Description}: more than {MaxPages} pages were returned.");
+            }
+
+            var body = await SendAsync(operation, HttpMethod.Get, next, null, cancellationToken);
+            foreach (var item in body.Arr("value") ?? [])
+            {
+                if (item is JsonObject obj)
+                {
+                    yield return obj;
+                }
+            }
+
+            next = body.Str("nextLink") ?? body.Str("@odata.nextLink");
+        }
+    }
+
+    private Uri Resolve(ApiResource resource, string path)
+    {
+        var root = endpoints.For(resource);
+        var url = new Uri(root, path);
+        if (url.Scheme != root.Scheme || url.Authority != root.Authority)
+        {
+            throw new WorkbenchException($"Refusing to send a token to unexpected host {url.Authority}.");
+        }
+
+        return url;
+    }
+
+    // A POST that timed out at a gateway may still have run, so only throttled POST and PATCH calls are repeated.
+    private static bool ShouldRetry(HttpMethod method, HttpStatusCode status) =>
+        status == HttpStatusCode.TooManyRequests
+        || (status is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
+            && (method == HttpMethod.Get || method == HttpMethod.Put || method == HttpMethod.Delete));
+
+    private static TimeSpan RetryDelay(HttpResponseMessage response, int attempt)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        var wait = retryAfter?.Delta
+            ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : TimeSpan.FromSeconds(Math.Pow(2, attempt)));
+        return wait < TimeSpan.Zero ? TimeSpan.Zero : wait > MaxRetryDelay ? MaxRetryDelay : wait;
+    }
+
+    private static ApiException Failure(ApiOperation operation, HttpResponseMessage response, string text, AccessToken token)
+    {
+        string? code = null;
+        string? message = null;
+        string? requestId = null;
+        try
+        {
+            var error = JsonNode.Parse(text).Obj("error");
+            code = error.Str("code");
+            message = error.Str("message");
+            requestId = error.Str("innerError", "request-id");
+            // Log Analytics puts the useful part, such as the KQL syntax error, in nested innererror objects.
+            for (var inner = error.Obj("innererror"); inner is not null; inner = inner.Obj("innererror"))
+            {
+                message = inner.Str("message") is { } detail ? $"{message} {detail}" : message;
+            }
+        }
+        catch (JsonException)
+        {
+            // Gateways sometimes answer with HTML. The status code is still reported.
+        }
+
+        if (requestId is null && response.Headers.TryGetValues("x-ms-request-id", out var ids))
+        {
+            requestId = ids.FirstOrDefault();
+        }
+
+        return new ApiException(operation, response.StatusCode, code, message ?? response.ReasonPhrase ?? "no details returned", requestId, TokenClaims.TryParse(token.Value));
+    }
+}

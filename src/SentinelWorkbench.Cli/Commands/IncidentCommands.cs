@@ -1,0 +1,170 @@
+using System.CommandLine;
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+using SentinelWorkbench.Incidents;
+using SentinelWorkbench.Output;
+
+namespace SentinelWorkbench.Cli.Commands;
+
+internal static class IncidentCommands
+{
+    public static Command Build(CommandContext context) => new("incidents", "Triage unified Defender XDR and Sentinel incidents.")
+    {
+        List(context, alerts: false),
+        List(context, alerts: true),
+        Show(context),
+        Assign(context),
+        Classify(context),
+        Comment(context),
+        Close(context),
+    };
+
+    private static Argument<string> Id() => new("id") { Description = "Incident ID." };
+
+    private static Option<string?> Choice(string name, string description, string[] values, bool required = false) =>
+        new(name) { Description = $"{description} One of: {string.Join(", ", values)}.", Required = required };
+
+    private static Command List(CommandContext context, bool alerts)
+    {
+        var format = CommandContext.Format("table", "json");
+        var severity = Choice("--severity", "Only this severity.", IncidentClient.Severities);
+        var status = Choice("--status", "Only this status.", alerts ? IncidentClient.AlertStatuses : IncidentClient.Statuses);
+        var owner = new Option<string?>("--owner") { Description = "Only items assigned to this person. Use 'none' for unassigned." };
+        var since = new Option<string?>("--since") { Description = "Only items created in this period, such as 24h or 7d." };
+        var limit = new Option<int>("--limit") { Description = "How many to return, up to 1000.", DefaultValueFactory = _ => 50 };
+        var command = new Command(alerts ? "alerts" : "list", alerts ? "List alerts (alerts_v2)." : "List incidents.") { severity, status, owner, since, limit, format };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var filter = new IncidentFilter(
+                parse.GetValue(severity), parse.GetValue(status), parse.GetValue(owner),
+                parse.GetValue(since) is { } period ? Durations.ParseFlexible(period) : null, parse.GetValue(limit));
+            var client = context.Open(parse).Incidents;
+            var items = await (alerts ? client.ListAlertsAsync(filter, cancellationToken) : client.ListAsync(filter, cancellationToken));
+            if (parse.GetValue(format) == "json")
+            {
+                context.WriteJson(CommandContext.ToArray(items));
+                return 0;
+            }
+
+            context.WriteTable(["ID", "Severity", "Status", "Created", "Owner", alerts ? "Title" : "Name"], items.Select(i => new[]
+            {
+                i.Str("id"), i.Str("severity"), i.Str("status"), i.Date("createdDateTime")?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                i.Str("assignedTo") ?? "", i.Str("displayName") ?? i.Str("title"),
+            }));
+            context.Host.Out.WriteLine($"{items.Count} {(alerts ? "alerts" : "incidents")}{(items.Count == filter.Limit ? " (limit reached, use --limit for more)" : "")}.");
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command Show(CommandContext context)
+    {
+        var id = Id();
+        var format = CommandContext.Format("text", "json");
+        var command = new Command("show", "Show an incident with its alerts and comments.") { id, format };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var incident = await context.Open(parse).Incidents.GetAsync(parse.GetValue(id)!, cancellationToken);
+            if (parse.GetValue(format) == "json")
+            {
+                context.WriteJson(incident);
+                return 0;
+            }
+
+            var output = context.Host.Out;
+            output.WriteLine($"{incident.Str("id")}  {Text.Printable(incident.Str("displayName"))}");
+            foreach (var key in new[] { "status", "severity", "assignedTo", "classification", "determination", "createdDateTime", "lastUpdateDateTime", "incidentWebUrl", "redirectIncidentId" })
+            {
+                if (incident.Str(key) is { Length: > 0 } value)
+                {
+                    output.WriteLine($"  {key + ":",-21}{Text.Printable(value)}");
+                }
+            }
+
+            if (incident.Str("description") is { Length: > 0 } description)
+            {
+                output.WriteLine();
+                output.WriteLine(Text.Printable(description, keepLines: true));
+            }
+
+            var alerts = incident.Arr("alerts") ?? [];
+            output.WriteLine($"\nAlerts ({alerts.Count})");
+            context.WriteTable(["Severity", "Status", "Created", "Product", "Title", "ID"], alerts.Select(a => new[]
+            {
+                a.Str("severity"), a.Str("status"), a.Date("createdDateTime")?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), a.Str("productName") ?? a.Str("serviceSource"), a.Str("title"), a.Str("id"),
+            }));
+
+            foreach (var comment in incident.Arr("comments") ?? [])
+            {
+                output.WriteLine($"\n{comment.Date("createdDateTime")?.ToLocalTime():yyyy-MM-dd HH:mm} {Text.Printable(comment.Str("createdByDisplayName"))}");
+                output.WriteLine($"  {Text.Printable(comment.Str("comment"))}");
+            }
+
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command Assign(CommandContext context)
+    {
+        var id = Id();
+        var to = new Option<string?>("--to") { Description = "Who to assign it to, normally their sign-in name." };
+        var clear = new Option<bool>("--clear") { Description = "Remove the current owner." };
+        var command = new Command("assign", "Set or clear the owner.") { id, to, clear };
+        context.Handle(command, (parse, cancellationToken) =>
+        {
+            if (parse.GetValue(to) is null != parse.GetValue(clear))
+            {
+                throw new WorkbenchException("Use either --to <person> or --clear.");
+            }
+
+            return Update(context, parse, id, new IncidentUpdate(AssignedTo: parse.GetValue(to), Unassign: parse.GetValue(clear)), cancellationToken);
+        });
+        return command;
+    }
+
+    private static Command Classify(CommandContext context)
+    {
+        var id = Id();
+        var classification = Choice("--as", "Classification.", IncidentClient.Classifications, required: true);
+        var determination = Choice("--determination", "What it turned out to be.", IncidentClient.Determinations);
+        var command = new Command("classify", "Set the classification and determination.") { id, classification, determination };
+        context.Handle(command, (parse, cancellationToken) =>
+            Update(context, parse, id, new IncidentUpdate(Classification: parse.GetValue(classification), Determination: parse.GetValue(determination)), cancellationToken));
+        return command;
+    }
+
+    private static Command Comment(CommandContext context)
+    {
+        var id = Id();
+        var text = new Argument<string>("text") { Description = "The comment." };
+        var command = new Command("comment", "Add a comment.") { id, text };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            await context.Open(parse).Incidents.CommentAsync(parse.GetValue(id)!, parse.GetValue(text)!, cancellationToken);
+            context.Host.Out.WriteLine("Comment added.");
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command Close(CommandContext context)
+    {
+        var id = Id();
+        var classification = Choice("--as", "Classification.", IncidentClient.Classifications, required: true);
+        var determination = Choice("--determination", "What it turned out to be.", IncidentClient.Determinations);
+        var comment = new Option<string?>("--comment") { Description = "Why it was closed." };
+        var command = new Command("close", "Resolve an incident with a classification.") { id, classification, determination, comment };
+        context.Handle(command, (parse, cancellationToken) => Update(context, parse, id, new IncidentUpdate(
+            Status: "resolved", Classification: parse.GetValue(classification), Determination: parse.GetValue(determination), ResolvingComment: parse.GetValue(comment)), cancellationToken));
+        return command;
+    }
+
+    private static async Task<int> Update(CommandContext context, ParseResult parse, Argument<string> id, IncidentUpdate update, CancellationToken cancellationToken)
+    {
+        JsonObject incident = await context.Open(parse).Incidents.UpdateAsync(parse.GetValue(id)!, update, cancellationToken);
+        context.Host.Out.WriteLine(
+            $"Incident {incident.Str("id")}: status {incident.Str("status")}, owner {Text.Printable(incident.Str("assignedTo") ?? "none")}, classification {incident.Str("classification") ?? "unknown"}, determination {incident.Str("determination") ?? "unknown"}.");
+        return 0;
+    }
+}

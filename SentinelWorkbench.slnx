@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SentinelWorkbench.Core/SentinelWorkbench.Core.csproj" />
+    <Project Path="src/SentinelWorkbench.Cli/SentinelWorkbench.Cli.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SentinelWorkbench.MockTenant/SentinelWorkbench.MockTenant.csproj" />
+    <Project Path="tests/SentinelWorkbench.Tests/SentinelWorkbench.Tests.csproj" />
+  </Folder>
+</Solution>

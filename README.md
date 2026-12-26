@@ -1,2 +1,305 @@
-# sentinel-workbench
-Fast, single-binary .NET 11 Native AOT workbench and GitOps CLI/UI for Microsoft Sentinel and Defender XDR (GitHub &amp; Azure DevOps)
+# Sentinel Workbench
+
+Microsoft Sentinel leaves the Azure portal on **31 March 2027**. After that date you can only use it in the Microsoft Defender portal ([Microsoft's notice](https://learn.microsoft.com/azure/sentinel/move-to-defender)).
+
+For many SOC teams that is a step back in daily work. Analytics rule pages stall or fail to load, incidents open in a narrow side panel, and a missing role often shows up as an empty page rather than an error.
+
+`sentinel-workbench` avoids the portal. It is one self-contained program that talks straight to Microsoft's own APIs from your machine or your pipeline:
+
+- **See every rule in one place.** Sentinel analytics rules and Defender custom detections side by side, with rules Microsoft has turned off (`AUTO DISABLED`) at the top.
+- **Triage incidents at full width.** Assign, classify, comment on and close them from a web page on your own machine or from the command line.
+- **Find out why access fails.** `auth doctor` tells you which role or permission is missing, and in which of the two permission systems.
+- **Run detections from Git.** Pull live rules into readable YAML and KQL files, see drift on each pull request, and deploy from GitHub Actions or Azure DevOps.
+
+There is no service to sign up for. Your tokens and data only travel between your machine and Microsoft.
+
+> **Status:** version 0.1. It is tested against a mock tenant built from Microsoft's published API reference. Try it on a non-production workspace first, and use `--dry-run`.
+
+## What this solves, and what stays a Microsoft limit
+
+| This tool fixes | This tool cannot change |
+| --- | --- |
+| Slow or stuck rule and incident pages | API throttling. The tool waits and retries when Microsoft asks it to. |
+| Access failures with no explanation | The need for both Azure roles and Defender roles. They are separate systems. |
+| `AUTO DISABLED` rules that nobody notices | Microsoft turning off rules that keep failing. You still need to fix the query. |
+| No review or history for rule changes | How quickly Defender syncs incidents back to Sentinel. |
+| Not knowing what blocks a move to custom detections | Features custom detections lack. See the list below. |
+
+Known gaps in Defender custom detections, from [Microsoft's comparison page](https://learn.microsoft.com/azure/sentinel/compare-analytics-rules-custom-detections) (December 2026):
+
+- They do not appear on the MITRE ATT&CK coverage page.
+- Sentinel automation rules with incident or alert triggers do not run for them.
+- They have no suppression, no custom alert grouping and no way to create an alert without an incident.
+- Graph v1.0 has no lookback setting. Queries over Defender XDR tables get a fixed lookback based on their frequency.
+
+Two more limits to know about:
+
+- **NRT, ML and Threat Intelligence rules need a preview API.** Microsoft's stable `2025-09-01` version only documents Scheduled, Fusion and Microsoft incident creation rules. The tool uses `2025-07-01-preview` for the other three. You can change it with `workspace.previewApiVersion`.
+- **The custom detections API is only in the global cloud.** Microsoft does not offer it for US Government or China.
+
+## Quick start
+
+1. Download the file for your system from [Releases](https://github.com/jusso-dev/sentinel-workbench/releases), unpack it and put it on your `PATH`. Or [build it yourself](#build-from-source).
+
+2. Sign in to Azure and create a config file:
+
+   ```bash
+   az login
+   sentinel-workbench gitops init --provider github \
+     --tenant-id <tenant-id> --subscription-id <subscription-id> \
+     --resource-group <resource-group> --workspace <workspace-name> --workspace-id <workspace-guid>
+   ```
+
+3. Check your access, then look around:
+
+   ```bash
+   sentinel-workbench auth doctor
+   sentinel-workbench rules health
+   sentinel-workbench serve --open
+   ```
+
+Sentinel rules and Log Analytics queries work straight away with `az login`. Defender data (custom detections, incidents, alerts and advanced hunting) needs one more step, described next.
+
+## Sign-in and permissions
+
+### Why the Azure CLI is not enough for Defender data
+
+`az login` gives the tool a token for Azure and for Log Analytics. It can also get a Microsoft Graph token, but that token belongs to Microsoft's Azure CLI app, which you cannot grant the Defender permissions to. No role you hold changes that. You need an app registration of your own.
+
+### Create an app registration once per tenant
+
+Someone who can grant admin consent runs this:
+
+```bash
+APP_ID=$(az ad app create --display-name "Sentinel Workbench" --sign-in-audience AzureADMyOrg \
+  --public-client-redirect-uris http://localhost --query appId -o tsv)
+az ad sp create --id "$APP_ID"
+
+GRAPH=00000003-0000-0000-c000-000000000000
+for NAME in CustomDetection.ReadWrite.All SecurityIncident.ReadWrite.All SecurityAlert.Read.All ThreatHunting.Read.All; do
+  ID=$(az ad sp show --id $GRAPH --query "oauth2PermissionScopes[?value=='$NAME'].id" -o tsv)
+  az ad app permission add --id "$APP_ID" --api $GRAPH --api-permissions "$ID=Scope"
+done
+az ad app permission admin-consent --id "$APP_ID"
+echo "$APP_ID"
+```
+
+For read-only use, swap in `CustomDetection.Read.All` and `SecurityIncident.Read.All`.
+
+Put the ID in `sentinel-workbench.yaml` under `auth.clientId`. It is not a secret.
+
+### Sign in with desktop single sign-on
+
+```bash
+sentinel-workbench auth login
+```
+
+This opens your default browser. If you already have an Entra ID session there, you are signed in without typing a password. That includes Microsoft Edge on a joined Windows device and Platform SSO on a managed Mac. Because the sign-in happens in your normal browser, multi-factor authentication and device-based Conditional Access rules apply as usual.
+
+The web workbench has the same button on its **Access** page.
+
+On a machine without a browser, or over SSH, use a code instead:
+
+```bash
+sentinel-workbench auth login --device-code
+```
+
+Device codes need "Allow public client flows" turned on for the app. Many tenants block them with Conditional Access, so use the browser when you can.
+
+The refresh token is saved in `~/.config/sentinel-workbench/session.json` (`%LOCALAPPDATA%\sentinel-workbench` on Windows). On macOS and Linux only your user can read the file. It is not encrypted. `auth logout` deletes it.
+
+### All sign-in modes
+
+Set `auth.mode`, or the `SENTINEL_WORKBENCH_AUTH` environment variable.
+
+| Mode | What it uses |
+| --- | --- |
+| `auto` (default) | A service principal or OIDC if the environment has one. Otherwise your Entra sign-in for Graph, and the Azure CLI for the rest. If the CLI is missing or signed out, the Entra sign-in covers everything. |
+| `azure-cli` | The current `az login` session, including a service connection in Azure DevOps |
+| `browser` | The sign-in saved by `auth login` |
+| `device-code` | The same, but `auth login` shows a code |
+| `client-secret` | `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` |
+| `oidc` | A GitHub Actions OIDC token, `AZURE_FEDERATED_TOKEN_FILE` or `AZURE_FEDERATED_TOKEN` |
+
+To use `browser` or `device-code` without the Azure CLI, also give the app the delegated permissions Azure Service Management `user_impersonation` and Log Analytics API `Data.Read`.
+
+### Roles you need
+
+| Task | Azure role | Graph permission | Defender Unified RBAC, or Entra role |
+| --- | --- | --- | --- |
+| Read Sentinel rules, query logs | Microsoft Sentinel Reader | | |
+| Change Sentinel rules | Microsoft Sentinel Contributor | | |
+| Read custom detections | | `CustomDetection.Read.All` | Security data basics (Read), or Security Reader |
+| Change custom detections | | `CustomDetection.ReadWrite.All` | Detection tuning (Manage), or Security Administrator |
+| Read incidents | | `SecurityIncident.Read.All` | Security data basics (Read), or Security Reader |
+| Update incidents | | `SecurityIncident.ReadWrite.All` | Alerts (Manage), or Security Operator |
+| Read alerts | | `SecurityAlert.Read.All` | Security data basics (Read), or Security Reader |
+| Advanced hunting | | `ThreatHunting.Read.All` | Security data basics (Read), or Security Reader |
+
+A signed-in person needs both the Graph permission on the app and the Defender or Entra role on their account. A pipeline identity needs only the Graph application permission.
+
+`auth doctor` tests all of this with read-only calls. For example:
+
+```text
+Defender (Graph)
+  PASS  Sign-in: alex@example.com via Entra ID sign-in
+  FAIL  Read custom detections: HTTP 403. The Graph permission is fine, but alex@example.com lacks a Defender role to read Defender custom detections.
+        Fix: Assign the Defender Unified RBAC permission 'Security data basics (Read)' in the Defender portal, or the Entra role Security Reader. Azure roles such as Microsoft Sentinel Contributor do not grant this.
+```
+
+## Web workbench
+
+```bash
+sentinel-workbench serve --open
+```
+
+![The rules page, with Sentinel and Defender rules in one table and AUTO DISABLED rules called out at the top](docs/images/rules.png)
+
+| Page | What it does |
+| --- | --- |
+| **Rules** | Search and filter all rules, turn them on or off, and view or edit the query |
+| **Incidents** | A full-width queue. Each incident opens as a full page where you can assign, classify, comment and close |
+| **KQL** | Run queries against Log Analytics or advanced hunting, with history and CSV or JSON export |
+| **Drift** | The differences between your Git folder and the tenant |
+| **Access** | The `auth doctor` checks, and the Entra ID sign-in button |
+
+The server listens on `127.0.0.1` only, and there is no option to change that. The link it prints contains a random key for that session, and every request needs the key. To use it on a remote machine, forward the port over SSH: `ssh -L 5177:127.0.0.1:5177 host`.
+
+Query history stays in your browser's local storage. Use **Clear** on a shared computer.
+
+## Command reference
+
+Add `--help` to any command for all of its options. Most list commands accept `-o json`.
+
+| Command | What it does |
+| --- | --- |
+| `auth doctor` | Test every API and name missing roles |
+| `auth login`, `auth logout` | Sign in through the browser or with a device code, or remove the saved sign-in |
+| `rules list`, `rules get <id>` | Show Sentinel analytics rules |
+| `rules health` | Find `AUTO DISABLED`, disabled and misconfigured rules. Add `--fail-on-issues` for scheduled checks |
+| `rules enable <id>`, `rules disable <id>` | Turn a rule on or off |
+| `rules diff --file`, `rules apply --file` | Compare or deploy one rule file |
+| `rules export` | Save rules to YAML and KQL files |
+| `detections list`, `get`, `status` | Show Defender custom detections |
+| `detections create --file`, `update --file` | Deploy one custom detection |
+| `detections enable`, `disable`, `delete` | Change or remove one |
+| `detections migrate` | Check which Sentinel rules can become custom detections |
+| `detections migrate --rule <id> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
+| `incidents list`, `alerts`, `show <id>` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since` |
+| `incidents assign`, `classify`, `comment`, `close` | Triage an incident |
+| `kql run "<query>"` | Run a query. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
+| `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them |
+| `gitops init`, `pull`, `validate`, `plan`, `apply` | Manage detections from Git, described below |
+| `serve` | Start the web workbench |
+
+Exit codes: `0` for success, `1` for a failure, and `2` when `gitops plan --detailed-exitcode` finds changes.
+
+CSV exports put an apostrophe in front of text that starts with `=`, `+`, `-` or `@`. Log data can be written by an attacker, and spreadsheets would run it as a formula.
+
+## Detections in Git
+
+```text
+sentinel-workbench.yaml
+detections/
+  sentinel/
+    password-spray.yaml     settings
+    password-spray.kql      query
+  defender/
+    office-encoded-powershell.yaml
+    office-encoded-powershell.kql
+```
+
+You can sort files into subfolders. `gitops pull` keeps each file where you put it. See [`examples/`](examples) for complete rules.
+
+```bash
+sentinel-workbench gitops pull       # save live rules to files
+sentinel-workbench gitops validate   # check them, offline
+sentinel-workbench gitops plan       # compare with the tenant
+sentinel-workbench gitops apply      # deploy, after asking you to confirm
+```
+
+`plan` puts each rule in one of these groups:
+
+| Group | Meaning | What `apply` does |
+| --- | --- | --- |
+| added | In Git, not in the tenant | Creates it |
+| modified | Changed in Git | Updates it |
+| drifted | Changed in the tenant, outside Git | Overwrites it with the Git version |
+| AUTO DISABLED | Turned off by Microsoft after repeated failures | Updates it if the query in Git has changed. Otherwise skips it |
+| deleted | Removed from Git | Keeps it, unless you add `--prune` |
+| unmanaged | In the tenant, never in Git | Keeps it, unless you add `--prune` |
+
+To tell a Git change from portal drift, `plan` compares with an earlier commit. The default is `HEAD`. Use `--base-ref` to choose another, as the pipeline templates do.
+
+Safety checks in `apply`:
+
+- `--dry-run` shows each step and changes nothing.
+- `--prune` is off by default. It stops if more than 10 rules would be deleted (`--max-prune`), or if Git has no rules for that source. It never deletes Fusion, ML or Threat Intelligence rules.
+- If a Sentinel rule changes while `apply` is running, Azure rejects the write instead of losing the other person's change.
+- If either API cannot be read, the plan fails. It never treats a permission error as an empty tenant.
+- `--reenable-auto-disabled` turns failing rules back on. Fix the cause first.
+
+### GitHub Actions
+
+```bash
+sentinel-workbench gitops init --provider github
+```
+
+This adds two workflows:
+
+- **`sentinel-plan.yml`** validates each pull request and posts the plan as a comment, which it updates on later pushes.
+- **`sentinel-apply.yml`** deploys after a merge to `main`, using an environment where you can require approval.
+
+Both sign in with GitHub's OIDC token, so there are no secrets to store. Use two app registrations: one that can only read, for pull requests, and one that can write, for `main`. [Full setup steps](docs/github-actions.md).
+
+### Azure DevOps Pipelines
+
+```bash
+sentinel-workbench gitops init --provider azdo
+```
+
+This adds the same two pipelines under `.azure-pipelines/`. They sign in through service connections that use workload identity federation. The plan is posted as a pull request thread with the pipeline's own `System.AccessToken`. [Full setup steps](docs/azure-devops.md).
+
+## Build from source
+
+You need the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (11.0.100 or later). Native AOT also needs a C toolchain: Xcode command line tools on macOS, `clang` and `zlib1g-dev` on Ubuntu, or the Visual Studio C++ workload on Windows.
+
+```bash
+dotnet build SentinelWorkbench.slnx
+dotnet run --project tests/SentinelWorkbench.Tests
+dotnet publish src/SentinelWorkbench.Cli -c Release -r osx-arm64 -o out
+scripts/smoke-test.sh out/sentinel-workbench
+```
+
+Use `linux-x64`, `linux-arm64`, `osx-x64` or `win-x64` for other systems. The result is a single file of about 13 MB that does not need .NET installed. Linux builds need glibc at least as new as the build machine's.
+
+To release, push a version tag such as `v0.1.0`. The [release workflow](.github/workflows/release.yml) builds each platform and publishes the files with their SHA-256 checksums. The pipeline templates download from there, so they need at least one release to exist.
+
+### Try it without a tenant
+
+The tests include a mock tenant with invented data:
+
+```bash
+dotnet run --project tests/SentinelWorkbench.MockTenant -- 5999
+
+# In another terminal, in a folder with a sentinel-workbench.yaml
+export SENTINEL_WORKBENCH_TEST_ENDPOINT=http://127.0.0.1:5999 AZURE_CLIENT_ID=demo AZURE_CLIENT_SECRET=demo
+sentinel-workbench serve --open
+```
+
+The test endpoint must be a loopback address, so this setting cannot send your tokens anywhere else.
+
+### Code layout
+
+| Folder | Contents |
+| --- | --- |
+| `src/SentinelWorkbench.Core` | API clients, sign-in, diagnostics, KQL checks and the GitOps engine |
+| `src/SentinelWorkbench.Cli` | Commands, the local web server and its page (plain HTML, CSS and JavaScript) |
+| `tests/` | xUnit tests and the mock tenant |
+| `templates/` | Pipeline templates, also built into the program |
+
+There are two dependencies outside .NET itself: `System.CommandLine` from Microsoft, and `YamlDotNet` for reading YAML. No Azure or Graph SDKs are used. Every API call names the permission it needs in [`ApiOperation.cs`](src/SentinelWorkbench.Core/Http/ApiOperation.cs), which is a good place to start an audit.
+
+## Licence
+
+[MIT](LICENSE). This is an independent project. It is not made or supported by Microsoft.

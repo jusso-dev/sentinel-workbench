@@ -1,0 +1,345 @@
+using System.Net;
+using SentinelWorkbench.Defender;
+using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Incidents;
+using SentinelWorkbench.Kql;
+using SentinelWorkbench.Sentinel;
+
+namespace SentinelWorkbench.Tests;
+
+public sealed class SentinelClientTests
+{
+    private static HttpResponseMessage List(params JsonObject[] rules) => Make.Json(new JsonObject { ["value"] = new JsonArray([.. rules]) }.ToText());
+
+    [Fact]
+    public async Task List_combines_stable_kinds_with_preview_only_kinds()
+    {
+        var nrt = Make.Scheduled("nrt-1", "NRT rule");
+        nrt["kind"] = "NRT";
+        var http = new FakeHttp(r => r.Url.Query.Contains("preview") ? List(nrt, Make.Scheduled("s-1", "preview copy")) : List(Make.Scheduled("s-1", "stable copy")));
+
+        var list = await new SentinelClient(Make.Api(http), Make.Workspace).ListAsync(default);
+
+        Assert.Equal(["NRT rule", "stable copy"], list.Rules.Select(r => r.DisplayName));
+        Assert.Null(list.Warning);
+        Assert.Contains(http.Requests, r => r.Url.PathAndQuery ==
+            "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws/providers/Microsoft.SecurityInsights/alertRules?api-version=2025-09-01");
+    }
+
+    [Fact]
+    public async Task List_warns_when_only_the_preview_version_fails()
+    {
+        var http = new FakeHttp(r => r.Url.Query.Contains("preview") ? Make.Error(HttpStatusCode.BadRequest) : List(Make.Scheduled()));
+
+        var list = await new SentinelClient(Make.Api(http), Make.Workspace).ListAsync(default);
+
+        Assert.Single(list.Rules);
+        Assert.Contains("NRT", list.Warning);
+    }
+
+    [Theory]
+    [InlineData("Scheduled", "2025-09-01")]
+    [InlineData("MicrosoftSecurityIncidentCreation", "2025-09-01")]
+    [InlineData("NRT", "2025-07-01-preview")]
+    [InlineData("ThreatIntelligence", "2025-07-01-preview")]
+    [InlineData("MLBehaviorAnalytics", "2025-07-01-preview")]
+    public async Task Writes_use_the_api_version_that_knows_the_kind(string kind, string version)
+    {
+        var http = new FakeHttp(_ => Make.Json("{}"));
+        await new SentinelClient(Make.Api(http), Make.Workspace).PutAsync("id", kind, new JsonObject { ["enabled"] = true }, "\"v1\"", default);
+
+        var request = Assert.Single(http.Requests);
+        Assert.Equal($"?api-version={version}", request.Url.Query);
+        Assert.Equal("\"v1\"", (string)request.Json["etag"]!);
+    }
+
+    [Fact]
+    public async Task Fusion_writes_leave_out_what_microsoft_manages()
+    {
+        var http = new FakeHttp(_ => Make.Json("{}"));
+        var properties = new JsonObject { ["displayName"] = "x", ["description"] = "x", ["severity"] = "High", ["tactics"] = new JsonArray("Impact"), ["enabled"] = true, ["alertRuleTemplateName"] = "t", ["lastModifiedUtc"] = "z" };
+
+        await new SentinelClient(Make.Api(http), Make.Workspace).PutAsync("id", "Fusion", properties, null, default);
+
+        Assert.Equal(["enabled", "alertRuleTemplateName"], http.Requests[0].Json["properties"]!.AsObject().Select(p => p.Key));
+    }
+
+    [Fact]
+    public async Task Enabling_an_auto_disabled_rule_restores_its_name_and_keeps_unknown_properties()
+    {
+        var rule = Make.Scheduled(name: "AUTO DISABLED Test rule", enabled: false).With("somethingNew", "keep me");
+        var http = new FakeHttp(r => Make.Json(r.Method == HttpMethod.Get ? rule.ToText() : r.Body!));
+
+        var result = await new SentinelClient(Make.Api(http), Make.Workspace).SetEnabledAsync("rule-1", true, default);
+
+        Assert.Equal("Test rule", result.DisplayName);
+        Assert.True(result.Enabled);
+        Assert.Equal("keep me", (string)http.Requests[^1].Json["properties"]!["somethingNew"]!);
+        Assert.False(http.Requests[^1].Json["properties"]!.AsObject().ContainsKey("lastModifiedUtc"));
+    }
+
+    [Fact]
+    public void Health_finds_rules_that_do_not_detect()
+    {
+        var fusion = new JsonObject { ["name"] = "f", ["kind"] = "Fusion", ["properties"] = new JsonObject { ["displayName"] = "Fusion", ["enabled"] = false } };
+        var issues = RuleHealth.Check(new[]
+        {
+            Make.Scheduled("a", "AUTO DISABLED Broken", enabled: false),
+            Make.Scheduled("b", "Off", enabled: false),
+            Make.Scheduled("c", "Gap").With("queryPeriod", "PT5M"),
+            Make.Scheduled("d", "Hidden").With("incidentConfiguration", new JsonObject { ["createIncident"] = false }),
+            fusion,
+        }.Select(r => new AlertRule(r)));
+
+        Assert.Equal(("AUTO DISABLED", "Broken", HealthLevel.Critical), (issues[0].Issue, issues[0].RuleName, issues[0].Level));
+        Assert.Contains(issues, i => i is { RuleId: "b", Issue: "Disabled" });
+        Assert.Contains(issues, i => i is { RuleId: "c", Issue: "Coverage gap" });
+        Assert.Contains(issues, i => i is { RuleId: "d", Issue: "Alerts hidden in Defender" });
+        Assert.Equal(HealthLevel.Info, Assert.Single(issues, i => i.RuleId == "f").Level);
+    }
+}
+
+public sealed class DefenderClientTests
+{
+    [Fact]
+    public async Task List_follows_every_page()
+    {
+        var http = new FakeHttp(r => Make.Json(r.Url.Query.Length == 0
+            ? $$"""{"value":[{{Make.Detection("b", "B").ToText()}}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/security/rules/detectionRules?$skiptoken=2"}"""
+            : $$"""{"value":[{{Make.Detection("a", "A").ToText()}}]}"""));
+
+        Assert.Equal(["a", "b"], (await new DefenderClient(Make.Api(http)).ListAsync(default)).Select(r => r.Id));
+    }
+
+    [Theory]
+    [InlineData(true, "enabled")]
+    [InlineData(false, "disabled")]
+    public async Task Switching_patches_status_and_never_isEnabled(bool enabled, string status)
+    {
+        var http = new FakeHttp(_ => Make.Json("{}"));
+        await new DefenderClient(Make.Api(http)).SetEnabledAsync("det/1", enabled, default);
+
+        var request = Assert.Single(http.Requests);
+        Assert.Equal(HttpMethod.Patch, request.Method);
+        Assert.Equal("/v1.0/security/rules/detectionRules/det%2F1", request.Url.AbsolutePath);
+        Assert.Equal($$"""{"status":"{{status}}"}""", request.Body);
+    }
+
+    [Fact]
+    public async Task Create_sends_the_id_and_drops_read_only_properties()
+    {
+        var http = new FakeHttp(_ => Make.Json("{}", HttpStatusCode.Created));
+        await new DefenderClient(Make.Api(http)).CreateAsync(Make.Detection(), default);
+
+        Assert.Equal("det-1", (string)http.Requests[0].Json["id"]!);
+        Assert.False(http.Requests[0].Json.ContainsKey("createdBy"));
+    }
+}
+
+public sealed class MigrationTests
+{
+    private static MigrationAssessment Assess(JsonObject rule) => Migration.Assess(new AlertRule(rule), []);
+
+    [Fact]
+    public void Simple_rule_is_ready_but_platform_gaps_are_still_listed()
+    {
+        var result = Assess(Make.Scheduled());
+
+        Assert.Equal("ready", result.Verdict);
+        Assert.Contains(result.Gaps, g => g.Title == "MITRE ATT&CK page");
+        Assert.Contains(result.Gaps, g => g.Title == "Automation rules");
+        Assert.Contains(result.Gaps, g => g.Title == "Lookback" && g.Detail.Contains("Graph v1.0 has no lookback setting"));
+    }
+
+    [Fact]
+    public void Differences_that_change_detection_need_work()
+    {
+        var titles = Assess(Make.Scheduled()
+            .With("triggerThreshold", 10).With("suppressionEnabled", true)
+            .With("incidentConfiguration", new JsonObject { ["createIncident"] = false })
+            .With("entityMappings", new JsonArray(new JsonObject { ["entityType"] = "Account", ["fieldMappings"] = new JsonArray(new JsonObject { ["identifier"] = "FullName", ["columnName"] = "User" }) })))
+            .Gaps.Where(g => g.Level == GapLevel.Manual).Select(g => g.Title);
+
+        Assert.Equal(["Alert threshold", "Alerts without incidents", "Suppression", "Entity mapping"], titles);
+    }
+
+    [Fact]
+    public void Kinds_without_a_query_are_not_eligible()
+    {
+        var fusion = new JsonObject { ["name"] = "f", ["kind"] = "Fusion", ["properties"] = new JsonObject { ["displayName"] = "Fusion" } };
+
+        Assert.Equal("not eligible", Assess(fusion).Verdict);
+        Assert.Throws<WorkbenchException>(() => Migration.Scaffold(new AlertRule(fusion)));
+    }
+
+    [Theory]
+    [InlineData("SigninLogs | where x", "PT30M", "PT30M")]
+    [InlineData("DeviceEvents | where x", "PT30M", "PT1H")]
+    [InlineData("DeviceEvents | where x", "PT6H", "PT3H")]
+    [InlineData("DeviceEvents | where x", "P1D", "P1D")]
+    public void Frequency_is_kept_or_rounded_to_what_defender_allows(string query, string sentinel, string defender) =>
+        Assert.Equal(defender, Migration.Scaffold(new AlertRule(Make.Scheduled(query: query).With("queryFrequency", sentinel))).Body.Str("schedule", "frequency"));
+
+    [Fact]
+    public void Scaffold_is_disabled_valid_and_maps_entities()
+    {
+        var rule = Make.Scheduled(name: "Odd sign-in").With("techniques", new JsonArray("T1078"))
+            .With("entityMappings", new JsonArray(new JsonObject { ["entityType"] = "IP", ["fieldMappings"] = new JsonArray(new JsonObject { ["identifier"] = "Address", ["columnName"] = "IPAddress" }) }));
+
+        var document = Migration.Scaffold(new AlertRule(rule));
+
+        Assert.Equal("odd-sign-in", document.Id);
+        Assert.Equal("disabled", document.Body.Str("status"));
+        Assert.Equal("""{"ips":[{"addressColumn":"IPAddress"}]}""", document.Body.Obj("detectionAction", "alertTemplate", "entityMappings").ToText());
+        Assert.Equal("""[{"tactic":"Persistence","techniques":[{"technique":"T1078"}]}]""", document.Body.Arr("detectionAction", "alertTemplate", "tactics").ToText());
+        Assert.DoesNotContain(RuleValidator.Validate(document), f => f.IsError);
+    }
+
+    [Theory]
+    [InlineData("SigninLogs | project TimeGenerated", "PT0S")]
+    [InlineData("SigninLogs | join AuditLogs on Id", "PT1H")]
+    [InlineData("// note\nSigninLogs | project TimeGenerated", "PT1H")]
+    public void Nrt_becomes_continuous_only_when_the_query_qualifies(string query, string frequency)
+    {
+        var rule = Make.Scheduled(query: query);
+        rule["kind"] = "NRT";
+        Assert.Equal(frequency, Migration.Scaffold(new AlertRule(rule)).Body.Str("schedule", "frequency"));
+    }
+
+    [Fact]
+    public void Existing_detection_is_matched_by_query()
+    {
+        var detection = Make.Detection();
+        detection["queryCondition"]!["queryText"] = "SigninLogs  \r\n| project TimeGenerated, IPAddress\r\n";
+        Assert.Equal("det-1", Migration.Assess(new AlertRule(Make.Scheduled()), [new DetectionRule(detection)]).MatchingDetectionId);
+    }
+}
+
+public sealed class IncidentClientTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
+
+    private sealed class FixedTime : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static IncidentClient Client(FakeHttp http) => new(Make.Api(http), new FixedTime());
+
+    [Fact]
+    public async Task Filters_become_an_escaped_odata_query()
+    {
+        var http = new FakeHttp(_ => Make.Json("""{"value":[]}"""));
+        await Client(http).ListAsync(new IncidentFilter("HIGH", "inprogress", "o'neil@example.com", TimeSpan.FromHours(24), 20), default);
+
+        var query = Uri.UnescapeDataString(http.Requests[0].Url.Query);
+        Assert.Equal("?$top=20&$filter=severity eq 'high' and status eq 'inProgress' and createdDateTime ge 2026-12-25T12:00:00Z and assignedTo eq 'o''neil@example.com'", query);
+    }
+
+    [Fact]
+    public async Task Unassigned_filter_and_limit_work_across_pages()
+    {
+        var http = new FakeHttp(r => Make.Json(r.Url.Query.Contains("skip")
+            ? """{"value":[{"id":"3"},{"id":"4"}]}"""
+            : """{"value":[{"id":"1","assignedTo":"x"},{"id":"2","assignedTo":null}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/security/incidents?$skip=2"}"""));
+
+        var items = await Client(http).ListAsync(new IncidentFilter(Owner: "none", Limit: 2), default);
+
+        Assert.Equal(["2", "3"], items.Select(i => i.Str("id")));
+    }
+
+    [Fact]
+    public async Task Alerts_use_alerts_v2()
+    {
+        var http = new FakeHttp(_ => Make.Json("""{"value":[]}"""));
+        await Client(http).ListAlertsAsync(new IncidentFilter(Status: "new"), default);
+        Assert.Equal("/v1.0/security/alerts_v2", http.Requests[0].Url.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task Closing_sends_status_classification_and_reason()
+    {
+        var http = new FakeHttp(_ => Make.Json("{}"));
+        await Client(http).UpdateAsync("7", new IncidentUpdate(Status: "resolved", Classification: "falsepositive", Determination: "notMalicious", ResolvingComment: "Scanner"), default);
+
+        Assert.Equal(HttpMethod.Patch, http.Requests[0].Method);
+        Assert.Equal("""{"status":"resolved","classification":"falsePositive","determination":"notMalicious","resolvingComment":"Scanner"}""", http.Requests[0].Body);
+    }
+
+    [Fact]
+    public async Task Clearing_the_owner_sends_null()
+    {
+        var http = new FakeHttp(_ => Make.Json("{}"));
+        await Client(http).UpdateAsync("7", new IncidentUpdate(Unassign: true), default);
+        Assert.Equal("""{"assignedTo":null}""", http.Requests[0].Body);
+    }
+
+    [Fact]
+    public async Task Comment_carries_the_required_type()
+    {
+        var http = new FakeHttp(_ => Make.Json("{}"));
+        await Client(http).CommentAsync("7", "Checked", default);
+        Assert.Equal("/v1.0/security/incidents/7/comments", http.Requests[0].Url.AbsolutePath);
+        Assert.Equal("microsoft.graph.security.alertComment", (string)http.Requests[0].Json["@odata.type"]!);
+    }
+
+    [Fact]
+    public async Task Bad_values_fail_before_any_call()
+    {
+        var http = new FakeHttp(_ => Make.Json("{}"));
+        await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).ListAsync(new IncidentFilter(Severity: "critical"), default));
+        await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).UpdateAsync("7", new IncidentUpdate(Status: "redirected"), default));
+        await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).UpdateAsync("7", new IncidentUpdate(), default));
+        Assert.Empty(http.Requests);
+    }
+}
+
+public sealed class KqlClientTests
+{
+    private static KqlClient Client(FakeHttp http) => new(Make.Api(http), _ => Task.FromResult("ws-guid"));
+
+    [Fact]
+    public async Task Log_analytics_results_and_partial_errors_are_read()
+    {
+        var http = new FakeHttp(_ => Make.Json("""
+            {"tables":[{"name":"PrimaryResult","columns":[{"name":"User","type":"string"},{"name":"N","type":"long"}],"rows":[["a",1],[null,2]]}],"error":{"code":"PartialError","message":"Too much data"}}
+            """));
+
+        var result = await Client(http).RunAsync(KqlEngine.LogAnalytics, "T", TimeSpan.FromDays(1), default);
+
+        Assert.Equal("https://api.loganalytics.io/v1/workspaces/ws-guid/query", http.Requests[0].Url.ToString());
+        Assert.Equal("""{"query":"T","timespan":"P1D"}""", http.Requests[0].Body);
+        Assert.Equal(["User", "N"], result.Columns.Select(c => c.Name));
+        Assert.Equal("", KqlCells.Text(result.Rows[1][0]));
+        Assert.Equal("Partial results: Too much data", result.Warning);
+    }
+
+    [Fact]
+    public async Task Hunting_rows_match_the_schema_whatever_their_casing()
+    {
+        var http = new FakeHttp(_ => Make.Json("""{"schema":[{"name":"Timestamp","type":"DateTime"},{"name":"FileName","type":"String"}],"results":[{"fileName":"a.exe","timestamp":"t"}]}"""));
+
+        var result = await Client(http).RunAsync(KqlEngine.Hunting, "DeviceEvents", TimeSpan.FromHours(1), default);
+
+        Assert.Equal("""{"Query":"DeviceEvents","Timespan":"PT1H"}""", http.Requests[0].Body);
+        Assert.Equal(["t", "a.exe"], result.Rows[0].Select(KqlCells.Text));
+    }
+
+    [Fact]
+    public async Task Dry_run_asks_for_no_rows()
+    {
+        var http = new FakeHttp(_ => Make.Json("""{"tables":[{"columns":[],"rows":[]}]}"""));
+        await Client(http).DryRunAsync(KqlEngine.LogAnalytics, "T // last line comment;", default);
+        Assert.Equal("T // last line comment\n| take 0", (string)http.Requests[0].Json["query"]!);
+    }
+
+    [Fact]
+    public async Task Syntax_errors_from_the_service_keep_their_detail()
+    {
+        var http = new FakeHttp(_ => Make.Json(
+            """{"error":{"message":"The request had some invalid properties","code":"BadArgumentError","innererror":{"code":"SyntaxError","message":"A recognition error occurred.","innererror":{"message":"Query could not be parsed at 'wher'"}}}}""", HttpStatusCode.BadRequest));
+
+        var error = await Assert.ThrowsAsync<Http.ApiException>(() => Client(http).RunAsync(KqlEngine.LogAnalytics, "T | wher x", null, default));
+        Assert.Contains("'wher'", error.Message);
+    }
+}

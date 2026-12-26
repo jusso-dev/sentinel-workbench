@@ -1,0 +1,96 @@
+# Shows what a pull request would change in Microsoft Sentinel and Defender XDR, as a comment on the PR.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables):
+#   AZURE_TENANT_ID       your Entra tenant ID
+#   AZURE_PLAN_CLIENT_ID  app registration with READ access only (see docs/github-actions.md)
+#
+# No secrets are needed. The job signs in with GitHub's OIDC token, which covers both Azure and Microsoft Graph.
+name: Sentinel plan
+
+on:
+  pull_request:
+    paths:
+      - "detections/**"
+      - "sentinel-workbench.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentinel-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  SENTINEL_WORKBENCH_VERSION: v0.1.0
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install sentinel-workbench
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &install |
+          set -euo pipefail
+          asset="sentinel-workbench-linux-x64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/swb"
+          cd "$RUNNER_TEMP/swb"
+          gh release download "$SENTINEL_WORKBENCH_VERSION" --repo jusso-dev/sentinel-workbench --pattern "$asset" --pattern SHA256SUMS
+          grep " $asset\$" SHA256SUMS | sha256sum --check --strict
+          tar -xzf "$asset"
+          echo "$RUNNER_TEMP/swb" >> "$GITHUB_PATH"
+
+      - name: Validate rules
+        run: sentinel-workbench gitops validate
+
+  plan:
+    needs: validate
+    # Pull requests from forks get no OIDC token, so only branches in this repository are planned.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_PLAN_CLIENT_ID }}
+      SENTINEL_WORKBENCH_AUTH: oidc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The plan compares against the target branch to tell Git changes apart from portal drift.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install sentinel-workbench
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: *install
+
+      - name: Plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          sentinel-workbench gitops plan --base-ref "$BASE_SHA" --format markdown > "$RUNNER_TEMP/plan.md"
+          cat "$RUNNER_TEMP/plan.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          jq -Rs '{body: .}' "$RUNNER_TEMP/plan.md" > "$RUNNER_TEMP/comment.json"
+          comment_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sentinel-workbench-plan -->"))) | .id' | head -n 1)
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" --input "$RUNNER_TEMP/comment.json" > /dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --input "$RUNNER_TEMP/comment.json" > /dev/null
+          fi

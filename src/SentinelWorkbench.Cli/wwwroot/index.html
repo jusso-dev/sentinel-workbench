@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sentinel Workbench</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="bar">
+    <a class="brand" href="#/rules"><img src="/icon.svg" alt="" width="22" height="22"> <span>Sentinel Workbench</span></a>
+    <nav aria-label="Main">
+      <a href="#/rules">Rules</a>
+      <a href="#/incidents">Incidents</a>
+      <a href="#/kql">KQL</a>
+      <a href="#/drift">Drift</a>
+      <a href="#/access">Access</a>
+    </nav>
+    <span class="workspace" id="workspace"></span>
+    <button type="button" class="quiet" id="theme">Theme</button>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <div id="toasts" role="status" aria-live="polite"></div>
+  <noscript>Sentinel Workbench needs JavaScript.</noscript>
+  <script src="/app.js"></script>
+</body>
+</html>

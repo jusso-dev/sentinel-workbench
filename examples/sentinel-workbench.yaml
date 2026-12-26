@@ -1,0 +1,8 @@
+# An example layout. Copy it, or run "sentinel-workbench gitops init" for a fresh one with pipelines.
+tenantId: 00000000-0000-0000-0000-000000000000
+
+workspace:
+  subscriptionId: 00000000-0000-0000-0000-000000000000
+  resourceGroup: rg-security
+  name: law-sentinel
+  workspaceId: 00000000-0000-0000-0000-000000000000

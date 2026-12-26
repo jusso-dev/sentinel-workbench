@@ -1,0 +1,4 @@
+DeviceProcessEvents
+| where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe")
+| where FileName =~ "powershell.exe" and ProcessCommandLine has "-enc"
+| project Timestamp, ReportId, DeviceId, DeviceName, AccountSid, ProcessCommandLine

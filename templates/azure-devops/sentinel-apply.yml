@@ -1,0 +1,63 @@
+# Applies detection rules to Microsoft Sentinel and Defender XDR after a merge to main.
+#
+# Setup (details in docs/azure-devops.md):
+#   1. Variable group "sentinel-workbench" with:
+#        applyServiceConnection  Azure Resource Manager connection using workload identity federation, WRITE access
+#   2. An environment called "sentinel-production". Add an approval check to it if you want sign-off before each deployment.
+trigger:
+  batch: true
+  branches:
+    include: [main]
+  paths:
+    include:
+      - detections/*
+      - sentinel-workbench.yaml
+
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: sentinel-workbench
+  - name: SENTINEL_WORKBENCH_VERSION
+    value: v0.1.0
+
+jobs:
+  - deployment: apply
+    displayName: Apply detections
+    environment: sentinel-production
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - checkout: self
+              fetchDepth: 0
+
+            - bash: |
+                set -euo pipefail
+                asset="sentinel-workbench-linux-x64.tar.gz"
+                base="https://github.com/jusso-dev/sentinel-workbench/releases/download/$SENTINEL_WORKBENCH_VERSION"
+                mkdir -p "$AGENT_TEMPDIRECTORY/swb"
+                cd "$AGENT_TEMPDIRECTORY/swb"
+                curl -fsSL --retry 3 -O "$base/$asset" -O "$base/SHA256SUMS"
+                grep " $asset\$" SHA256SUMS | sha256sum --check --strict
+                tar -xzf "$asset"
+                echo "##vso[task.prependpath]$AGENT_TEMPDIRECTORY/swb"
+              displayName: Install sentinel-workbench
+
+            - bash: sentinel-workbench gitops validate
+              displayName: Validate rules
+
+            # Rules that exist only in the tenant are reported and kept. Add --prune to delete them.
+            - task: AzureCLI@2
+              displayName: Apply
+              inputs:
+                azureSubscription: $(applyServiceConnection)
+                scriptType: bash
+                scriptLocation: inlineScript
+                inlineScript: |
+                  set -euo pipefail
+                  sentinel-workbench gitops apply --yes
+              env:
+                SENTINEL_WORKBENCH_AUTH: azure-cli
