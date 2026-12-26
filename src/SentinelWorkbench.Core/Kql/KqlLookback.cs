@@ -50,6 +50,60 @@ public static class KqlLookback
         }
     }
 
+    /// <summary>
+    /// How far back a rule's query filters the time of its events, when that is further than the rule reads. Null when the
+    /// rule covers it. Only TimeGenerated and Timestamp count, because "AccountCreated > ago(90d)" needs no old events.
+    /// </summary>
+    public static TimeSpan? BeyondRule(string query, TimeSpan covered)
+    {
+        var tokens = KqlLexer.Tokenise(query, []).Where(t => t.Kind != KqlTokenKind.Comment).ToList();
+        var lengths = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
+        var moments = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
+        TimeSpan? longest = null;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var declared = i > 2 && tokens[i - 1].Is("=") && tokens[i - 3].Is("let") ? tokens[i - 2].Text : null;
+            if (declared is not null && Length(tokens[i]) is { } length)
+            {
+                lengths[declared] = length;
+                continue;
+            }
+
+            TimeSpan? back = tokens[i].Is("ago") && i + 3 < tokens.Count && tokens[i + 1].Is("(") && tokens[i + 3].Is(")")
+                ? Length(tokens[i + 2]) ?? (lengths.TryGetValue(tokens[i + 2].Text, out var known) ? known : null)
+                : moments.TryGetValue(tokens[i].Text, out var moment) ? moment : null;
+            if (back is null)
+            {
+                continue;
+            }
+
+            if (declared is not null)
+            {
+                // let start = ago(14d);
+                moments[declared] = back.Value;
+            }
+            else if (FiltersEventTime(tokens, i) && !(back <= longest))
+            {
+                longest = back;
+            }
+        }
+
+        // Sentinel runs rules 5 minutes late to allow for slow data, so a difference that small is on purpose.
+        return longest > covered + TimeSpan.FromMinutes(5) ? longest : null;
+    }
+
+    /// <summary>True for TimeGenerated > ago(1d), TimeGenerated between (ago(1d) .. now()) and on TimeGenerated from ago(1d).</summary>
+    private static bool FiltersEventTime(List<KqlToken> tokens, int at)
+    {
+        var i = at - 1;
+        while (i >= 0 && (tokens[i].Text is "(" or ">" or "=" or "<" or "!" || tokens[i].Is("between") || tokens[i].Is("from")))
+        {
+            i--;
+        }
+
+        return i >= 0 && i < at - 1 && tokens[i].Text is "TimeGenerated" or "Timestamp";
+    }
+
     /// <summary>Such as "14 days" or "90 minutes".</summary>
     public static string Describe(TimeSpan span)
     {

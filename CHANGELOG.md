@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.4.4
+
+- `gitops validate` and `rules health` now warn about a rule whose query looks back further than the rule reads. For example, a query that compares today with the last 14 days, in a rule with `queryPeriod: PT1H`, only ever sees one hour. Such a rule fires on everything or on nothing, and Sentinel does not say why. Defender detections are checked too, using the fixed lookback of each frequency.
+
 ## 0.4.3
 
 - A Log Analytics query can now run for 10 minutes, the most that Microsoft allows. It used to end after about 3. A query that takes too long, there or in advanced hunting, is reported as that, with what to try.

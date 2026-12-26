@@ -196,6 +196,42 @@ public sealed class RepositoryTests
     }
 
     [Theory]
+    [InlineData("T | where TimeGenerated > ago(14d)", "14 days")]
+    [InlineData("T | where TimeGenerated >= ago(25h)", "25 hours")]
+    [InlineData("let start = 7d;\nlet end = 1d;\nT | where TimeGenerated between(ago(start)..ago(end))", "7 days")]
+    [InlineData("let start = ago(3d);\nT | where TimeGenerated > start", "3 days")]
+    [InlineData("T | make-series N = count() on TimeGenerated from ago(10d) to now() step 1d", "10 days")]
+    [InlineData("T | where TimeGenerated > ago(1d)", null)]
+    [InlineData("T | where TimeGenerated > ago(1h)", null)]
+    [InlineData("T | where TimeGenerated > ago(1443m)", null)]
+    [InlineData("T | where TimeGenerated > ago(1d) and AccountCreated > ago(90d)", null)]
+    [InlineData("T | extend IsNew = FirstSeen > ago(7d)", null)]
+    [InlineData("T | where Name has 'TimeGenerated > ago(14d)' // TimeGenerated > ago(30d)", null)]
+    public void Rule_that_reads_less_than_its_query_needs_is_a_warning(string query, string? needs)
+    {
+        // Each of these reads one day.
+        var rule = Make.Scheduled(query: query).With("queryPeriod", "P1D");
+        var expected = needs is null ? [] : new[] { $"The query looks back {needs}, but the rule only gives it the last 24 hours. Raise 'queryPeriod', up to 14 days, or shorten the query." };
+
+        var findings = RuleValidator.Validate(Make.Live(rule).Document);
+        Assert.DoesNotContain(findings, f => f.IsError);
+        Assert.Equal(expected, findings.Select(f => f.Message));
+        Assert.Equal(needs is not null, RuleHealth.Check([new AlertRule(rule)]).Any(i => i.Issue == "Lookback too short"));
+    }
+
+    [Theory]
+    [InlineData("PT1H", "DeviceEvents | where Timestamp > ago(7d)", "The query looks back 7 days, but at this frequency Defender only gives it the last 4 hours.")]
+    [InlineData("P1D", "DeviceEvents | where Timestamp > ago(7d)", null)]
+    [InlineData("PT1H", "SigninLogs | where TimeGenerated > ago(7d)", null)]
+    [InlineData("PT0S", "DeviceEvents | where Timestamp > ago(7d)", null)]
+    public void Detection_that_reads_less_than_its_query_needs_is_a_warning(string frequency, string query, string? message)
+    {
+        var rule = Make.Detection().With("schedule", new JsonObject { ["frequency"] = frequency }).With("queryCondition", new JsonObject { ["queryText"] = query });
+        var findings = RuleValidator.Validate(Make.Live(rule).Document).Select(f => f.Message).ToList();
+        Assert.Equal(message is null ? 0 : 1, findings.Count(f => f.StartsWith(message ?? "The query looks back", StringComparison.Ordinal)));
+    }
+
+    [Theory]
     [InlineData(50, 5, null)]
     [InlineData(51, 0, "The files turn on 51 NRT rules, and Sentinel runs 50 in a workspace")]
     public void Too_many_active_rules_are_a_warning(int on, int off, string? message)

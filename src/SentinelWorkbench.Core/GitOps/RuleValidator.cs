@@ -188,6 +188,10 @@ public static partial class RuleValidator
         }
 
         SentinelColumns(c, analysis);
+        if (kind == RuleKinds.Scheduled && c.Rule.Query is { } text && Durations.TryParseIso(c.Body.Str("queryPeriod"), out var period) && KqlLookback.BeyondRule(text, period) is { } back)
+        {
+            c.Warn("queryPeriod", $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(period)}. Raise 'queryPeriod', up to 14 days, or shorten the query.");
+        }
     }
 
     /// <summary>
@@ -433,7 +437,7 @@ public static partial class RuleValidator
         var analysis = Query(c);
         if (frequency is { } value && analysis is not null)
         {
-            DefenderFrequency(c, value, analysis);
+            DefenderFrequency(c, value, analysis, c.Rule.Query!);
         }
 
         const string MappingPath = "detectionAction/alertTemplate/entityMappings";
@@ -636,7 +640,21 @@ public static partial class RuleValidator
         }
     }
 
-    private static void DefenderFrequency(Context c, TimeSpan frequency, KqlAnalysis analysis)
+    /// <summary>
+    /// What Defender reads of its own tables, which is fixed for each frequency. Null when it is not known: for Sentinel's
+    /// tables it can be set, but not through Graph v1.0. From https://learn.microsoft.com/defender-xdr/custom-detection-rules.
+    /// </summary>
+    public static TimeSpan? DefenderLookback(TimeSpan frequency, KqlAnalysis analysis) =>
+        !analysis.Words.Overlaps(KqlTables.Defender) ? null : frequency.TotalHours switch
+        {
+            1 => TimeSpan.FromHours(4),
+            3 => TimeSpan.FromHours(12),
+            12 => TimeSpan.FromHours(48),
+            24 => TimeSpan.FromDays(30),
+            _ => null,
+        };
+
+    private static void DefenderFrequency(Context c, TimeSpan frequency, KqlAnalysis analysis, string query)
     {
         const string Path = "schedule/frequency";
         if (frequency == TimeSpan.Zero)
@@ -647,6 +665,11 @@ public static partial class RuleValidator
             }
 
             return;
+        }
+
+        if (DefenderLookback(frequency, analysis) is { } covered && KqlLookback.BeyondRule(query, covered) is { } back)
+        {
+            c.Warn(Path, $"The query looks back {KqlLookback.Describe(back)}, but at this frequency Defender only gives it the last {KqlLookback.Describe(covered)}. Run it less often, or shorten the query.");
         }
 
         if (frequency < TimeSpan.FromMinutes(5) || frequency > TimeSpan.FromDays(14))

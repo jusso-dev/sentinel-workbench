@@ -1,4 +1,5 @@
 using SentinelWorkbench.Common;
+using SentinelWorkbench.Kql;
 
 namespace SentinelWorkbench.Sentinel;
 
@@ -61,6 +62,11 @@ public static class RuleHealth
         if (Durations.TryParseIso(properties.Str("queryFrequency"), out var frequency) && Durations.TryParseIso(properties.Str("queryPeriod"), out var period) && period < frequency)
         {
             add(HealthLevel.Warning, "Coverage gap", $"It runs every {properties.Str("queryFrequency")} but only looks back {properties.Str("queryPeriod")}, so some events are never checked.");
+        }
+
+        if (rule.Query is { } query && Durations.TryParseIso(properties.Str("queryPeriod"), out var covered) && KqlLookback.BeyondRule(query, covered) is { } back)
+        {
+            add(HealthLevel.Warning, "Lookback too short", $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(covered)}. A comparison with older events cannot work.");
         }
 
         if (properties.Bool("incidentConfiguration", "createIncident") == false)
