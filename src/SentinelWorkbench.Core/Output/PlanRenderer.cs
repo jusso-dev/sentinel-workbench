@@ -1,10 +1,11 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using SentinelWorkbench.GitOps;
 
 namespace SentinelWorkbench.Output;
 
-public static class PlanRenderer
+public static partial class PlanRenderer
 {
     /// <summary>Lets the pipelines find and update their earlier comment instead of adding a new one each run.</summary>
     public const string Marker = "<!-- sentinel-workbench-plan -->";
@@ -236,15 +237,11 @@ public static class PlanRenderer
     private static string Escape(string text)
     {
         var output = new StringBuilder();
-        foreach (var c in Output.Text.Printable(text))
+        foreach (var c in Unlinked(text))
         {
-            if (c == '@')
+            if (c is '<' or '>' or '&')
             {
-                output.Append("@\u200B");
-            }
-            else if (c is '<' or '>' or '&')
-            {
-                output.Append(Html(c.ToString()));
+                output.Append(System.Net.WebUtility.HtmlEncode(c.ToString()));
             }
             else
             {
@@ -260,5 +257,14 @@ public static class PlanRenderer
         return output.ToString();
     }
 
-    private static string Html(string text) => System.Net.WebUtility.HtmlEncode(Output.Text.Printable(text)).Replace("@", "@\u200B");
+    private static string Html(string text) => System.Net.WebUtility.HtmlEncode(Unlinked(text));
+
+    /// <summary>
+    /// GitHub turns bare web addresses, email addresses and mentions into links by itself. A zero-width space stops that and
+    /// leaves the text looking the same.
+    /// </summary>
+    private static string Unlinked(string text) => LinkStart().Replace(Output.Text.Printable(text), "$&\u200B");
+
+    [GeneratedRegex(@":(?=//)|\bwww(?=\.)|@", RegexOptions.IgnoreCase)]
+    private static partial Regex LinkStart();
 }

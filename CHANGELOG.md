@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.5.3
+
+- A web or email address in a rule's name or settings no longer becomes a link in the plan comment on a pull request. GitHub makes such text clickable by itself, so a rule name could put a link to any site in a comment from your own pipeline.
+
 ## 0.5.2
 
 - The warning about a lookback that is too short, on the Rules page and in `rules health` and `gitops validate`, is now only given when the query counts or compares events over time. A rule that looks at each event by itself loses nothing, and was reported by mistake.

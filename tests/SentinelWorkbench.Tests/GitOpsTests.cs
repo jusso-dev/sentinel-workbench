@@ -579,6 +579,22 @@ public sealed class PlannerTests
         Assert.Contains("+ SigninLogs", markdown);
     }
 
+    [Theory]
+    [InlineData("Sign in at https://evil.example/login", "Sign in at https:\u200B//evil.example/login")]
+    [InlineData("See WWW.evil.example", "See WWW\u200B.evil.example")]
+    [InlineData("Ask a@evil.example", "Ask a@\u200Bevil.example")]
+    [InlineData("Ratio 3:1, awww. fine", "Ratio 3:1, awww. fine")]
+    public void Name_cannot_become_a_link_in_the_comment(string name, string shown)
+    {
+        var plan = Planner.Build([], new LiveRules([Make.Live(Make.Scheduled(name: name))], []), null);
+
+        // Once in the table and once as the heading of the details.
+        var markdown = PlanRenderer.Markdown(plan);
+        Assert.Equal(2, markdown.Split(shown).Length - 1);
+        Assert.Equal(name == shown ? 2 : 0, markdown.Split(name).Length - 1);
+        Assert.Contains(name, PlanRenderer.Text(plan));
+    }
+
     [Fact]
     public void Markdown_stays_under_the_comment_limit()
     {
