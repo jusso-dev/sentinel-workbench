@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
-    <img src="docs/images/banner-light.svg" alt="Sentinel Workbench: detections and incidents, outside the portal" width="100%">
-  </picture>
+  <img src="docs/images/banner.webp" alt="Sentinel Workbench. Keep watch. Skip the portal. A fierce sulphur-crested cockatoo on lookout, crest raised, watching an alert on a radar." width="100%">
 </p>
 
 <p align="center">
@@ -390,6 +387,10 @@ There are two dependencies outside .NET itself: `System.CommandLine` from Micros
 ## Contributing and security
 
 See the [contributing guide](CONTRIBUTING.md) to report a bug or send a change. Report security problems privately, as described in the [security policy](SECURITY.md).
+
+## Why a cockatoo
+
+A flock of sulphur-crested cockatoos posts a lookout while the rest feed, and it raises its crest when something is wrong. "Cockatoo" is also old Australian slang for someone who keeps watch.
 
 ## Licence
 

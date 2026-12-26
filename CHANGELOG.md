@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.2.3
+
+- New logo and banner: a sulphur-crested cockatoo on lookout. The web page and its browser tab use the new icon.
+
 ## 0.2.2
 
 - Listing incidents or alerts with no owner is much faster, and no longer fails in a busy tenant. It checks the newest 2,000 and says so if there are more.
