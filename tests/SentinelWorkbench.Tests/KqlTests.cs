@@ -43,12 +43,35 @@ public sealed class KqlTests
     [InlineData("T | count", "Count", true)]
     [InlineData("T | project A, B, C | project-away B | project-rename Z = C", "A,Z", true)]
     [InlineData("let q = U | project X; T | project A | where A > 1 | sort by A desc", "A", true)]
-    [InlineData("T | summarize count() by A", "A,count", false)]
+    [InlineData("T | summarize count() by A", "A,count,count_", false)]
+    [InlineData("T | summarize hint.strategy=shuffle N = count() by A", "A,N", true)]
+    [InlineData("T | summarize hint.shufflekey = A hint.num_partitions = 5 N = count() by A", "A,N", true)]
+    [InlineData("T | project [\"Data Source\"] = Host, ['Event ID'], A | project-away A", "Data Source,Event ID", true)]
+    [InlineData("T | project A = Tags[\"x\"], B = Rows[0]['y']", "A,B", true)]
     public void Final_columns_are_worked_out(string query, string names, bool exact)
     {
         var columns = KqlAnalysis.Run(query).Columns!;
         Assert.Equal(names, string.Join(',', columns.Names.Order(StringComparer.Ordinal)));
         Assert.Equal(exact, columns.IsExact);
+    }
+
+    /// <summary>The names come from the examples in Microsoft's summarize reference.</summary>
+    [Theory]
+    [InlineData("summarize count()", "count_")]
+    [InlineData("summarize count(x)", "count_x")]
+    [InlineData("summarize countif(x > 0)", "countif_")]
+    [InlineData("summarize dcountif(x, x > 0)", "dcountif_x")]
+    [InlineData("summarize make_set(x, 100)", "set_x")]
+    [InlineData("summarize make_list(x)", "list_x")]
+    [InlineData("summarize percentile(x, 55)", "percentile_x_55")]
+    [InlineData("summarize max(x)", "max_x")]
+    [InlineData("summarize N = count() by tostring(Attachments.name)", "Attachments_name")]
+    [InlineData("project Location['city']", "Location_city")]
+    public void Default_column_names_match_kusto(string stage, string name)
+    {
+        var columns = KqlAnalysis.Run("T | " + stage).Columns!;
+        Assert.Contains(name, columns.Names);
+        Assert.False(columns.IsExact);
     }
 
     [Theory]

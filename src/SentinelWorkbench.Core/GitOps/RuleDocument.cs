@@ -52,6 +52,7 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
     private static JsonObject Clean(JsonObject properties, AlertRule rule)
     {
         properties["displayName"] = rule.CleanDisplayName;
+        EntityTypes.NormaliseCase(properties);
         return RemoveEmpty(properties);
     }
 

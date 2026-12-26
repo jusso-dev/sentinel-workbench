@@ -1,3 +1,6 @@
+using System.Text.Json.Nodes;
+using SentinelWorkbench.Common;
+
 namespace SentinelWorkbench.GitOps;
 
 /// <summary>Entity types from the Sentinel entities reference and the Graph v1.0 entity mapping resources.</summary>
@@ -5,7 +8,7 @@ public static class EntityTypes
 {
     public static readonly IReadOnlyDictionary<string, string[]> Sentinel = new Dictionary<string, string[]>
     {
-        ["Account"] = ["FullName", "Name", "NTDomain", "DnsDomain", "UPNSuffix", "Sid", "AadTenantId", "AadUserId", "PUID", "IsDomainJoined", "DisplayName", "ObjectGuid"],
+        ["Account"] = ["FullName", "Name", "NTDomain", "DnsDomain", "UPNSuffix", "Sid", "AadTenantId", "AadUserId", "PUID", "IsDomainJoined", "DisplayName", "ObjectGuid", "CloudAppAccountId"],
         ["Host"] = ["DnsDomain", "NTDomain", "HostName", "FullName", "NetBiosName", "AzureID", "OMSAgentID", "OSFamily", "OSVersion", "IsDomainJoined"],
         ["IP"] = ["Address", "AddressScope"],
         ["Malware"] = ["Name", "Category"],
@@ -34,6 +37,18 @@ public static class EntityTypes
         ["SubmissionMail"] =
             ["NetworkMessageId", "Timestamp", "Recipient", "Sender", "SenderIp", "Subject", "ReportType", "SubmissionId", "SubmissionDate", "Submitter"],
     };
+
+    /// <summary>Microsoft's own rules and documentation write both Url and URL, so letter case is not treated as a difference.</summary>
+    public static void NormaliseCase(JsonObject sentinelBody)
+    {
+        foreach (var mapping in (sentinelBody.Arr("entityMappings") ?? []).OfType<JsonObject>())
+        {
+            if (mapping.Str("entityType") is { } type && Sentinel.Keys.FirstOrDefault(k => k.Equals(type, StringComparison.OrdinalIgnoreCase)) is { } known)
+            {
+                mapping["entityType"] = known;
+            }
+        }
+    }
 
     /// <summary>An empty list means the group is known but its columns are not checked.</summary>
     public static readonly IReadOnlyDictionary<string, string[]> Defender = new Dictionary<string, string[]>

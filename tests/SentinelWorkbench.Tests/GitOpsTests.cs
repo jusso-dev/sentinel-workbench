@@ -197,7 +197,7 @@ public sealed class RepositoryTests
         Assert.Empty(Check(Map("IP", "Address", "IPAddress"), Query));
         Assert.Contains("does not return column 'SourceIP'", Assert.Single(Check(Map("IP", "Address", "SourceIP"), Query)).Message);
         Assert.Contains("not an identifier for IP", Assert.Single(Check(Map("IP", "Name", "IPAddress"), Query)).Message);
-        Assert.Contains("Unknown entity type", Assert.Single(Check(Map("Ip", "Address", "IPAddress"), Query)).Message);
+        Assert.Contains("Unknown entity type", Assert.Single(Check(Map("IPv4", "Address", "IPAddress"), Query)).Message);
 
         // The columns of a bare table are only known to the service, so nothing is claimed about them.
         Assert.Empty(Check(Map("IP", "Address", "SourceIP"), "SigninLogs | where x"));
@@ -225,6 +225,24 @@ public sealed class RepositoryTests
 
 public sealed class PlannerTests
 {
+    [Fact]
+    public void Entity_type_spelling_is_accepted_and_is_not_drift()
+    {
+        static JsonObject Rule(string type) => Make.Scheduled(query: "T | project Link, Id").With("entityMappings", JsonNode.Parse($$"""
+            [{"entityType":"{{type}}","fieldMappings":[{"identifier":"Url","columnName":"Link"}]},
+             {"entityType":"Account","fieldMappings":[{"identifier":"CloudAppAccountId","columnName":"Id"}]}]
+            """));
+        using var repo = new TempRepo();
+        repo.WriteRule(Rule("URL"));
+        repo.Write("detections/sentinel/rule-1.yaml", repo.Read("detections/sentinel/rule-1.yaml").Replace("entityType: URL", "entityType: Url"));
+        var git = RuleRepository.Load(repo.Config);
+
+        Assert.Empty(RuleValidator.Validate(git));
+        Assert.Contains("entityType: Url", repo.Read("detections/sentinel/rule-1.yaml"));
+        Assert.All(new[] { "URL", "Url" }, live => Assert.False(Planner.Build(git.Rules, new LiveRules([Make.Live(Rule(live))], []), null).HasChanges));
+        Assert.Equal("URL", git.Rules[0].ToPayload()["entityMappings"]![0].Str("entityType"));
+    }
+
     private static readonly RuleDocument Original = Make.Live(Make.Scheduled()).Document;
     private static readonly RuleDocument Edited = Make.Live(Make.Scheduled().With("severity", "High")).Document;
 

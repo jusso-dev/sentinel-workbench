@@ -138,7 +138,7 @@ internal static class ColumnInference
 
     public static KqlColumns? Infer(List<KqlToken> tokens)
     {
-        var statement = Split(tokens, ";").LastOrDefault(s => s.Count > 0);
+        var statement = Split(JoinQuotedNames(tokens), ";").LastOrDefault(s => s.Count > 0);
         if (statement is null)
         {
             return null;
@@ -153,7 +153,7 @@ internal static class ColumnInference
                 return null;
             }
 
-            var arguments = stage[1..];
+            var arguments = SkipHints(stage[1..]);
             switch (stage[0].Text)
             {
                 case var op when Unchanged.Contains(op):
@@ -264,6 +264,7 @@ internal static class ColumnInference
             else
             {
                 exact = false;
+                names.Add(DefaultName(item, aggregates));
                 foreach (var token in item.Where(t => t.Kind == KqlTokenKind.Word))
                 {
                     names.Add(token.Text);
@@ -273,6 +274,81 @@ internal static class ColumnInference
 
         return exact;
     }
+
+    /// <summary>
+    /// The name Kusto gives an expression that has none, such as count_, set_IPAddress or Location_city. See the
+    /// default names in https://learn.microsoft.com/kusto/query/summarize-operator.
+    /// </summary>
+    private static string DefaultName(List<KqlToken> item, bool aggregate)
+    {
+        var function = item.Count > 2 && item[0].Kind == KqlTokenKind.Word && item[1].Is("(") ? item[0].Text : null;
+        var start = function is null ? 0 : 2;
+        var path = new List<string>();
+        var end = start;
+        for (; end < item.Count && (item[end].Kind != KqlTokenKind.Symbol || item[end].Text is "." or "[" or "]"); end++)
+        {
+            if (item[end].Kind != KqlTokenKind.Symbol)
+            {
+                path.Add(Unquote(item[end]));
+            }
+        }
+
+        var column = string.Join('_', path);
+        if (function is null || !aggregate)
+        {
+            return column;
+        }
+
+        return function switch
+        {
+            "countif" => "countif_",
+            "make_set" or "make_set_if" => "set_" + column,
+            "make_list" or "make_list_if" => "list_" + column,
+            "make_bag" or "make_bag_if" => "bag_" + column,
+            "buildschema" => "schema_" + column,
+            "percentile" when end + 1 < item.Count && item[end].Is(",") => $"percentile_{column}_{item[end + 1].Text}",
+            _ => $"{function}_{column}",
+        };
+    }
+
+    /// <summary>Drops "hint.strategy=shuffle" and similar, which come before the first column.</summary>
+    private static List<KqlToken> SkipHints(List<KqlToken> arguments)
+    {
+        while (arguments.Count >= 5 && arguments[0].Is("hint") && arguments[1].Is(".") && arguments[3].Is("="))
+        {
+            arguments = arguments[5..];
+        }
+
+        return arguments;
+    }
+
+    /// <summary>Turns ["My column"] into one word. A bracket straight after a value, as in Tags["x"], is an index instead.</summary>
+    private static List<KqlToken> JoinQuotedNames(List<KqlToken> tokens)
+    {
+        var result = new List<KqlToken>(tokens.Count);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (token.Is("[") && i + 2 < tokens.Count && tokens[i + 1].Kind == KqlTokenKind.String && tokens[i + 2].Is("]") && !IsIndex(i))
+            {
+                result.Add(token with { Kind = KqlTokenKind.Word, Text = Unquote(tokens[i + 1]) });
+                i += 2;
+            }
+            else
+            {
+                result.Add(token);
+            }
+        }
+
+        return result;
+
+        bool IsIndex(int bracket) => bracket > 0 && tokens[bracket - 1] is var before
+            && (before.Kind == KqlTokenKind.Word || before.Text is ")" or "]")
+            && before.Line == tokens[bracket].Line && before.Column + before.Text.Length == tokens[bracket].Column;
+    }
+
+    private static string Unquote(KqlToken token) =>
+        token.Kind == KqlTokenKind.String && token.Text.Length > 1 && token.Text[0] is '"' or '\'' ? token.Text[1..^1] : token.Text;
 
     private static int TopLevelAssignment(List<KqlToken> item)
     {
