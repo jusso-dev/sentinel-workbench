@@ -17,7 +17,7 @@ public sealed class ConnectionTests
     {
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         var root = new Uri(url);
-        var api = new ApiClient(http, new FakeTokens(), new Endpoints(root, root, root, root));
+        var api = new ApiClient(http, new FakeTokens(), new Endpoints(root, root, root, root), (_, _) => Task.CompletedTask);
         return await Assert.ThrowsAsync<WorkbenchException>(() => api.SendAsync(Operations.ReadAlertRules, HttpMethod.Get, "/", null, default));
     }
 
@@ -78,18 +78,22 @@ public sealed class ConnectionTests
     }
 
     [Theory]
-    [InlineData(429, "limiting how many requests")]
-    [InlineData(403, "refused the connection (HTTP 403)")]
-    public async Task Proxy_failure_never_shows_the_proxy_password(int status, string expected)
+    [InlineData(429, "limiting how many requests", ConnectionRetry.MaxAttempts)]
+    [InlineData(403, "refused the connection (HTTP 403)", 1)]
+    public async Task Proxy_failure_never_shows_the_proxy_password(int status, string expected, int attempts)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
+        var calls = 0;
         var server = Task.Run(async () =>
         {
-            using var client = await listener.AcceptTcpClientAsync();
-            var stream = client.GetStream();
-            await stream.ReadAtLeastAsync(new byte[4096], 1, throwOnEndOfStream: false);
-            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+            for (; calls < attempts; calls++)
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                var stream = client.GetStream();
+                await stream.ReadAtLeastAsync(new byte[4096], 1, throwOnEndOfStream: false);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+            }
         });
         var proxy = new Uri($"http://alex:s3cret@127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
 
@@ -98,6 +102,56 @@ public sealed class ConnectionTests
 
         Assert.Contains(expected, error.Message);
         Assert.DoesNotContain("s3cret", error.Message + error.Fix);
+    }
+
+    private static async Task<(int Sent, Exception? Error, List<double> Waits)> TryAsync(HttpMethod method, HttpRequestError fault, int failures, Exception? inner = null)
+    {
+        var (sent, waits) = (0, new List<double>());
+        var http = new FakeHttp(_ => ++sent <= failures ? throw new HttpRequestException(fault, "fault", inner) : Make.Json("{}"));
+        var api = new ApiClient(new HttpClient(http), new FakeTokens(), Endpoints.Public, (wait, _) =>
+        {
+            waits.Add(wait.TotalSeconds);
+            return Task.CompletedTask;
+        });
+        var error = await Record.ExceptionAsync(() => api.SendAsync(Operations.WriteDetections, method, "/v1.0/x", method == HttpMethod.Get ? null : new JsonObject(), default));
+        return (sent, error, waits);
+    }
+
+    [Theory]
+    [InlineData("GET", HttpRequestError.ConnectionError)]
+    [InlineData("POST", HttpRequestError.ConnectionError)]
+    [InlineData("PATCH", HttpRequestError.NameResolutionError)]
+    [InlineData("PUT", HttpRequestError.SecureConnectionError)]
+    [InlineData("GET", HttpRequestError.ResponseEnded)]
+    public async Task Short_faults_are_ridden_out(string method, HttpRequestError fault)
+    {
+        var (sent, error, waits) = await TryAsync(new(method), fault, failures: 2);
+        Assert.Equal((3, null), (sent, error));
+        Assert.Equal([0.5, 2], waits);
+    }
+
+    /// <summary>The server may have acted already, so repeating could create a second comment or undo a newer change.</summary>
+    [Theory]
+    [InlineData("POST", HttpRequestError.ResponseEnded)]
+    [InlineData("PATCH", HttpRequestError.HttpProtocolError)]
+    [InlineData("PUT", HttpRequestError.ResponseEnded)]
+    [InlineData("DELETE", HttpRequestError.Unknown)]
+    public async Task Write_that_may_have_arrived_is_never_repeated(string method, HttpRequestError fault)
+    {
+        var (sent, error, _) = await TryAsync(new(method), fault, failures: 1, new IOException("reset"));
+        Assert.Equal(1, sent);
+        Assert.IsType<WorkbenchException>(error);
+    }
+
+    [Fact]
+    public async Task Lasting_faults_still_end_in_a_clear_error()
+    {
+        var (sent, error, _) = await TryAsync(HttpMethod.Get, HttpRequestError.NameResolutionError, failures: 99);
+        Assert.Equal(ConnectionRetry.MaxAttempts, sent);
+        Assert.Contains("a host name could not be found", error!.Message);
+
+        (sent, _, _) = await TryAsync(HttpMethod.Get, HttpRequestError.SecureConnectionError, failures: 99, new CertificateRejectedException("untrusted", "fix"));
+        Assert.Equal(1, sent);
     }
 
     /// <summary>Returns the address as it was given, as .NET does for HTTPS_PROXY.</summary>

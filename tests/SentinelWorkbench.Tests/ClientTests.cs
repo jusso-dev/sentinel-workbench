@@ -56,6 +56,28 @@ public sealed class SentinelClientTests
         Assert.Equal("\"v1\"", (string)request.Json["etag"]!);
     }
 
+    [Theory]
+    [InlineData("High", true)]
+    [InlineData("Low", false)]
+    public async Task Save_whose_answer_was_lost_is_not_blamed_on_someone_else(string live, bool saved)
+    {
+        // The first attempt is saved but its answer is lost at a gateway. The repeat then meets the version it just made.
+        var writes = 0;
+        var http = new FakeHttp(r => r.Method == HttpMethod.Get ? Make.Json(Make.Scheduled().With("severity", live).ToText())
+            : ++writes == 1 ? Make.Error(HttpStatusCode.BadGateway) : Make.Error(HttpStatusCode.Conflict, "Conflict", "Newer instance of rule exists for this workspace."));
+        var client = new SentinelClient(Make.Api(http), Make.Workspace);
+        Task<AlertRule> Save() => client.PutAsync("rule-1", "Scheduled", Make.Scheduled().With("severity", "High").Obj("properties")!, "\"v1\"", default);
+
+        if (saved)
+        {
+            Assert.Equal("High", (await Save()).Severity);
+        }
+        else
+        {
+            Assert.Contains("was changed in the tenant", (await Assert.ThrowsAsync<RuleChangedException>(Save)).Message);
+        }
+    }
+
     [Fact]
     public async Task Fusion_writes_leave_out_what_microsoft_manages()
     {

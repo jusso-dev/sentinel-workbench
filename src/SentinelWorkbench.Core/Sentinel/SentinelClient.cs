@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.Config;
+using SentinelWorkbench.GitOps;
 using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Sentinel;
@@ -88,7 +89,12 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
         catch (ApiException ex) when (etag is not null
             && (ex.Status == HttpStatusCode.PreconditionFailed || (ex.Status == HttpStatusCode.Conflict && ex.ApiMessage.Contains("Newer instance", StringComparison.OrdinalIgnoreCase))))
         {
-            throw new RuleChangedException(properties.Str("displayName") ?? id, ex);
+            // If an answer was lost, the write is repeated and Azure compares it with our own first attempt. When the rule
+            // already is what was asked for, there is no conflict to report.
+            var live = await GetAsync(id, cancellationToken);
+            var wanted = new AlertRule(new JsonObject { ["name"] = id, ["kind"] = kind, ["properties"] = properties.DeepClone() });
+            return RuleCanonical.AreEqual(RuleDocument.From(live), RuleDocument.From(wanted)) ? live
+                : throw new RuleChangedException(properties.Str("displayName") ?? id, ex);
         }
     }
 

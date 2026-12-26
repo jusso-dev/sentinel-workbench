@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.2.1
+
+- A dropped connection, a short DNS failure or a proxy that limits requests no longer fails a command or a deployment. The request is tried up to three times, but only when it is certain that repeating it is safe.
+- Saving a Sentinel rule no longer reports that someone else changed it when the only change was your own save, whose answer was lost.
+
 ## 0.2.0
 
 **Detection library**

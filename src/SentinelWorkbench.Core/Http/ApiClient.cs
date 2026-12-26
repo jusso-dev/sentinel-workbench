@@ -44,24 +44,10 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
         for (var attempt = 1; ; attempt++)
         {
             var token = await tokens.GetTokenAsync(operation.Resource, cancellationToken);
-            using var request = new HttpRequestMessage(method, url);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            if (operation.Resource == ApiResource.Graph)
-            {
-                // Without this, newer enum members such as awaitingAction come back as unknownFutureValue.
-                request.Headers.TryAddWithoutValidation("Prefer", "include-unknown-enum-members");
-            }
-
-            if (content is not null)
-            {
-                request.Content = new StringContent(content, Encoding.UTF8, "application/json");
-            }
-
             HttpResponseMessage response;
             try
             {
-                response = await http.SendAsync(request, cancellationToken);
+                response = await ConnectionRetry.SendAsync(() => SendOnceAsync(operation.Resource, method, url, content, token, cancellationToken), method == HttpMethod.Get, _delay, cancellationToken);
             }
             catch (HttpRequestException ex)
             {
@@ -90,6 +76,25 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
                 return string.IsNullOrWhiteSpace(text) ? [] : JsonNodes.ParseObject(text, $"The response from {url.Host}");
             }
         }
+    }
+
+    private async Task<HttpResponseMessage> SendOnceAsync(ApiResource resource, HttpMethod method, Uri url, string? content, AccessToken token, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (resource == ApiResource.Graph)
+        {
+            // Without this, newer enum members such as awaitingAction come back as unknownFutureValue.
+            request.Headers.TryAddWithoutValidation("Prefer", "include-unknown-enum-members");
+        }
+
+        if (content is not null)
+        {
+            request.Content = new StringContent(content, Encoding.UTF8, "application/json");
+        }
+
+        return await http.SendAsync(request, cancellationToken);
     }
 
     /// <summary>Follows nextLink (ARM) and @odata.nextLink (Graph), and refuses to leave the original host.</summary>

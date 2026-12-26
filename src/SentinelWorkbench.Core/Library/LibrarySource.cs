@@ -47,7 +47,7 @@ public static partial class LibrarySource
         using var archive = new MemoryStream();
         try
         {
-            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var response = await ConnectionRetry.SendAsync(() => http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken), onlyReads: true, Task.Delay, cancellationToken);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
                 throw new WorkbenchException($"{Repository} has no branch, tag or commit called '{reference}'.");

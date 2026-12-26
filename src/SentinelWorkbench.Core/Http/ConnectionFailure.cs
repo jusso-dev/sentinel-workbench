@@ -57,18 +57,14 @@ public static partial class ConnectionFailure
 
     public static (string Reason, string Fix) Explain(HttpRequestException error)
     {
-        for (Exception? inner = error; inner is not null; inner = inner.InnerException)
+        if (Rejected(error) is { } rejected)
         {
-            if (inner is CertificateRejectedException rejected)
-            {
-                return (rejected.Message, rejected.Fix);
-            }
+            return (rejected.Message, rejected.Fix);
         }
 
         if (error.HttpRequestError == HttpRequestError.ProxyTunnelError)
         {
-            var status = error.StatusCode is { } code ? (int)code
-                : ProxyStatus().Match(error.Message) is { Success: true } match ? int.Parse(match.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture) : (int?)null;
+            var status = ProxyStatus(error);
             return status switch
             {
                 407 => ("your proxy needs a valid user name and password (HTTP 407)", "Check the credentials in HTTPS_PROXY or your system proxy settings."),
@@ -83,6 +79,27 @@ public static partial class ConnectionFailure
             : (WithoutCredentials(error.HttpRequestError == HttpRequestError.SecureConnectionError && error.InnerException is { } cause ? cause.Message : error.Message).TrimEnd('.'), CheckNetwork);
     }
 
+    public static bool IsRejectedCertificate(HttpRequestException error) => Rejected(error) is not null;
+
+    /// <summary>The status a proxy answered with when it refused to open a connection, or null.</summary>
+    public static int? ProxyStatus(HttpRequestException error) =>
+        error.HttpRequestError != HttpRequestError.ProxyTunnelError ? null
+        : error.StatusCode is { } code ? (int)code
+        : LastStatus().Match(error.Message) is { Success: true } match ? int.Parse(match.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture) : null;
+
+    private static CertificateRejectedException? Rejected(Exception error)
+    {
+        for (Exception? inner = error; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is CertificateRejectedException rejected)
+            {
+                return rejected;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Removes "user:password@" from any address in the text.</summary>
     public static string WithoutCredentials(string text) => UserInfo().Replace(text, "://");
 
@@ -90,5 +107,5 @@ public static partial class ConnectionFailure
     private static partial Regex UserInfo();
 
     [GeneratedRegex(@"\b([1-5][0-9]{2})\b(?!.*\b[1-5][0-9]{2}\b)", RegexOptions.Singleline)]
-    private static partial Regex ProxyStatus();
+    private static partial Regex LastStatus();
 }

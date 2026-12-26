@@ -20,7 +20,9 @@ public sealed class EntraTokenClient(HttpClient http, Endpoints endpoints, strin
     {
         try
         {
-            using var response = await http.PostAsync(Url(path), new FormUrlEncodedContent(form), cancellationToken);
+            // A sign-in code works once, so a request that may have arrived is not sent again.
+            using var response = await ConnectionRetry.SendAsync(() => http.PostAsync(Url(path), new FormUrlEncodedContent(form), cancellationToken), onlyReads: false,
+                (wait, token) => Task.Delay(wait, time, token), cancellationToken);
             var body = JsonNodes.ParseObject(await response.Content.ReadAsStringAsync(cancellationToken), "The Entra ID response");
             return (body, response.IsSuccessStatusCode);
         }
