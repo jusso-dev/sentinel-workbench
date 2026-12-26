@@ -200,7 +200,7 @@ The tool uses `HTTPS_PROXY` and `NO_PROXY`. It removes proxy user names and pass
 sentinel-workbench serve --open
 ```
 
-![The rules page, with Sentinel and Defender rules in one table and AUTO DISABLED rules called out at the top](docs/images/rules.png)
+![The rules page, with Sentinel and Defender rules in one table and auto disabled rules called out at the top](docs/images/rules.png)
 
 | Page | What it does |
 | --- | --- |

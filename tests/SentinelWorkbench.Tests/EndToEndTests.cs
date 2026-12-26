@@ -330,6 +330,16 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, "/api/incidents")).Status);
     }
 
+    [Theory]
+    [InlineData("sentinel/73e01a99-5cd7-4139-a149-9f2736ff2ab5", "password-spray-against-entra-id-accounts.kql")]
+    [InlineData("defender/office-encoded-powershell", "encoded-powershell-launched-by-office.kql")]
+    public async Task Rule_settings_name_the_query_file_and_do_not_repeat_the_query(string rule, string file)
+    {
+        var body = (await Send(HttpMethod.Get, "/api/rules/" + rule)).Body;
+        Assert.Contains("queryFile: " + file, body.Str("yaml"));
+        Assert.DoesNotContain(body.Str("query")!.Split('\n')[^1], body.Str("yaml"));
+    }
+
     [Fact]
     public async Task Query_edits_are_checked_saved_and_protected_from_overwrites()
     {

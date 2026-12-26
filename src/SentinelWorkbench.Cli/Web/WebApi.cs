@@ -231,7 +231,8 @@ internal static class WebApi
 
     private static JsonObject Detail(JsonObject row, RuleDocument document)
     {
-        row["yaml"] = document.ToYaml(null);
+        // As "gitops pull" would write it. The query is already in the response, so the YAML only names its file.
+        row["yaml"] = document.ToYaml(document.Query is null ? null : RuleRepository.Slug(document.DisplayName) + ".kql");
         row["description"] = document.Body.Str("description");
         return row;
     }

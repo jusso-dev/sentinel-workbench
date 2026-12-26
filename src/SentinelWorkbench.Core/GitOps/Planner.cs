@@ -84,7 +84,7 @@ public static class Planner
             items.Add(Item(known ? ChangeKind.Deleted : ChangeKind.Unmanaged, leftover.Document, leftover) with
             {
                 File = previous?.File,
-                Note = known ? "Removed from Git. Deleted from the tenant only with --prune." : "Not in Git. Run 'gitops pull' to add it.",
+                Note = known ? "Stays in the tenant unless you run 'gitops apply --prune'." : "Not in Git. Run 'gitops pull' to add it.",
             });
         }
 
