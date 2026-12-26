@@ -39,7 +39,14 @@ internal static class IncidentCommands
                 parse.GetValue(severity), parse.GetValue(status), parse.GetValue(owner),
                 parse.GetValue(since) is { } period ? Durations.ParseFlexible(period) : null, parse.GetValue(limit));
             var client = context.Open(parse).Incidents;
-            var items = await (alerts ? client.ListAlertsAsync(filter, cancellationToken) : client.ListAsync(filter, cancellationToken));
+            var noun = alerts ? "alerts" : "incidents";
+            var list = await (alerts ? client.ListAlertsAsync(filter, cancellationToken) : client.ListAsync(filter, cancellationToken));
+            var items = list.Items;
+            if (list.Warning(noun) is { } warning)
+            {
+                context.Host.Error.WriteLine($"warning: {warning}");
+            }
+
             if (parse.GetValue(format) == "json")
             {
                 context.WriteJson(CommandContext.ToArray(items));
@@ -51,7 +58,7 @@ internal static class IncidentCommands
                 i.Str("id"), i.Str("severity"), i.Str("status"), i.Date("createdDateTime")?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
                 i.Str("assignedTo") ?? "", i.Str("displayName") ?? i.Str("title"),
             }));
-            context.Host.Out.WriteLine($"{items.Count} {(alerts ? "alerts" : "incidents")}{(items.Count == filter.Limit ? " (limit reached, use --limit for more)" : "")}.");
+            context.Host.Out.WriteLine($"{items.Count} {(items.Count == 1 ? noun[..^1] : noun)}{(items.Count == filter.Limit ? " (limit reached, use --limit for more)" : "")}.");
             return 0;
         });
         return command;

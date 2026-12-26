@@ -99,7 +99,8 @@ internal static class WebApi
         api.MapGet("/incidents", async (string? severity, string? status, string? owner, string? since, int? limit, CancellationToken cancellationToken) =>
         {
             var filter = new IncidentFilter(Blank(severity), Blank(status), Blank(owner), Blank(since) is { } period ? Durations.ParseFlexible(period) : null, limit ?? 100);
-            return Json(new JsonObject { ["incidents"] = CommandContext.ToArray(await workbench.Incidents.ListAsync(filter, cancellationToken)) });
+            var list = await workbench.Incidents.ListAsync(filter, cancellationToken);
+            return Json(new JsonObject { ["incidents"] = CommandContext.ToArray(list.Items), ["warning"] = list.Warning("incidents") });
         });
         api.MapGet("/incidents/{id}", async (string id, CancellationToken cancellationToken) => Json(WithEvidence(await workbench.Incidents.GetAsync(id, cancellationToken))));
         api.MapPatch("/incidents/{id}", async (string id, IncidentRequest body, CancellationToken cancellationToken) =>

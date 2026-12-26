@@ -391,10 +391,10 @@ async function incidentsView() {
     if (body.querySelector("table")) body.setAttribute("aria-busy", "true"); else render(body, ghost("incidents"));
     const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v && v !== "any"));
     try {
-      const { incidents } = await api("/incidents?" + query);
+      const { incidents, warning } = await api("/incidents?" + query);
       if (mine !== turn) return;
       count.textContent = incidents.length === 100 ? "First 100" : `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
-      render(body, incidents.length === 0
+      render(body, warning && h("div", { class: "note warning" }, h("p", {}, warning)), incidents.length === 0
         ? h("p", { class: "empty" }, "No incidents match these filters.")
         : h("div", { class: "table list" }, h("table", {},
             h("thead", {}, h("tr", {}, ["ID", "Severity", "Status", "Name", "Owner", "Classification", `Created (${zone})`, ""].map((t, i) => h("th", { class: i === 0 ? "num" : i > 3 && t && "more" }, t)))),

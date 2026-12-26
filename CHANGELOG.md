@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.2.2
+
+- Listing incidents or alerts with no owner is much faster, and no longer fails in a busy tenant. It checks the newest 2,000 and says so if there are more.
+
 ## 0.2.1
 
 - A dropped connection, a short DNS failure or a proxy that limits requests no longer fails a command or a deployment. The request is tried up to three times, but only when it is certain that repeating it is safe.

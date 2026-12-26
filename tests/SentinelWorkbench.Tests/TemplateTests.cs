@@ -303,7 +303,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
         static async Task Shell(string command, string directory)
         {
             var result = await new ProcessRunner().RunAsync("bash", ["-c", command], directory, TimeSpan.FromSeconds(30), default);
-            Assert.True(result is { ExitCode: 0 }, result?.Error);
+            Assert.True(result is { ExitCode: 0 }, result is null ? "bash could not be started" : $"exit {result.ExitCode}: {result.Error}{result.OutputText}");
         }
     }
 

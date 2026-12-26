@@ -12,11 +12,25 @@ public sealed record IncidentFilter(string? Severity = null, string? Status = nu
 
 public sealed record IncidentUpdate(string? AssignedTo = null, bool Unassign = false, string? Status = null, string? Classification = null, string? Determination = null, string? ResolvingComment = null);
 
+/// <param name="CheckedOnly">Set when the search for unassigned items stopped early, to how many of the newest were checked.</param>
+public sealed record IncidentList(IReadOnlyList<JsonObject> Items, int? CheckedOnly)
+{
+    /// <summary>What to tell the user when older items were not looked at, or null when the list is complete.</summary>
+    public string? Warning(string noun) => CheckedOnly is null ? null
+        : $"Only the newest {CheckedOnly:N0} {noun} were checked, because Microsoft Graph cannot search for ones without an owner. Older ones may be missing. Narrow it down by period, status or severity to check them all.";
+}
+
 /// <summary>Unified incidents and alerts through Microsoft Graph v1.0.</summary>
 public sealed class IncidentClient(ApiClient api, TimeProvider time)
 {
     private const string IncidentsPath = "/v1.0/security/incidents";
     private const string AlertsPath = "/v1.0/security/alerts_v2";
+
+    /// <summary>
+    /// How many items to read when looking for unassigned ones. That is 40 requests at most, well inside the 150 a minute
+    /// that Microsoft Graph allows for security data.
+    /// </summary>
+    public const int MaxChecked = 2000;
 
     public static readonly string[] Severities = ["high", "medium", "low", "informational"];
     public static readonly string[] Statuses = ["active", "inProgress", "resolved", "redirected", "awaitingAction"];
@@ -30,10 +44,10 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         "phishing", "maliciousUserActivity", "notMalicious", "notEnoughDataToValidate", "confirmedActivity", "lineOfBusinessApplication",
     ];
 
-    public Task<IReadOnlyList<JsonObject>> ListAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
+    public Task<IncidentList> ListAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
         ReadAsync(Operations.ReadIncidents, IncidentsPath, filter, Statuses, 50, cancellationToken);
 
-    public Task<IReadOnlyList<JsonObject>> ListAlertsAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
+    public Task<IncidentList> ListAlertsAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
         ReadAsync(Operations.ReadAlerts, AlertsPath, filter, AlertStatuses, 100, cancellationToken);
 
     public Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken) =>
@@ -89,7 +103,7 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         }, cancellationToken);
     }
 
-    private async Task<IReadOnlyList<JsonObject>> ReadAsync(ApiOperation operation, string path, IncidentFilter filter, string[] statuses, int pageSize, CancellationToken cancellationToken)
+    private async Task<IncidentList> ReadAsync(ApiOperation operation, string path, IncidentFilter filter, string[] statuses, int pageSize, CancellationToken cancellationToken)
     {
         if (filter.Limit is < 1 or > 1000)
         {
@@ -119,15 +133,24 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
             clauses.Add($"assignedTo eq '{owner.Replace("'", "''")}'");
         }
 
-        var query = $"?$top={Math.Min(pageSize, filter.Limit)}";
+        // When most items will be passed over, full pages mean far fewer requests.
+        var query = $"?$top={(unassigned ? pageSize : Math.Min(pageSize, filter.Limit))}";
         if (clauses.Count > 0)
         {
             query += "&$filter=" + Uri.EscapeDataString(string.Join(" and ", clauses));
         }
 
         var items = new List<JsonObject>();
+        var seen = 0;
+        int? checkedOnly = null;
         await foreach (var item in api.ListAsync(operation, path + query, cancellationToken))
         {
+            if (unassigned && seen++ == MaxChecked)
+            {
+                checkedOnly = MaxChecked;
+                break;
+            }
+
             if (unassigned && !string.IsNullOrEmpty(item.Str("assignedTo")))
             {
                 continue;
@@ -141,7 +164,7 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         }
 
         // The API has no $orderby, so sort the page that came back.
-        return [.. items.OrderByDescending(i => i.Date("createdDateTime"))];
+        return new([.. items.OrderByDescending(i => i.Date("createdDateTime"))], checkedOnly);
     }
 
     private static string IncidentPath(string id) => $"{IncidentsPath}/{Uri.EscapeDataString(id)}";

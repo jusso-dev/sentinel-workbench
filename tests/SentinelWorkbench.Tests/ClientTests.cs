@@ -308,9 +308,30 @@ public sealed class IncidentClientTests
             ? """{"value":[{"id":"3"},{"id":"4"}]}"""
             : """{"value":[{"id":"1","assignedTo":"x"},{"id":"2","assignedTo":null}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/security/incidents?$skip=2"}"""));
 
-        var items = await Client(http).ListAsync(new IncidentFilter(Owner: "none", Limit: 2), default);
+        var list = await Client(http).ListAsync(new IncidentFilter(Owner: "none", Limit: 2), default);
 
-        Assert.Equal(["2", "3"], items.Select(i => i.Str("id")));
+        Assert.Equal(["2", "3"], list.Items.Select(i => i.Str("id")));
+        Assert.Null(list.Warning("incidents"));
+        Assert.StartsWith("?$top=50", Uri.UnescapeDataString(http.Requests[0].Url.Query));
+    }
+
+    [Fact]
+    public async Task Search_for_unassigned_incidents_stops_in_time_and_keeps_what_it_found()
+    {
+        // A busy tenant: page after page of incidents that already have an owner, with one that does not on the first page.
+        var page = 0;
+        var http = new FakeHttp(_ =>
+        {
+            page++;
+            var items = Enumerable.Range(0, 50).Select(i => (JsonNode)new JsonObject { ["id"] = $"{page}-{i}", ["assignedTo"] = page == 1 && i == 7 ? null : "sam@example.com" });
+            return Make.Json(new JsonObject { ["value"] = new JsonArray([.. items]), ["@odata.nextLink"] = $"https://graph.microsoft.com/v1.0/security/incidents?$skip={page * 50}" }.ToText());
+        });
+
+        var list = await Client(http).ListAsync(new IncidentFilter(Owner: "NONE"), default);
+
+        Assert.Equal("1-7", Assert.Single(list.Items).Str("id"));
+        Assert.InRange(http.Requests.Count, 40, 41);
+        Assert.Contains("Only the newest 2,000 incidents were checked", list.Warning("incidents"));
     }
 
     [Fact]
