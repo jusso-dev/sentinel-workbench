@@ -124,14 +124,5 @@ public static class KqlLookback
         return $"{rounded.ToString("N0", CultureInfo.InvariantCulture)} {unit}{(rounded == 1 ? "" : "s")}";
     }
 
-    /// <summary>Reads a literal such as 14d, 1.5h or 90m.</summary>
-    private static TimeSpan? Length(KqlToken token)
-    {
-        if (token.Kind != KqlTokenKind.Number || token.Text.Length < 2 || !double.TryParse(token.Text.AsSpan(0, token.Text.Length - 1), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount) || amount > 100_000)
-        {
-            return null;
-        }
-
-        return token.Text[^1] switch { 'd' => TimeSpan.FromDays(amount), 'h' => TimeSpan.FromHours(amount), 'm' => TimeSpan.FromMinutes(amount), 's' => TimeSpan.FromSeconds(amount), _ => null };
-    }
+    private static TimeSpan? Length(KqlToken token) => token.Kind == KqlTokenKind.Number ? KqlLexer.Duration(token.Text) : null;
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace SentinelWorkbench.Kql;
 
@@ -23,7 +24,7 @@ public sealed record KqlIssue(bool IsError, int Line, int Column, string Message
 /// A small tokeniser for Kusto Query Language. It understands enough (strings, comments, brackets, operators)
 /// to catch broken files locally. The service remains the authority on whether a query is valid.
 /// </summary>
-public static class KqlLexer
+public static partial class KqlLexer
 {
     private const string SmartQuotes = "\u2018\u2019\u201C\u201D";
     private const string LongDashes = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212";
@@ -96,13 +97,17 @@ public static class KqlLexer
 
             if (char.IsAsciiDigit(c))
             {
+                // A name can start with a digit too, such as 5_Min_Count.
                 var start = i;
-                while (i < text.Length && (char.IsAsciiLetterOrDigit(text[i]) || (text[i] == '.' && i + 1 < text.Length && char.IsAsciiDigit(text[i + 1]))))
+                var plain = true;
+                while (i < text.Length && (char.IsAsciiLetterOrDigit(text[i]) || text[i] == '_' || (plain && text[i] == '.' && i + 1 < text.Length && char.IsAsciiDigit(text[i + 1]))))
                 {
+                    plain &= text[i] == '.' || char.IsAsciiDigit(text[i]);
                     i++;
                 }
 
-                tokens.Add(new(KqlTokenKind.Number, text[start..i], line, column, start));
+                var value = text[start..i];
+                tokens.Add(new(plain || NumberText().IsMatch(value) || Duration(value) is not null ? KqlTokenKind.Number : KqlTokenKind.Word, value, line, column, start));
                 continue;
             }
 
@@ -208,6 +213,29 @@ public static class KqlLexer
         : LongDashes.Contains(character, StringComparison.Ordinal) ? "A long dash is not valid in KQL. Replace it with '-'."
         : char.IsLetter(character, 0) ? $"'{character}' is not a plain letter. A name that has one needs brackets and quotes, such as ['name']."
         : $"'{character}' is not valid in KQL, except in quotes.";
+
+    /// <summary>Reads a length of time such as 14d, 1.5h or 90minutes, or returns null. The units are from Kusto's TokenParser.cs.</summary>
+    public static TimeSpan? Duration(string text)
+    {
+        var letters = text.AsSpan().IndexOfAnyExcept("0123456789.");
+        return letters > 0 && Units.TryGetValue(text[letters..], out var unit)
+            && double.TryParse(text.AsSpan(0, letters), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount) && amount <= 100_000 ? amount * unit : null;
+    }
+
+    private static readonly Dictionary<string, TimeSpan> Units = new (string[] Names, TimeSpan Unit)[]
+    {
+        (["d", "day", "days"], TimeSpan.FromDays(1)),
+        (["h", "hr", "hrs", "hour", "hours"], TimeSpan.FromHours(1)),
+        (["m", "min", "minute", "minutes"], TimeSpan.FromMinutes(1)),
+        (["s", "sec", "second", "seconds"], TimeSpan.FromSeconds(1)),
+        (["ms", "milli", "millis", "millisec", "millisecond", "milliseconds"], TimeSpan.FromMilliseconds(1)),
+        (["micro", "micros", "microsec", "microsecond", "microseconds"], TimeSpan.FromMicroseconds(1)),
+        (["tick", "ticks", "nano", "nanos", "nanosec", "nanosecond", "nanoseconds"], TimeSpan.FromTicks(1)),
+    }.SelectMany(u => u.Names.Select(n => (n, u.Unit))).ToDictionary(u => u.n, u => u.Unit, StringComparer.Ordinal);
+
+    /// <summary>1e5, the start of 1e-5, and 0x1F.</summary>
+    [GeneratedRegex(@"^(\d+(\.\d+)?[eE]\d*|0[xX][0-9a-fA-F]+)\z")]
+    private static partial Regex NumberText();
 
     /// <summary>Operators such as mv-expand contain a hyphen, while a-b elsewhere is subtraction.</summary>
     private static bool IsHyphenatedOperator(string text, int start, int hyphen) =>

@@ -563,6 +563,7 @@ public sealed class KqlClientTests
 
     [Theory]
     [InlineData("T | where TimeGenerated > ago(14d)", "P14D")]
+    [InlineData("let back = 2days; T | where TimeGenerated > ago(back) and t > ago(90minutes)", "P2D")]
     [InlineData("T | where TimeGenerated > ago(1h)", "P1D")]
     [InlineData("T", "P1D")]
     [InlineData("let back = 2.5d;\nlet recent = 1h;\nT | where TimeGenerated between (ago(back) .. ago(recent))", "P2DT12H")]

@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.10.2
+
+- A column name that starts with a digit, such as `5_Min_Count`, is read as one name. Before, a rule that used such a column for an entity or a custom detail was reported as an error, although it works, and that blocked the plan.
+- Long units of time are understood, such as `ago(14days)` or `ago(90minutes)`. Before, `kql run` only searched the last 24 hours for such a query, and nothing warned about a rule that reads less than its query looks back.
+- `gitops validate`, `kql validate` and the web page find a missing comma between two columns, and a missing `and` or `or` between two conditions. They also say when there is more than one query. Until now, only `--live` found these.
+
 ## 0.10.1
 
 - `gitops validate`, `kql validate` and the web page find more mistakes that come from SQL and other languages, and name what KQL has for them: `&&`, `||`, `is null`, `is not null`, `a not in (...)`, and `not` without brackets. They also find `sort`, `order` and `top` without `by`. Such a query used to pass review and then fail to deploy.

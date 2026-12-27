@@ -13,6 +13,16 @@ internal static class KqlMistakes
     /// <summary>Operators that have an opposite with a "!" in front. SQL writes "not" there.</summary>
     private static readonly HashSet<string> Negated = ["in", "has", "has_cs", "contains", "contains_cs", "startswith", "startswith_cs", "endswith", "endswith_cs", "between"];
 
+    /// <summary>Operators that take a list with commas in between.</summary>
+    private static readonly HashSet<string> Lists = ["extend", "project", "project-away", "project-keep", "project-rename", "summarize", "distinct"];
+
+    /// <summary>Words that stand between two values, or beside one, without a comma.</summary>
+    private static readonly HashSet<string> Joining =
+    [
+        .. Negated, "and", "or", "not", "is", "null", "by", "asc", "desc", "nulls", "first", "last", "matches", "regex", "like", "notlike", "likecs", "notlikecs", "has_any", "has_all",
+        "hasprefix", "hasprefix_cs", "hassuffix", "hassuffix_cs", "containscs", "notcontains", "notcontainscs", "to", "on", "of", "with", "kind", "typeof",
+    ];
+
     /// <param name="tokens">Without comments, and with every bracket closed.</param>
     public static void Check(List<KqlToken> tokens, List<KqlIssue> issues)
     {
@@ -78,6 +88,19 @@ internal static class KqlMistakes
             {
                 Report($"Nothing follows '{token.Text}'.");
             }
+            else if (after is { } follower && operators.Peek() is { } inside && (Lists.Contains(inside) || inside is "where" or "filter") && Touching(tokens, i))
+            {
+                // A table at the start of a line, with its own pipe, is the next query. Files with several are run one at a time in the portal.
+                if (follower.Kind == KqlTokenKind.Word && follower.Column == 1 && follower.Line > token.Line && i + 2 < tokens.Count && tokens[i + 2].Is("|"))
+                {
+                    issues.Add(new(true, follower.Line, 1, "Another query starts here. Only one can run at a time, so keep each by itself."));
+                    operators.Pop();
+                    operators.Push(null);
+                    continue;
+                }
+
+                Report(inside is "where" or "filter" ? $"'and' or 'or' is missing before '{follower.Text}'." : $"A comma is missing between '{token.Text}' and '{follower.Text}'.");
+            }
             else if (operators.Peek() is "where" or "filter")
             {
                 Condition(token, before, after, Report);
@@ -114,6 +137,25 @@ internal static class KqlMistakes
         }
 
         return false;
+    }
+
+    /// <summary>True when a value ends here and another starts, with nothing in between. That is never right in a list or a condition.</summary>
+    private static bool Touching(List<KqlToken> tokens, int i)
+    {
+        var (token, next) = (tokens[i], tokens[i + 1]);
+
+        // The first word after a pipe is the operator. Two texts in a row are one text.
+        var ends = token.Kind switch
+        {
+            KqlTokenKind.Word => !Joining.Contains(token.Text) && !(i > 0 && tokens[i - 1].Is("|")),
+            KqlTokenKind.Symbol => token.Text is ")" or "]",
+            _ => true,
+        };
+        var starts = next.Kind == KqlTokenKind.Word ? !Joining.Contains(next.Text) : next.Kind != KqlTokenKind.Symbol && !(token.Kind == KqlTokenKind.String && next.Kind == KqlTokenKind.String);
+
+        // Such as "hint.strategy = shuffle", which comes before the list.
+        var isHint = i >= 4 && tokens[i - 1].Is("=") && tokens[i - 3].Is(".") && tokens[i - 4].Is("hint");
+        return ends && starts && !isHint;
     }
 
     /// <summary>What SQL and most programming languages write in another way.</summary>

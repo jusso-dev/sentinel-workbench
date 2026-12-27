@@ -434,6 +434,10 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void Column_name_can_start_with_a_digit() =>
+        Assert.Empty(RuleValidator.Validate(Make.Live(Make.Scheduled(query: "EmailEvents | summarize 5_Min_Count = count() by Recipient").With("customDetails", new JsonObject { ["Count"] = "5_Min_Count" })).Document));
+
+    [Fact]
     public void Auto_disabled_state_cannot_be_kept_in_git()
     {
         var rule = Make.Live(Make.Scheduled()).Document;

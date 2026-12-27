@@ -26,9 +26,8 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
         }
         else
         {
-            var broken = issues.Count;
             CheckBrackets(tokens, issues);
-            if (issues.Count == broken)
+            if (!issues.Any(i => i.IsError))
             {
                 KqlMistakes.Check(tokens, issues);
             }

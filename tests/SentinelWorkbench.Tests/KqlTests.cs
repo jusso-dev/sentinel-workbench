@@ -23,6 +23,8 @@ public sealed class KqlTests
     [InlineData("let f = () { let y = 1; T | where a == y }; f()")]
     [InlineData("T | make-series n = count() on t in range(ago(1d), now(), 1h) by a")]
     [InlineData("T | summarize n = count(), count() by count, a | sort by count")]
+    [InlineData("T | summarize 5_Min_Count = count() by 3p, bin(t, 5min)\n| where 5_Min_Count > 5 and x == 1.5e-3 or y == 0x1F and z == 1e5")]
+    [InlineData("T\n| summarize hint.strategy = shuffle count(), a = 1.5h by b\n| extend c = 'x' 'y', d = toscalar(U | count), e = f has g or h matches regex 'i'")]
     [InlineData("T | where not(a == 1) and b !in ('x') and isnull(c) // a && b || c is null")]
     [InlineData("T | where a has '&& x || y' and not (b == 1)\n| order by a asc, b\n| top toint(5) by c")]
     [InlineData("T | join (U | sort by x) on y | extend is = 1, top = 2 | where is == 1 and a <> 2")]
@@ -47,6 +49,12 @@ public sealed class KqlTests
     [InlineData("T\n\n| sumarize count()", 3, "Did you mean 'summarize'?")]
     [InlineData("T | Where x", 1, "Did you mean 'where'?")]
     [InlineData("T | where x == \u201Cy\u201D", 1, "Curly quotes")]
+    [InlineData("T\n| project a, b c", 2, "A comma is missing between 'b' and 'c'.")]
+    [InlineData("T\n| summarize count() by a,\n  b\n  c\n| take 5", 3, "A comma is missing between 'b' and 'c'.")]
+    [InlineData("T\n| extend a = tostring(b) c = 1", 2, "A comma is missing between ')' and 'c'.")]
+    [InlineData("T\n| where a == 1 b == 2", 2, "'and' or 'or' is missing before 'b'.")]
+    [InlineData("T\n| where a == 'x'\n  isnotempty(b)", 2, "'and' or 'or' is missing before 'isnotempty'.")]
+    [InlineData("T\n| project a, b\n\nU\n| take 5", 4, "Another query starts here.")]
     [InlineData("T\n| where a == 1 && b == 2", 2, "'&&' is not KQL. Use 'and'.")]
     [InlineData("T\n| where a == 1 || b == 2", 2, "'||' is not KQL. Use 'or'.")]
     [InlineData("T\n| where a is null", 2, "Use isnull() or, for text, isempty().")]
@@ -90,6 +98,8 @@ public sealed class KqlTests
     [InlineData("T | where a == 1 || b == 2", true, "'||'")]
     [InlineData("T | where a is not null", true, "'is not null'")]
     [InlineData("T | where a not in ('x')", true, "'not in'")]
+    [InlineData("T | project a b", true, "comma")]
+    [InlineData("T | project a\n\nU | project b", true, "Another query")]
     public void Characters_that_mislead_are_reported_once(string query, bool isError, string message)
     {
         var issue = Assert.Single(KqlAnalysis.Run(query).Issues);
@@ -99,6 +109,7 @@ public sealed class KqlTests
 
     [Theory]
     [InlineData("T | project A,\u200BB", "A,B", true)]
+    [InlineData("T | summarize 5_Min_Count = count() by 3p", "3p,5_Min_Count", true)]
     [InlineData("T | project A, B = tostring(C), D", "A,B,D", true)]
     [InlineData("T | project A | extend E = 1", "A,E", true)]
     [InlineData("T | summarize N = count(), arg_max(TimeGenerated, X) by User, bin(Hour, 1h)", "Hour,N,TimeGenerated,User,X", true)]
