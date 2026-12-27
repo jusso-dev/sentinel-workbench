@@ -334,6 +334,8 @@ sentinel-workbench gitops apply      # deploy, after asking you to confirm
 | deleted | Removed from Git | Keeps it, unless you add `--prune` |
 | unmanaged | In the tenant, never in Git | Keeps it, unless you add `--prune` |
 
+In a pull request comment, the table also says when a change turns a rule on or off, when a rule acts without an analyst, such as by isolating a device, and when it undoes a change made in the tenant. Those rules come first.
+
 To tell a Git change from portal drift, `plan` compares with an earlier commit. The default is `HEAD`. Use `--base-ref` to choose another, as the pipeline templates do. With it, the plan also points out a rule that is in Git and was deployed before but is gone from the tenant, because someone may have deleted it there on purpose.
 
 Safety checks in `apply`:

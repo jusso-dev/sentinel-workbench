@@ -41,6 +41,36 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
     /// <summary>Unattended response actions the desired rule would run.</summary>
     public IReadOnlyList<string> AutomatedActions { get; init; } = [];
 
+    /// <summary>What a reviewer must not miss, because it changes what is detected or what happens next. Empty for most changes.</summary>
+    public IReadOnlyList<string> Consequences
+    {
+        get
+        {
+            var found = new List<string>();
+            if (Desired is null || Change == ChangeKind.InSync || (Change == ChangeKind.AutoDisabled && !CanBeRepair))
+            {
+                return found;
+            }
+
+            if (Live is { } live && live.Document.IsEnabled != Desired.IsEnabled)
+            {
+                found.Add(Desired.IsEnabled ? "turns the rule on" : "turns the rule off");
+            }
+
+            if (AutomatedActions.Count > 0)
+            {
+                found.Add($"acts without an analyst ({string.Join(", ", AutomatedActions)})");
+            }
+
+            if (Change == ChangeKind.Drifted)
+            {
+                found.Add("undoes a change made in the tenant");
+            }
+
+            return found;
+        }
+    }
+
     public bool QueryChanged => Fields.Any(f => f.Path is "query" or "queryCondition.queryText");
 
     /// <summary>

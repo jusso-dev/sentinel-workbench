@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.11.0
+
+- The plan in a pull request comment shows what a reviewer must not miss in its table: a change that turns a rule on or off, a rule that acts without an analyst, such as by isolating a device, and a change that undoes one made in the tenant. Before, this was only in the folded details, and a long comment leaves some of those out. These rules now come first. `gitops plan --format json` has the same as `consequences`.
+
 ## 0.10.4
 
 - The sub-techniques of a Scheduled rule are kept. Microsoft's stable API does not have them, and the tool only used that version for these rules. So a file with `subTechniques`, such as one from `rules import`, showed as drift after every apply. Editing a rule or turning it on or off wrote it back without them. The same went for `sentinelEntitiesMappings`, and for the source settings and exclusions of a Fusion rule. These are now read from the preview API, and a rule that has them is written with it.

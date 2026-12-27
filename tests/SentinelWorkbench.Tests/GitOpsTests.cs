@@ -801,6 +801,42 @@ public sealed class PlannerTests
         Assert.Contains(name, PlanRenderer.Text(plan));
     }
 
+    [Theory]
+    [InlineData("enabled", "disabled", "enabled", "Turns the rule off")]
+    [InlineData("disabled", "enabled", "disabled", "Turns the rule on")]
+    [InlineData("enabled", "disabled", "disabled", "Turns the rule off, undoes a change made in the tenant")]
+    [InlineData("autoDisabled", "enabled", "enabled", null)]
+    public void Comment_table_says_when_a_rule_is_turned_on_or_off(string live, string git, string before, string? shown)
+    {
+        var plan = Planner.Build([Make.Live(Make.Detection(status: git)).Document], new LiveRules([Make.Live(Make.Detection(status: live))], []), [Make.Live(Make.Detection(status: before)).Document]);
+        var markdown = PlanRenderer.Markdown(plan);
+        if (shown is null)
+        {
+            // Apply leaves a rule off that Microsoft turned off, unless its query or schedule was corrected.
+            Assert.DoesNotContain("What to check", markdown);
+            return;
+        }
+
+        Assert.Contains("| Change | Source | Rule | What to check | File |\n| --- | --- | --- | --- | --- |\n", markdown);
+        Assert.Contains($"| defender | Test detection | {shown} |", markdown);
+    }
+
+    [Fact]
+    public void Response_action_comes_first_in_a_comment_that_is_too_long()
+    {
+        var acting = Make.Detection("z", "Zebra");
+        acting["detectionAction"]!["automatedActions"] = new JsonObject { ["isolateDevices"] = new JsonArray(new JsonObject { ["deviceIdColumn"] = "DeviceId" }) };
+        var others = Enumerable.Range(0, 40).Select(i => Make.Live(Make.Detection($"d{i}", $"Rule {i}")).Document.WithQuery(string.Join('\n', Enumerable.Repeat("DeviceEvents | take 1", 100))));
+        var live = Enumerable.Range(0, 40).Select(i => Make.Live(Make.Detection($"d{i}", $"Rule {i}"))).Append(Make.Live(Make.Detection("z", "Zebra")));
+
+        var markdown = PlanRenderer.Markdown(Planner.Build([.. others, Make.Live(acting).Document], new LiveRules([.. live], []), [.. live.Select(l => l.Document)]));
+
+        Assert.Contains("Some details were left out", markdown);
+        Assert.Contains("| --- |\n| modified | defender | Zebra | Acts without an analyst (isolateDevices) |", markdown);
+        Assert.Contains("|\n\n<details><summary>modified: Zebra", markdown);
+        Assert.Contains("| modified | defender | Rule 1 |  |", markdown);
+    }
+
     [Fact]
     public void Markdown_stays_under_the_comment_limit()
     {

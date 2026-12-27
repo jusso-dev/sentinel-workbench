@@ -94,14 +94,17 @@ public static partial class PlanRenderer
             return output.ToString();
         }
 
-        output.Append("| Change | Source | Rule | File |\n| --- | --- | --- | --- |\n");
+        // The details below are folded, and the end of a long comment is cut off. So what matters most is in the table, and first.
+        var changes = plan.Changes.OrderBy(i => i.Consequences.Count == 0).ToList();
+        var hasConsequences = changes.Any(i => i.Consequences.Count > 0);
+        output.Append(hasConsequences ? "| Change | Source | Rule | What to check | File |\n| --- | --- | --- | --- | --- |\n" : "| Change | Source | Rule | File |\n| --- | --- | --- | --- |\n");
         var shown = 0;
-        foreach (var item in plan.Changes)
+        foreach (var item in changes)
         {
-            var row = $"| {Label(item.Change)} | {item.Source.Key()} | {Escape(item.DisplayName)} | {(item.File is null ? "" : Escape(item.File))} |\n";
+            var row = $"| {Label(item.Change)} | {item.Source.Key()} | {Escape(item.DisplayName)} | {(hasConsequences ? $"{Escape(Sentence(item.Consequences))} | " : "")}{(item.File is null ? "" : Escape(item.File))} |\n";
             if (output.Length + row.Length > maxLength * 3 / 4)
             {
-                output.Append($"\n{plan.Changes.Count() - shown} more changes are not listed. See the pipeline log.\n");
+                output.Append($"\n{changes.Count - shown} more changes are not listed. See the pipeline log.\n");
                 return output.ToString();
             }
 
@@ -110,7 +113,7 @@ public static partial class PlanRenderer
         }
 
         output.Append('\n');
-        foreach (var item in plan.Changes)
+        foreach (var item in changes)
         {
             var details = Details(item);
             if (details.Length == 0)
@@ -157,6 +160,7 @@ public static partial class PlanRenderer
                 ["file"] = item.File,
                 ["note"] = item.Note,
                 ["automatedActions"] = item.AutomatedActions.ToArrayNode(),
+                ["consequences"] = item.Consequences.ToArrayNode(),
                 ["fields"] = fields,
             });
         }
@@ -169,6 +173,9 @@ public static partial class PlanRenderer
             ["warnings"] = plan.Warnings.ToArrayNode(),
         };
     }
+
+    private static string Sentence(IReadOnlyList<string> parts) =>
+        string.Join(", ", parts) is { Length: > 0 } text ? char.ToUpperInvariant(text[0]) + text[1..] : "";
 
     private static JsonArray ToArrayNode(this IEnumerable<string> values) => Common.JsonNodes.ToJsonArray(values);
 
