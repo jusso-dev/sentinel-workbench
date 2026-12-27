@@ -33,6 +33,17 @@ public static class KqlTables
         "EmailUrlInfo", "EntraIdSignInEvents", "IdentityDirectoryEvents", "IdentityInfo", "IdentityLogonEvents", "IdentityQueryEvents", "UrlClickEvents",
     ];
 
+    /// <summary>
+    /// Tables that Microsoft has replaced. A query on one still runs, so nothing else says that it stopped finding things.
+    /// From https://learn.microsoft.com/azure/sentinel/understand-threat-intelligence and the pages of the two Defender tables.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, (string By, string Detail)> Replaced = new Dictionary<string, (string, string)>
+    {
+        ["ThreatIntelligenceIndicator"] = ("ThreatIntelIndicators", "Microsoft set 31 July 2025 as the last day for new data in the old table, so this may find nothing new. The new one has other columns: https://learn.microsoft.com/azure/sentinel/work-with-stix-objects-indicators."),
+        ["AADSignInEventsBeta"] = ("EntraIdSignInEvents", "Microsoft replaced it on 19 October 2026 and changed the queries in the tenant, so a file with the old name would undo that."),
+        ["AADSpnSignInEventsBeta"] = ("EntraIdSpnSignInEvents", "Microsoft replaced it on 19 October 2026 and changed the queries in the tenant, so a file with the old name would undo that."),
+    };
+
     /// <summary>Columns of EmailEvents that a continuous detection cannot use.</summary>
     public static readonly string[] NotContinuousColumns = ["LatestDeliveryAction", "LatestDeliveryLocation"];
 

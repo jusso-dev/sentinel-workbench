@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.15.0
+
+- Rules and queries that read a table Microsoft has replaced are pointed out: `ThreatIntelligenceIndicator`, `AADSignInEventsBeta` and `AADSpnSignInEventsBeta`. Such a query still runs, so nothing else says that it stopped finding things. `rules health`, `detections health` and the Rules page find live rules, `gitops validate`, `kql validate` and `rules import` find files, and `kql run` and the KQL page say it with the results. Nothing is said about a query that reads the new table as well.
+- With `--fail-on warning` or `--fail-on-issues`, the health checks now fail for such a rule.
+
 ## 0.14.3
 
 - `detections migrate` knows the `#DONT_CORR#` and `#INC_CORR#` tags, which decide whether Defender merges the alerts of an analytics rule with others into one incident. Before, the tag was copied into the text of every alert, and nothing said that it does not work for a custom detection. Now it is left out, and a rule with `#DONT_CORR#` needs changes, because the exclusion has to be set again in the Defender portal. Rules without a tag get a note, because custom detections are correlated by default and analytics rules are not.

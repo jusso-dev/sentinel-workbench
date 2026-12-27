@@ -102,11 +102,31 @@ public static class RuleHealth
         return [.. issues.Where(i => i.Level != HealthLevel.Info)];
     }
 
-    public static IReadOnlyList<HealthIssue> Problems(DetectionRule rule) =>
-        rule.Query is { } query && Durations.TryParseIso(rule.Frequency, out var frequency)
-        && RuleValidator.DefenderLookback(frequency, KqlAnalysis.Run(query)) is { } covered && KqlLookback.BeyondRule(query, covered) is { } back
-            ? [new(rule.Id, rule.DisplayName, "", HealthLevel.Warning, LookbackIssue, LookbackDetail(back, covered))]
-            : [];
+    public static IReadOnlyList<HealthIssue> Problems(DetectionRule rule)
+    {
+        if (rule.Query is not { } query)
+        {
+            return [];
+        }
+
+        var issues = new List<HealthIssue>();
+        void Add(string issue, string detail) => issues.Add(new(rule.Id, rule.DisplayName, "", HealthLevel.Warning, issue, detail));
+
+        var analysis = KqlAnalysis.Run(query);
+        if (analysis.Replaced is { } replaced)
+        {
+            Add(ReplacedIssue, replaced.Message);
+        }
+
+        if (Durations.TryParseIso(rule.Frequency, out var frequency) && RuleValidator.DefenderLookback(frequency, analysis) is { } covered && KqlLookback.BeyondRule(query, covered) is { } back)
+        {
+            Add(LookbackIssue, LookbackDetail(back, covered));
+        }
+
+        return issues;
+    }
+
+    private const string ReplacedIssue = "Replaced table";
 
     private const string LookbackIssue = "Lookback too short";
 
@@ -119,6 +139,10 @@ public static class RuleHealth
         if (string.IsNullOrWhiteSpace(rule.Query))
         {
             add(HealthLevel.Critical, "No query", "The rule has no KQL query.");
+        }
+        else if (KqlAnalysis.Run(rule.Query).Replaced is { } replaced)
+        {
+            add(HealthLevel.Warning, ReplacedIssue, replaced.Message);
         }
 
         if (Durations.TryParseIso(properties.Str("queryFrequency"), out var frequency) && Durations.TryParseIso(properties.Str("queryPeriod"), out var period) && period < frequency)

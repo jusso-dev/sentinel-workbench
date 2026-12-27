@@ -161,6 +161,7 @@ public sealed class SentinelClientTests
             Make.Scheduled("b", "Off", enabled: false),
             Make.Scheduled("c", "Gap").With("queryPeriod", "PT5M"),
             Make.Scheduled("d", "Hidden").With("incidentConfiguration", new JsonObject { ["createIncident"] = false }),
+            Make.Scheduled("e", "Old", query: "ThreatIntelligenceIndicator | take 1"),
             fusion,
         }.Select(r => new AlertRule(r)));
 
@@ -168,6 +169,7 @@ public sealed class SentinelClientTests
         Assert.Contains(issues, i => i is { RuleId: "b", Issue: "Disabled" });
         Assert.Contains(issues, i => i is { RuleId: "c", Issue: "Coverage gap" });
         Assert.Contains(issues, i => i is { RuleId: "d", Issue: "Alerts hidden in Defender" });
+        Assert.Contains(issues, i => i is { RuleId: "e", Issue: "Replaced table", Level: HealthLevel.Warning });
         Assert.Equal(HealthLevel.Info, Assert.Single(issues, i => i.RuleId == "f").Level);
     }
 }
@@ -190,11 +192,12 @@ public sealed class DefenderClientTests
         var issues = RuleHealth.Check(new[]
         {
             Rule("fine"), Rule("later", "somethingNew"), Rule("off", "disabled"), Rule("empty", query: " "), Rule("broken", "autoDisabled"),
+            Rule("old", query: "AADSignInEventsBeta | project Timestamp, ReportId"),
             Rule("short", query: "DeviceEvents | where Timestamp > ago(14d) | summarize count() by DeviceId"), Make.Detection("bare", "bare"),
         }.Select(r => new DetectionRule(r)));
 
         Assert.Equal(
-            [("broken", HealthLevel.Critical, "AUTO DISABLED"), ("empty", HealthLevel.Critical, "No query"), ("off", HealthLevel.Warning, "Disabled"), ("short", HealthLevel.Warning, "Lookback too short"), ("bare", HealthLevel.Info, "No entity mappings")],
+            [("broken", HealthLevel.Critical, "AUTO DISABLED"), ("empty", HealthLevel.Critical, "No query"), ("off", HealthLevel.Warning, "Disabled"), ("old", HealthLevel.Warning, "Replaced table"), ("short", HealthLevel.Warning, "Lookback too short"), ("bare", HealthLevel.Info, "No entity mappings")],
             issues.Select(i => (i.RuleId, i.Level, i.Issue)));
     }
 
@@ -676,6 +679,7 @@ public sealed class KqlClientTests
     [InlineData(KqlEngine.Hunting, "SigninLogs", 90, null)]
     [InlineData(KqlEngine.Hunting, "DeviceEvents", 90, "Defender normally keeps 30 days of its own data, so older events may be missing.")]
     [InlineData(KqlEngine.LogAnalytics, "T\n| where a in ('x\u200B', 'y', 'z\u200B')", 1, "Line 2: This text has a character that cannot be seen (U+200B), so it may never match. It often comes along when a value is copied. Delete it, or write \\u200B if it is meant. The query has 1 more like this.")]
+    [InlineData(KqlEngine.Hunting, "AADSpnSignInEventsBeta", 1, "'AADSpnSignInEventsBeta' was replaced by 'EntraIdSpnSignInEvents'. Microsoft replaced it on 19 October 2026 and changed the queries in the tenant, so a file with the old name would undo that.")]
     public async Task Search_that_covered_less_than_asked_says_so(KqlEngine engine, string query, int days, string? warning)
     {
         var http = new FakeHttp(_ => Make.Json("""{"tables":[{"columns":[],"rows":[]}],"schema":[],"results":[]}"""));

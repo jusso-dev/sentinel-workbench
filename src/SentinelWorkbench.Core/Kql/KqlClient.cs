@@ -58,6 +58,11 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
             yield return $"Line {misleading[0].Line}: {misleading[0].Message}{(misleading.Count == 1 ? "" : $" The query has {misleading.Count - 1:N0} more like this.")}";
         }
 
+        if (KqlAnalysis.Run(query).Replaced is { } replaced)
+        {
+            yield return replaced.Message;
+        }
+
         if (engine != KqlEngine.Hunting)
         {
             yield break;

@@ -134,6 +134,24 @@ public sealed class KqlTests
     [InlineData("T | where a == 'x\\u200B' // y\u200B")]
     public void Unseen_characters_that_are_meant_or_do_no_harm_are_left_alone(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
+    [Theory]
+    [InlineData("ThreatIntelligenceIndicator\n| where Active", 1, "'ThreatIntelligenceIndicator' was replaced by 'ThreatIntelIndicators'.")]
+    [InlineData("let a = 1;\nSigninLogs | join (ThreatIntelligenceIndicator) on X", 2, "'ThreatIntelIndicators'")]
+    [InlineData("AADSignInEventsBeta | take 1", 1, "'EntraIdSignInEvents'")]
+    [InlineData("AADSpnSignInEventsBeta | take 1", 1, "'EntraIdSpnSignInEvents'")]
+    public void Replaced_table_is_pointed_out(string query, int line, string message)
+    {
+        var issue = Assert.Single(KqlAnalysis.Run(query).Issues);
+        Assert.Equal((false, line), (issue.IsError, issue.Line));
+        Assert.Contains(message, issue.Message);
+    }
+
+    [Theory]
+    [InlineData("union isfuzzy=true ThreatIntelligenceIndicator, ThreatIntelIndicators | take 1")]
+    [InlineData("let ThreatIntelligenceIndicator = ThreatIntelIndicators | extend A = 1; ThreatIntelligenceIndicator | take 1")]
+    [InlineData("SigninLogs | where A == 'ThreatIntelligenceIndicator' // ThreatIntelligenceIndicator")]
+    public void Query_that_also_reads_the_new_table_is_fine(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
+
     [Fact]
     public void Unseen_character_is_located()
     {

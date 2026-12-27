@@ -15,6 +15,9 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
     /// <summary>Where the query reads every table, with "search *" or "union *", or null.</summary>
     public KqlToken? EveryTable { get; private init; }
 
+    /// <summary>Says that the query reads a table which Microsoft has replaced, or null. Also one of the <see cref="Issues"/>.</summary>
+    public KqlIssue? Replaced { get; private init; }
+
     public static KqlAnalysis Run(string query)
     {
         var issues = new List<KqlIssue>();
@@ -42,6 +45,12 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             }
         }
 
+        var replaced = FindReplaced(tokens);
+        if (replaced is not null)
+        {
+            issues.Add(replaced);
+        }
+
         return new KqlAnalysis(
             [.. issues.OrderBy(i => i.Line).ThenBy(i => i.Column)],
             columns,
@@ -50,7 +59,25 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             all.Count != tokens.Count)
         {
             EveryTable = FindEveryTable(tokens),
+            Replaced = replaced,
         };
+    }
+
+    /// <summary>
+    /// The first table that Microsoft has replaced. Nothing is said when the query names the new one too, because then it reads
+    /// both, or gives the new one the old name.
+    /// </summary>
+    private static KqlIssue? FindReplaced(List<KqlToken> tokens)
+    {
+        foreach (var token in tokens.Where(t => t.Kind == KqlTokenKind.Word))
+        {
+            if (KqlTables.Replaced.TryGetValue(token.Text, out var table) && !tokens.Any(t => t.Is(table.By)))
+            {
+                return new(false, token.Line, token.Column, $"'{token.Text}' was replaced by '{table.By}'. {table.Detail}");
+            }
+        }
+
+        return null;
     }
 
     private static KqlToken? FindEveryTable(List<KqlToken> tokens)
