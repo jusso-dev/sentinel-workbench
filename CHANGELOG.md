@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.10.1
+
+- `gitops validate`, `kql validate` and the web page find more mistakes that come from SQL and other languages, and name what KQL has for them: `&&`, `||`, `is null`, `is not null`, `a not in (...)`, and `not` without brackets. They also find `sort`, `order` and `top` without `by`. Such a query used to pass review and then fail to deploy.
+
 ## 0.10.0
 
 - The Incidents page says when there are new incidents, and so does the name of its tab. Before, the list stayed as it was until you pressed Refresh. The page looks once a minute while you can see it, and when you come back to it. New incidents are only added to the list when you ask for them, so it does not move while you work in it.

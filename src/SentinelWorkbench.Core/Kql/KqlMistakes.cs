@@ -10,6 +10,9 @@ internal static class KqlMistakes
     private static readonly HashSet<string> NeedsMore =
         ["where", "filter", "extend", "project", "project-away", "project-keep", "project-rename", "summarize", "distinct", "join", "lookup", "take", "limit", "top", "mv-expand", "parse"];
 
+    /// <summary>Operators that have an opposite with a "!" in front. SQL writes "not" there.</summary>
+    private static readonly HashSet<string> Negated = ["in", "has", "has_cs", "contains", "contains_cs", "startswith", "startswith_cs", "endswith", "endswith_cs", "between"];
+
     /// <param name="tokens">Without comments, and with every bracket closed.</param>
     public static void Check(List<KqlToken> tokens, List<KqlIssue> issues)
     {
@@ -32,6 +35,10 @@ internal static class KqlMistakes
             {
                 operators.Pop();
                 operators.Push(after?.Text);
+                if (after is { Text: "sort" or "order" or "top" } sorts && !HasBy(tokens, i + 2))
+                {
+                    issues.Add(new(true, sorts.Line, sorts.Column, $"'{sorts.Text}' needs 'by', such as {(sorts.Is("top") ? "top 10 by TimeGenerated" : sorts.Text + " by TimeGenerated")}."));
+                }
             }
             else if (token.Is(";"))
             {
@@ -49,6 +56,7 @@ internal static class KqlMistakes
                 operators.Pop();
             }
 
+            FromSql(tokens, i, Report);
             var ends = after is null || after.Value.Is("|") || after.Value.Is(";");
             if ((token.Is("and") || token.Is("or")) && after is { } second && (second.Is("and") || second.Is("or")))
             {
@@ -83,6 +91,51 @@ internal static class KqlMistakes
             {
                 issues.Add(new(true, value.Line, value.Column, "Put ';' after this value. The next statement starts on the line below."));
             }
+        }
+    }
+
+    /// <summary>Kusto's grammar requires it: https://github.com/microsoft/Kusto-Query-Language, QueryGrammar.cs.</summary>
+    private static bool HasBy(List<KqlToken> tokens, int from)
+    {
+        var depth = 0;
+        for (var i = from; i < tokens.Count && depth >= 0; i++)
+        {
+            if (depth == 0 && (tokens[i].Is("|") || tokens[i].Is(";")))
+            {
+                return false;
+            }
+
+            if (depth == 0 && tokens[i].Is("by"))
+            {
+                return true;
+            }
+
+            depth += tokens[i].Kind != KqlTokenKind.Symbol ? 0 : tokens[i].Text is "(" or "[" or "{" ? 1 : tokens[i].Text is ")" or "]" or "}" ? -1 : 0;
+        }
+
+        return false;
+    }
+
+    /// <summary>What SQL and most programming languages write in another way.</summary>
+    private static void FromSql(List<KqlToken> tokens, int i, Action<string> report)
+    {
+        KqlToken? Next(int offset) => i + offset < tokens.Count ? tokens[i + offset] : null;
+        var token = tokens[i];
+        KqlToken? before = i > 0 ? tokens[i - 1] : null;
+
+        // Something with a value stands in front, and not a word that starts or joins conditions.
+        var follows = before is { } left && (left.Kind is KqlTokenKind.String or KqlTokenKind.Number || left.Text is ")" or "]" || (left.Kind == KqlTokenKind.Word && left.Text is not ("where" or "filter" or "and" or "or" or "not" or "by" or "on")));
+        if (token.Is("&") && !(before is { } first && first.Is("&") && first.Start + 1 == token.Start))
+        {
+            report("'&&' is not KQL. Use 'and'.");
+        }
+        else if (token.Is("is") && follows && Next(1) is { } then && (then.Is("null") || (then.Is("not") && Next(2)?.Is("null") == true)))
+        {
+            report(then.Is("null") ? "'is null' is not KQL. Use isnull() or, for text, isempty()." : "'is not null' is not KQL. Use isnotnull() or, for text, isnotempty().");
+        }
+        else if (token.Is("not") && before?.Is("is") != true && Next(1) is { Kind: KqlTokenKind.Word } what)
+        {
+            report(follows && Negated.Contains(what.Text) ? $"'not {what.Text}' is not KQL. Use '!{what.Text}'." : "'not' needs brackets, such as not(a == 1).");
         }
     }
 

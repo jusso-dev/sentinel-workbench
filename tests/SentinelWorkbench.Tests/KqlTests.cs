@@ -23,6 +23,9 @@ public sealed class KqlTests
     [InlineData("let f = () { let y = 1; T | where a == y }; f()")]
     [InlineData("T | make-series n = count() on t in range(ago(1d), now(), 1h) by a")]
     [InlineData("T | summarize n = count(), count() by count, a | sort by count")]
+    [InlineData("T | where not(a == 1) and b !in ('x') and isnull(c) // a && b || c is null")]
+    [InlineData("T | where a has '&& x || y' and not (b == 1)\n| order by a asc, b\n| top toint(5) by c")]
+    [InlineData("T | join (U | sort by x) on y | extend is = 1, top = 2 | where is == 1 and a <> 2")]
     [InlineData("T | count")]
     [InlineData("T | serialize | extend r = row_number()")]
     [InlineData("let a = 'x'\n  'y';\nT | where b == a")]
@@ -44,6 +47,15 @@ public sealed class KqlTests
     [InlineData("T\n\n| sumarize count()", 3, "Did you mean 'summarize'?")]
     [InlineData("T | Where x", 1, "Did you mean 'where'?")]
     [InlineData("T | where x == \u201Cy\u201D", 1, "Curly quotes")]
+    [InlineData("T\n| where a == 1 && b == 2", 2, "'&&' is not KQL. Use 'and'.")]
+    [InlineData("T\n| where a == 1 || b == 2", 2, "'||' is not KQL. Use 'or'.")]
+    [InlineData("T\n| where a is null", 2, "Use isnull() or, for text, isempty().")]
+    [InlineData("T\n| where tolower(a) is not null and b == 1", 2, "Use isnotnull() or, for text, isnotempty().")]
+    [InlineData("T\n| where a not in ('x')", 2, "'not in' is not KQL. Use '!in'.")]
+    [InlineData("T\n| where a == 1 and b not contains 'x'", 2, "Use '!contains'.")]
+    [InlineData("T\n| where not a == 1", 2, "'not' needs brackets, such as not(a == 1).")]
+    [InlineData("T\n| sort TimeGenerated desc\n| take 5", 2, "'sort' needs 'by', such as sort by TimeGenerated.")]
+    [InlineData("T | join (U | top 5 x) on y", 1, "'top' needs 'by', such as top 10 by TimeGenerated.")]
     [InlineData("T\n| project\u2013away x", 2, "A long dash is not valid in KQL. Replace it with '-'.")]
     [InlineData("T\n| extend a = b \u2212 c", 2, "A long dash")]
     [InlineData("T\n| \u2060where x", 2, "There is a hidden character here (U+2060).")]
@@ -73,6 +85,11 @@ public sealed class KqlTests
     [InlineData("T // \u2066 x", false, "(U+2066) that changes the direction of text")]
     // Only the service can say for certain that it does not take another alphabet.
     [InlineData("T | where caf\u00E9 == 1", false, "brackets and quotes, such as ['name']")]
+    // The same goes for what SQL writes in another way.
+    [InlineData("T | where a == 1 && b == 2", true, "'&&'")]
+    [InlineData("T | where a == 1 || b == 2", true, "'||'")]
+    [InlineData("T | where a is not null", true, "'is not null'")]
+    [InlineData("T | where a not in ('x')", true, "'not in'")]
     public void Characters_that_mislead_are_reported_once(string query, bool isError, string message)
     {
         var issue = Assert.Single(KqlAnalysis.Run(query).Issues);

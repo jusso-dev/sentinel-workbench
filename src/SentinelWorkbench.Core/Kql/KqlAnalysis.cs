@@ -95,6 +95,13 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
                 continue;
             }
 
+            if (i + 1 < tokens.Count && tokens[i + 1].Is("|") && tokens[i].Start + 1 == tokens[i + 1].Start)
+            {
+                issues.Add(new(true, tokens[i].Line, tokens[i].Column, "'||' is not KQL. Use 'or'."));
+                i++;
+                continue;
+            }
+
             if (i + 1 == tokens.Count || tokens[i + 1].Kind == KqlTokenKind.Symbol)
             {
                 issues.Add(new(true, tokens[i].Line, tokens[i].Column, "Nothing follows this pipe."));
