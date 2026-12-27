@@ -33,6 +33,13 @@ jobs:
       # Warnings are errors, including known vulnerabilities in packages.
       - run: dotnet build SentinelWorkbench.slnx -c Release
       - run: dotnet run --project tests/SentinelWorkbench.Tests -c Release --no-build
+      # GitHub often has few macOS machines free, so this one also does what native-aot does for the other systems.
+      - name: Publish
+        if: matrix.os == 'macos-latest'
+        run: dotnet publish src/SentinelWorkbench.Cli -c Release -r osx-arm64 -o artifacts/osx-arm64
+      - name: Smoke test the binary
+        if: matrix.os == 'macos-latest'
+        run: scripts/smoke-test.sh artifacts/osx-arm64/sentinel-workbench
 
   native-aot:
     strategy:
@@ -41,7 +48,6 @@ jobs:
         include:
           - { os: ubuntu-latest, rid: linux-x64 }
           - { os: windows-latest, rid: win-x64 }
-          - { os: macos-latest, rid: osx-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
