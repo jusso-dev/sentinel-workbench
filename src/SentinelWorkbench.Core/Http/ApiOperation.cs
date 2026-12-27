@@ -21,6 +21,13 @@ public sealed record ApiOperation(ApiResource Resource, string Description)
 
     public string? EntraRoles { get; init; }
 
+    /// <summary>
+    /// The Azure role that is needed as well when a query in Defender reads Sentinel's tables. From
+    /// https://learn.microsoft.com/defender-xdr/custom-detection-rules#required-permissions-in-microsoft-sentinel and
+    /// https://learn.microsoft.com/defender-xdr/advanced-hunting-microsoft-defender#required-roles-and-permissions.
+    /// </summary>
+    public string? SentinelDataRole { get; init; }
+
     /// <summary>How long to ask the service to keep working, for one that stops sooner unless it is asked.</summary>
     public TimeSpan? ServerWait { get; init; }
 
@@ -82,6 +89,7 @@ public static class Operations
     {
         GraphPermissions = ["CustomDetection.ReadWrite.All"],
         DefenderPermission = "Detection tuning (Manage)",
+        SentinelDataRole = "Microsoft Sentinel Contributor",
         EntraRoles = DetectionRoles,
     };
 
@@ -109,6 +117,7 @@ public static class Operations
     public static readonly ApiOperation Hunt = new(ApiResource.Graph, "run advanced hunting queries")
     {
         GraphPermissions = ["ThreatHunting.Read.All", "ThreatHunting.ReadWrite.All"],
+        SentinelDataRole = "Microsoft Sentinel Reader",
         DefenderPermission = "Security data basics (Read)",
         EntraRoles = "Security Reader",
     };

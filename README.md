@@ -165,13 +165,13 @@ To use `browser` or `device-code` without the Azure CLI, also give the app the d
 | Read Sentinel rules, query logs | Microsoft Sentinel Reader | | |
 | Change Sentinel rules | Microsoft Sentinel Contributor | | |
 | Read custom detections | | `CustomDetection.Read.All` | Security data basics (Read), or Security Reader |
-| Change custom detections | | `CustomDetection.ReadWrite.All` | Detection tuning (Manage), or Security Administrator |
+| Change custom detections | Microsoft Sentinel Contributor, if the query reads Sentinel tables | `CustomDetection.ReadWrite.All` | Detection tuning (Manage), or Security Administrator |
 | Read incidents | | `SecurityIncident.Read.All` | Security data basics (Read), or Security Reader |
 | Update incidents | | `SecurityIncident.ReadWrite.All` | Alerts (Manage), or Security Operator |
 | Read alerts | | `SecurityAlert.Read.All` | Security data basics (Read), or Security Reader |
-| Advanced hunting | | `ThreatHunting.Read.All` | Security data basics (Read), or Security Reader |
+| Advanced hunting | Microsoft Sentinel Reader, if the query reads Sentinel tables | `ThreatHunting.Read.All` | Security data basics (Read), or Security Reader. For email tables, also Email & collaboration metadata (Read) |
 
-A signed-in person needs both the Graph permission on the app and the Defender or Entra role on their account. A pipeline identity needs only the Graph application permission.
+A signed-in person needs both the Graph permission on the app and the Defender or Entra role on their account. A pipeline identity needs no Defender or Entra role, only the Graph application permission and the Azure roles in the table.
 
 `auth doctor` tests all of this with read-only calls. For example:
 

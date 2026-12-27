@@ -165,7 +165,19 @@ public sealed class ApiTests
 
         Assert.Equal(AccessProblem.DefenderRbac, diagnosis.Problem);
         Assert.Contains("Detection tuning (Manage)", diagnosis.Fix);
-        Assert.Contains("do not grant this", diagnosis.Fix);
+        Assert.EndsWith("An Azure role alone does not grant this. If the query reads Sentinel tables, the Azure role 'Microsoft Sentinel Contributor' on the workspace is needed as well.", diagnosis.Fix);
+    }
+
+    [Fact]
+    public async Task Azure_role_is_only_mentioned_where_sentinel_data_can_be_read()
+    {
+        var user = new { appid = "app", upn = "a@b.c", scp = "ThreatHunting.Read.All SecurityIncident.Read.All" };
+        Assert.Contains("the Azure role 'Microsoft Sentinel Reader' on the workspace is needed as well", AccessDiagnosis.For(await Fail(Operations.Hunt, HttpStatusCode.Forbidden, user))!.Fix);
+        Assert.EndsWith("Azure roles such as Microsoft Sentinel Contributor do not grant this.", AccessDiagnosis.For(await Fail(Operations.ReadIncidents, HttpStatusCode.Forbidden, user))!.Fix);
+
+        var app = AccessDiagnosis.For(await Fail(Operations.WriteDetections, HttpStatusCode.Forbidden, new { appid = "app", roles = new[] { "CustomDetection.ReadWrite.All" } }))!;
+        Assert.Equal(AccessProblem.TenantOrLicence, app.Problem);
+        Assert.Contains("the Azure role 'Microsoft Sentinel Contributor' on the workspace is needed as well", app.Fix);
     }
 
     [Fact]

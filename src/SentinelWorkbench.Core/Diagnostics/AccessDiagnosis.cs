@@ -64,16 +64,18 @@ public sealed record AccessDiagnosis(AccessProblem Problem, string Summary, stri
                 $"Ask for the Entra role {operation.EntraRoles}, or ask someone who has it to do this step. Azure roles do not grant this.");
         }
 
+        // With the right Defender role and a query over Sentinel's tables, it is the Azure role that is missing.
+        var sentinel = operation.SentinelDataRole is { } role ? $" If the query reads Sentinel tables, the Azure role '{role}' on the workspace is needed as well." : "";
         if (claims?.IsAppOnly == true)
         {
             return new(AccessProblem.TenantOrLicence,
                 $"The app holds the right Graph permission, but Defender still refused to {operation.Description}.",
-                "Check that this tenant has Microsoft Defender XDR provisioned and licensed, and that the workspace is onboarded to the Defender portal.");
+                "Check that this tenant has Microsoft Defender XDR provisioned and licensed, and that the workspace is onboarded to the Defender portal." + sentinel);
         }
 
         return new(AccessProblem.DefenderRbac,
-            $"The Graph permission is fine, but {claims?.User ?? "the signed-in user"} lacks a Defender role to {operation.Description}.",
+            $"The Graph permission is fine, but {claims?.User ?? "the signed-in user"} lacks a {(sentinel.Length == 0 ? "Defender role" : "role")} to {operation.Description}.",
             $"Assign the Defender Unified RBAC permission '{operation.DefenderPermission}' in the Defender portal, or the Entra role {operation.EntraRoles}. " +
-            "Azure roles such as Microsoft Sentinel Contributor do not grant this.");
+            (sentinel.Length == 0 ? "Azure roles such as Microsoft Sentinel Contributor do not grant this." : "An Azure role alone does not grant this." + sentinel));
     }
 }

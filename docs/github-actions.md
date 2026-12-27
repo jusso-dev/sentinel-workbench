@@ -67,7 +67,7 @@ Commit the result and open a pull request. The plan appears as a comment.
 - **Forks:** GitHub gives fork pull requests no OIDC token, so the plan job is skipped for them. Validation still runs.
 - **Pinned version:** set `SENTINEL_WORKBENCH_VERSION` in both files. Each download is checked against the release's SHA-256 list. When you run `gitops validate` on your own computer, it says if the pipelines use an older version than you do.
 - **Updating the pipelines themselves:** `gitops init --provider github --force` replaces both files with the current ones. It keeps `sentinel-workbench.yaml`. If you have changed the pipelines, look at the difference in Git before you commit.
-- **Defender only or Sentinel only:** remove the other source from `gitops.sources` in `sentinel-workbench.yaml`. You can then skip its permissions.
+- **Defender only or Sentinel only:** remove the other source from `gitops.sources` in `sentinel-workbench.yaml`. You can then skip its permissions. Keep the Azure role if a custom detection reads Sentinel tables.
 - **Pipelines from before 0.13.1** only ran when a detection changed. If their checks are required, GitHub blocks every other pull request, because it waits for checks that never start. Update the pipelines as described above.
 - **Detections in other folders:** if you changed `gitops.sentinelPath` or `gitops.defenderPath`, change `detections` in both files too.
 - **Scheduled health check:** run `rules health --fail-on critical` and `detections health --fail-on critical` on a schedule. They fail when Microsoft has turned a rule off.

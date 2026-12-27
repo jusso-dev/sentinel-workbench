@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.15.5
+
+- When Defender refuses to save a custom detection or to run a hunting query, the explanation says that a query over Sentinel tables needs an Azure role as well: Microsoft Sentinel Contributor to save, and Microsoft Sentinel Reader to hunt. Before, it said that Azure roles do not help, which was wrong for such a query. The table of roles in the README has it too.
+
 ## 0.15.4
 
 - `detections migrate` now covers everything on [Microsoft's list of what stops a migration](https://learn.microsoft.com/azure/sentinel/transition-custom-detections-migration-blockers) that can be told from the rule. New are an NRT rule that uses a watchlist or another function, which cannot run continuously, an NRT rule that puts all results into one alert, and entities taken from a ready-made `Entities` column. Such rules were called ready.
