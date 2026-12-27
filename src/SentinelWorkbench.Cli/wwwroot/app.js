@@ -437,6 +437,8 @@ async function incidentsView() {
   // A new search starts from the first page again. The limit is in the address too, so the back button returns to a list of the same length.
   const search = () => { filters.limit = incidentDefaults.limit; load(); };
   const pick = (key, options) => filterSelect(filters, key, options, search);
+  const periods = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"], ["any", "Any time"]];
+  const since = pick("since", periods);
   const owner = h("input", { value: filters.owner, placeholder: "Anyone", list: "owners", onchange: () => { filters.owner = owner.value.trim(); search(); } });
 
   render(main,
@@ -445,7 +447,7 @@ async function incidentsView() {
       field("Status", pick("status", [["any", "Any"], ["active", "Active"], ["inProgress", "In progress"], ["awaitingAction", "Awaiting action"], ["resolved", "Resolved"], ["redirected", "Redirected"]])),
       field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
       field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "me" }, "Assigned to me"), h("option", { value: "none" }, "Unassigned")),
-      field("Created in the last", pick("since", [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"]]))),
+      field("Created", since)),
     body);
 
   let turn = 0;
@@ -462,6 +464,9 @@ async function incidentsView() {
       const full = incidents.length === limit;
       count.textContent = full ? `First ${limit}` : `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
       const next = h("button", { type: "button", class: "show-more", onclick: () => { filters.limit = String(limit + INCIDENT_STEP); next.disabled = true; load(true); } }, `Show ${INCIDENT_STEP} more`);
+      // Something that has been open for longer is easily forgotten, so the list says where it ends.
+      const older = filters.since !== "any" && !full && h("div", { class: "after" }, h("p", {}, `Only incidents created in the ${since.selectedOptions[0].textContent.toLowerCase()} are shown.`),
+        h("button", { type: "button", onclick: () => { filters.since = since.value = "any"; search(); } }, "Show older ones"));
       render(body, warning && h("div", { class: "note warning" }, h("p", {}, warning)), incidents.length === 0
         ? h("p", { class: "empty" }, "No incidents match these filters.")
         : h("div", { class: "table list" }, h("table", {},
@@ -475,7 +480,7 @@ async function incidentsView() {
                 h("td", { class: "more" }, i.classification && i.classification !== "unknown" ? words(i.classification) : ""),
                 h("td", { class: "more" }, when(i.createdDateTime)));
             })))),
-        full && (limit < INCIDENT_MOST ? next : h("p", { class: "after" }, `These are the newest ${INCIDENT_MOST.toLocaleString()}. Use the filters to find older ones.`)));
+        full && (limit < INCIDENT_MOST ? next : h("p", { class: "after" }, `These are the newest ${INCIDENT_MOST.toLocaleString()}. Use the filters to find older ones.`)), older);
       // Carry on from the first new row, because the button that had the focus is gone.
       if (more) body.querySelectorAll("tbody a")[limit - INCIDENT_STEP]?.focus({ preventScroll: true });
     } catch (error) { if (mine === turn) render(body, problem(error)); }

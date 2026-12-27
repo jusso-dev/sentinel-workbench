@@ -15,7 +15,7 @@ const normal = query => query.replaceAll("\r\n", "\n");
 test("every page loads, is named after what it shows, and fits a phone", async t => {
   const { page } = await workbench(t);
   const pages = {
-    "#/rules": "Rules", "#/incidents?status=any&since=90d": "Incidents", "#/kql": "KQL", "#/library": "Library", "#/drift": "Drift", "#/access": "Access",
+    "#/rules": "Rules", "#/incidents?status=any&since=any": "Incidents", "#/kql": "KQL", "#/library": "Library", "#/drift": "Drift", "#/access": "Access",
     [RULE]: "Password spray against Entra ID accounts", [INCIDENT]: "4821 Password spray followed by successful sign-in for one user",
   };
   for (const width of [1440, 420]) {
@@ -36,7 +36,7 @@ test("text from the tenant is never taken for markup", async t => {
   const hostile = "<img src=x onerror=alert(1)><script>alert(2)</script>";
   await rule(SPRAY, { displayName: hostile, description: hostile, query: `SigninLogs // ${hostile}` });
   await page.click("Refresh");
-  for (const hash of ["#/rules", RULE, "#/incidents?status=any&since=90d", "#/incidents/4817", "#/drift"]) {
+  for (const hash of ["#/rules", RULE, "#/incidents?status=any&since=any", "#/incidents/4817", "#/drift"]) {
     await page.go(hash);
     assert.match(await page.text("main"), /<img src=x onerror=alert\(1\)>/, hash);
     assert.equal(await page.run(() => document.querySelectorAll("main img, main script").length), 0, hash);
@@ -135,9 +135,21 @@ test("an incident can be taken with one click, and found again", async t => {
   await page.wait("the new owner", () => document.querySelector(".toast")?.textContent === "Incident assigned to you.");
   assert.equal(await owner(), "alex@example.com");
   assert.equal(await page.enabled("Assign to me"), false);
-  await page.go("#/incidents?status=any&since=90d&owner=me");
+  await page.go("#/incidents?status=any&since=any&owner=me");
   // The other one was theirs from the start.
   assert.deepEqual(await page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash)), [INCIDENT, "#/incidents/4809"]);
+});
+
+test("a list of incidents says where it ends", async t => {
+  const { page } = await workbench(t);
+  const rows = () => page.run(() => document.querySelectorAll("tbody tr").length);
+  // The invented incidents are all older than a day.
+  await page.go("#/incidents?status=any&since=24h");
+  assert.equal(await rows(), 0);
+  assert.match(await page.text("main .after"), /^Only incidents created in the last 24 hours are shown\./);
+  await page.click("Show older ones");
+  await page.wait("the older incidents", () => document.querySelectorAll("tbody tr").length === 4);
+  assert.deepEqual([await page.value("Created"), await page.text("main .after"), await page.run(() => location.hash)], ["any", null, "#/incidents?status=any&since=any"]);
 });
 
 test("an app is not offered incidents of its own", async t => {
@@ -180,7 +192,7 @@ test("a query goes on while another page is open", async t => {
 
 test("a new tab works while another one is open", async t => {
   const { page, newTab, adopt } = await workbench(t);
-  await page.go("#/incidents?status=any&since=90d");
+  await page.go("#/incidents?status=any&since=any");
   const { x, y } = await page.run(() => { const r = [...document.querySelectorAll("tbody a")].find(a => a.hash === "#/incidents/4821").getBoundingClientRect(); return { x: r.x + 8, y: r.y + 8 }; });
   for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "middle", clickCount: 1 });
   const second = await adopt([page.id]);

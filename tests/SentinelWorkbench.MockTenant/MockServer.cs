@@ -282,6 +282,11 @@ public sealed class MockServer : IAsyncDisposable
             {
                 items = items.Where(i => (string?)i[parts[0]] == parts[2].Trim('\'').Replace("''", "'"));
             }
+            else if (parts[1] == "ge")
+            {
+                var start = DateTimeOffset.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
+                items = items.Where(i => DateTimeOffset.Parse((string)i[parts[0]]!, System.Globalization.CultureInfo.InvariantCulture) >= start);
+            }
         }
 
         return items;

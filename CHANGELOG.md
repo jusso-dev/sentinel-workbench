@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.9.1
+
+- The Incidents page can show incidents of any age, and says so when it leaves out older ones, with a button to show them. Before, it started with the last 7 days and could go back 90 at most. An incident that had been open for longer was not in the list, and nothing pointed that out.
+
 ## 0.9.0
 
 - Take an incident with one click: its page has a new **Assign to me** button. On the command line, use `incidents assign <id> --to me`. Before, you had to type your sign-in name each time. Defender accepts any text as an owner, so with a mistake in it, the incident was in nobody's queue.
