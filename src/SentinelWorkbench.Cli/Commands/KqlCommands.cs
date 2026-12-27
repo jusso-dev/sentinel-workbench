@@ -15,6 +15,7 @@ internal static class KqlCommands
     {
         Run(context),
         Validate(context),
+        Test(context),
     };
 
     private static Command Run(CommandContext context)
@@ -132,6 +133,64 @@ internal static class KqlCommands
             }
 
             context.Host.Out.WriteLine($"{paths.Length} file(s) checked{(compile ? ", including a live compile" : "")}. No errors.");
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command Test(CommandContext context)
+    {
+        var file = new Argument<string>("file") { Description = "Rule .yaml file, for Sentinel or Defender." };
+        var since = new Option<string?>("--since") { Description = "Look back this far instead of as far as the rule does, such as 7d, to see how much it would find." };
+        var rows = new Option<int>("--rows") { Description = "How many rows to show.", DefaultValueFactory = _ => 10 };
+        var command = new Command("test", "Run a rule's query the way the rule would, and say whether it would raise an alert now. Changes nothing.") { file, since, rows };
+        context.Handle(command, async (parse, cancellationToken) =>
+        {
+            var workbench = context.Open(parse);
+            var findings = new List<Finding>();
+            var document = RuleRepository.ReadSingle(parse.GetValue(file)!, context.Host.WorkingDirectory, workbench.Config, null, findings);
+            if (document is not null)
+            {
+                findings.AddRange(RuleValidator.Validate(document));
+            }
+
+            if (GitOpsCommands.PrintFindings(context, findings) || document is null)
+            {
+                return 1;
+            }
+
+            if (document.Query is not { } query)
+            {
+                throw new WorkbenchException($"{document.Kind} rules have no query to test.");
+            }
+
+            var own = RuleTrigger.Window(document);
+            var range = parse.GetValue(since) is { } given ? Durations.ParseFlexible(given) : own ?? KqlClient.DefaultRange;
+            var result = await workbench.Kql.RunAsync(document.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, query, range, cancellationToken);
+
+            var output = context.Host.Out;
+            var count = result.Rows.Count;
+            output.WriteLine($"{Text.Printable(document.DisplayName)}: {count:N0} {(count == 1 ? "row" : "rows")} in the last {KqlLookback.Describe(range)}.");
+            var (alerts, reason) = RuleTrigger.Judge(document, count);
+            output.WriteLine(range == own ? $"It {(alerts ? "would" : "would not")} raise an alert now. {reason}"
+                : own is { } window ? $"{reason} Each run reads the last {KqlLookback.Describe(window)}, so this is not one run."
+                : $"{reason} " + (RuleTrigger.IsContinuous(document) ? "It looks at events as they arrive, so this is not one run." : "The file does not say how far back it reads, so this may not match one run."));
+            if (result.Warning is not null)
+            {
+                context.Host.Error.WriteLine($"warning: {Text.Printable(result.Warning)}");
+            }
+
+            var shown = Math.Clamp(parse.GetValue(rows), 0, count);
+            if (shown > 0)
+            {
+                output.WriteLine();
+                context.WriteTable([.. result.Columns.Select(c => c.Name)], result.Rows.Take(shown).Select(r => r.Select(KqlCells.Text).ToArray()));
+                if (count > shown)
+                {
+                    output.WriteLine($"{count - shown:N0} more. Use --rows to see them.");
+                }
+            }
+
             return 0;
         });
         return command;

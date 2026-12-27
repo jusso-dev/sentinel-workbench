@@ -247,6 +247,29 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Rule_can_be_tried_before_it_is_deployed()
+    {
+        // The mock answers every log query with 3 rows.
+        void Rule(string trigger, int threshold) => _repo.Write("r.yaml", Make.Live(Make.Scheduled(name: "Try me").With("queryPeriod", "PT5H").With("triggerOperator", trigger).With("triggerThreshold", threshold)).Document.ToYaml("r.kql"));
+        _repo.Write("r.kql", "SigninLogs\n| project TimeGenerated, IPAddress\n");
+
+        Rule("GreaterThan", 0);
+        var fires = await Run("kql", "test", "r.yaml", "--rows", "1");
+        Assert.Equal((0, ""), (fires.ExitCode, fires.Error));
+        Assert.StartsWith("Try me: 3 rows in the last 5 hours.\nIt would raise an alert now. It alerts on any row.\n", fires.Out.ReplaceLineEndings("\n"));
+        Assert.Contains("2 more. Use --rows to see them.", fires.Out);
+
+        Rule("GreaterThan", 3);
+        Assert.Contains("It would not raise an alert now. It alerts on more than 3 rows.", (await Run("kql", "test", "r.yaml")).Out);
+        Assert.Contains("3 rows in the last 7 days.\nIt alerts on more than 3 rows. Each run reads the last 5 hours, so this is not one run.", (await Run("kql", "test", "r.yaml", "--since", "7d")).Out.ReplaceLineEndings("\n"));
+
+        _repo.Write("r.kql", "SigninLogs | wher x\n");
+        var broken = await Run("kql", "test", "r.yaml");
+        Assert.Equal((1, ""), (broken.ExitCode, broken.Out));
+        Assert.Contains("r.kql:1: error:", broken.Error);
+    }
+
+    [Fact]
     public async Task Access_errors_name_the_cause_and_fix()
     {
         _tenant.GraphRoles.Remove("CustomDetection.ReadWrite.All");
@@ -625,6 +648,7 @@ public sealed class WebServerTests : IAsyncLifetime
     {
         var body = (await Send(HttpMethod.Get, "/api/rules/" + rule)).Body;
         Assert.Contains("queryFile: " + file, body.Str("yaml"));
+        Assert.Equal(rule.StartsWith("sentinel", StringComparison.Ordinal), body.Str("window") is not null);
         Assert.DoesNotContain(body.Str("query")!.Split('\n')[^1], body.Str("yaml"));
     }
 

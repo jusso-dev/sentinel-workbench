@@ -49,6 +49,10 @@ public static class Durations
         throw new WorkbenchException($"'{text}' is not a duration. Use a short form such as 30m, 24h or 7d, or ISO 8601 such as PT24H.");
     }
 
+    /// <summary>The short form that <see cref="ParseFlexible"/> reads, such as 14d, 24h or 90m.</summary>
+    public static string ToShort(TimeSpan value) =>
+        value.TotalDays >= 2 && value.TotalDays % 1 == 0 ? $"{value.TotalDays:0}d" : value.TotalHours % 1 == 0 ? $"{value.TotalHours:0}h" : $"{Math.Ceiling(value.TotalMinutes):0}m";
+
     public static string ToIso(TimeSpan value) => XmlConvert.ToString(value);
 
     /// <summary>Gives equal durations one spelling, so PT60M and PT1H do not show up as drift.</summary>

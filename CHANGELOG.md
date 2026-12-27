@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.7.0
+
+- New command `kql test <rule file>`. It runs the rule's query over the time the rule reads, and says whether the rule would raise an alert now and why, before you deploy it. Add `--since 7d` to see how much it would find over a longer time. It works for Sentinel rules and Defender detections, and changes nothing.
+- **Open in KQL** on a rule's page now searches the time the rule reads, and not always the last 24 hours.
+
 ## 0.6.1
 
 - `gitops plan` now says when a new rule already exists in the tenant under another ID, with the same name or the same query. Applying it would create a second copy, and every alert would come twice. `rules diff` and `rules apply` say so too, and `detections create` asks first.

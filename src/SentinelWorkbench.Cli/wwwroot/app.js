@@ -356,7 +356,7 @@ async function ruleView(source, id) {
     kql && [
       h("h2", {}, "Query"), messages, kql.node,
       h("div", { class: "row tools" }, save, revert,
-        h("button", { type: "button", onclick: () => { pending = { query: kql.input.value, engine: source === "sentinel" ? "logs" : "hunting" }; location.hash = "#/kql"; } }, "Open in KQL"))],
+        h("button", { type: "button", onclick: () => { pending = { query: kql.input.value, engine: source === "sentinel" ? "logs" : "hunting", ...(rule.window && { since: rule.window }) }; location.hash = "#/kql"; } }, "Open in KQL"))],
     h("h2", {}, "Settings"),
     definition);
 }
@@ -547,6 +547,17 @@ async function incidentView(id) {
 let pending = null;
 const kqlState = { query: "SecurityIncident\n| summarize Incidents = dcount(IncidentNumber) by Severity\n| order by Incidents desc", engine: "logs", since: "24h", result: null };
 
+const ranges = [["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]];
+
+// Picks a time range. One that a rule brought along, such as 14d, is added to the list first.
+function setRange(node, value) {
+  if (![...node.options].some(o => o.value === value)) {
+    const [, count, unit] = value.match(/^(\d+)([mhd])$/) || [];
+    node.append(h("option", { value }, count ? `Last ${count} ${{ m: "minutes", h: "hours", d: "days" }[unit]}` : value));
+  }
+  node.value = value;
+}
+
 function readHistory() {
   try { return JSON.parse(localStorage.getItem(HISTORY)) || []; } catch { return []; }
 }
@@ -560,7 +571,8 @@ function kqlView() {
   const run = h("button", { type: "button", class: "primary", title: "Ctrl+Enter or Cmd+Enter" }, "Run query");
   const stop = h("button", { type: "button", class: "idle" }, "Stop");
   const engine = select([["logs", "Log Analytics"], ["hunting", "Advanced hunting"]], kqlState.engine, e => { kqlState.engine = e.target.value; });
-  const since = select([["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]], kqlState.since, e => { kqlState.since = e.target.value; });
+  const since = select(ranges, kqlState.since, e => { kqlState.since = e.target.value; });
+  setRange(since, kqlState.since);
   let controller = null;
 
   kql.input.addEventListener("input", () => { kqlState.query = kql.input.value; });
@@ -581,7 +593,7 @@ function kqlView() {
     clear.classList.toggle("idle", items.length === 0);
     render(past, ...(items.length === 0 ? [h("p", { class: "empty" }, "Queries you run appear here, so you can run them again. They stay in this browser.")] : items.map(item =>
       h("button", { type: "button", title: item.query, onclick: () => {
-        kqlState.query = item.query; kqlState.engine = engine.value = item.engine; kqlState.since = since.value = item.since; kql.set(item.query); kql.input.focus();
+        kqlState.query = item.query; kqlState.engine = engine.value = item.engine; kqlState.since = item.since; setRange(since, item.since); kql.set(item.query); kql.input.focus();
       } }, h("small", {}, item.engine === "logs" ? "Log Analytics, " : "Advanced hunting, ", when(new Date(item.at).toISOString())), item.query.split("\n").slice(0, 2).join("\n")))));
   }
 

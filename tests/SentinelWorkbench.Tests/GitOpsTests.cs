@@ -236,6 +236,45 @@ public sealed class RepositoryTests
     }
 
     [Theory]
+    [InlineData("GreaterThan", 0, 1, true, "any row")]
+    [InlineData("GreaterThan", 0, 0, false, "any row")]
+    [InlineData("GreaterThan", 200, 200, false, "more than 200 rows")]
+    [InlineData("GreaterThan", 1000, 1001, true, "more than 1,000 rows")]
+    [InlineData("LessThan", 1, 0, true, "fewer than 1 rows")]
+    [InlineData("Equal", 0, 0, true, "exactly 0 rows")]
+    [InlineData("NotEqual", 5, 5, false, "other than 5")]
+    public void Rule_alerts_as_its_threshold_says(string trigger, int threshold, int rows, bool alerts, string reason)
+    {
+        var (result, why) = RuleTrigger.Judge(Make.Live(Make.Scheduled().With("triggerOperator", trigger).With("triggerThreshold", threshold)).Document, rows);
+        Assert.Equal(alerts, result);
+        Assert.Contains(reason, why);
+    }
+
+    [Theory]
+    [InlineData("PT1H", "DeviceEvents | take 1", "4h")]
+    [InlineData("P1D", "DeviceEvents | take 1", "30d")]
+    [InlineData("PT0S", "DeviceEvents | take 1", null)]
+    [InlineData("PT1H", "SigninLogs | take 1", null)]
+    public void Detection_reads_what_its_frequency_gives_it(string frequency, string query, string? window)
+    {
+        var rule = Make.Live(Make.Detection().With("schedule", new JsonObject { ["frequency"] = frequency }).With("queryCondition", new JsonObject { ["queryText"] = query })).Document;
+        Assert.Equal(window, RuleTrigger.Window(rule) is { } span ? Durations.ToShort(span) : null);
+        Assert.Equal((true, false), (RuleTrigger.Judge(rule, 1).Alerts, RuleTrigger.Judge(rule, 0).Alerts));
+    }
+
+    [Theory]
+    [InlineData("P14D", "14d")]
+    [InlineData("P1D", "24h")]
+    [InlineData("PT5H", "5h")]
+    [InlineData("PT90M", "90m")]
+    [InlineData("P2DT1H", "49h")]
+    public void Short_durations_can_be_read_back(string iso, string text)
+    {
+        Assert.True(Durations.TryParseIso(iso, out var span));
+        Assert.Equal((text, span), (Durations.ToShort(span), Durations.ParseFlexible(text)));
+    }
+
+    [Theory]
     [InlineData(50, 5, null)]
     [InlineData(51, 0, "The files turn on 51 NRT rules, and Sentinel runs 50 in a workspace")]
     public void Too_many_active_rules_are_a_warning(int on, int off, string? message)
