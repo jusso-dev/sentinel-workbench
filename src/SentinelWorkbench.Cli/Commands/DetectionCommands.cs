@@ -24,7 +24,7 @@ internal static class DetectionCommands
         Migrate(context),
     };
 
-    private static Argument<string> Id() => new("id") { Description = "Custom detection ID." };
+    private static Argument<string> Id() => new("id") { Description = "The detection's ID, or its full name in quotes." };
 
     private static string Label(DetectionRule rule) => rule.IsAutoDisabled ? "AUTO DISABLED" : rule.Status;
 
@@ -61,7 +61,7 @@ internal static class DetectionCommands
         var command = new Command("get", "Show one custom detection.") { id, format };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var rule = await context.Open(parse).Defender.GetAsync(parse.GetValue(id)!, cancellationToken);
+            var rule = await RuleLookup.DefenderAsync(context.Open(parse), parse.GetValue(id)!, cancellationToken);
             switch (parse.GetValue(format))
             {
                 case "json": context.WriteJson(rule.Raw); break;
@@ -143,7 +143,9 @@ internal static class DetectionCommands
         var command = new Command(enabled ? "enable" : "disable", enabled ? "Turn a custom detection on." : "Turn a custom detection off.") { id };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var rule = await LiveCheck.SetDefenderAsync(context.Open(parse), parse.GetValue(id)!, enabled, cancellationToken);
+            var workbench = context.Open(parse);
+            var found = await RuleLookup.DefenderAsync(workbench, parse.GetValue(id)!, cancellationToken);
+            var rule = await LiveCheck.SetDefenderAsync(workbench, found.Id, enabled, cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.DisplayName)} is {Label(rule)}.");
             return 0;
         });
@@ -157,14 +159,14 @@ internal static class DetectionCommands
         var command = new Command("delete", "Delete a custom detection.") { id, yes };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var defender = context.Open(parse).Defender;
-            var rule = await defender.GetAsync(parse.GetValue(id)!, cancellationToken);
+            var workbench = context.Open(parse);
+            var rule = await RuleLookup.DefenderAsync(workbench, parse.GetValue(id)!, cancellationToken);
             if (!context.Host.Confirm($"Delete '{Text.Printable(rule.DisplayName)}' ({rule.Id})?", parse.GetValue(yes)))
             {
                 return 1;
             }
 
-            await defender.DeleteAsync(rule.Id, cancellationToken);
+            await workbench.Defender.DeleteAsync(rule.Id, cancellationToken);
             context.Host.Out.WriteLine("Deleted.");
             return 0;
         });
@@ -195,7 +197,7 @@ internal static class DetectionCommands
     private static Command Migrate(CommandContext context)
     {
         var format = CommandContext.Format("table", "json");
-        var rule = new Option<string?>("--rule") { Description = "Sentinel rule ID. Shows every gap for that rule." };
+        var rule = new Option<string?>("--rule") { Description = "A Sentinel rule, by its ID or its full name in quotes. Shows every gap for that rule." };
         var directory = new Option<string?>("--scaffold") { Description = "With --rule, write a disabled custom detection to this folder." };
         var command = new Command("migrate", "Compare Sentinel rules with Defender custom detections and convert them.") { rule, directory, format };
         context.Handle(command, async (parse, cancellationToken) =>
@@ -227,7 +229,7 @@ internal static class DetectionCommands
                 return 0;
             }
 
-            var source = await workbench.Sentinel.GetAsync(id, cancellationToken);
+            var source = await RuleLookup.SentinelAsync(workbench, id, cancellationToken);
             var assessment = Migration.Assess(source, detections);
             if (parse.GetValue(format) == "json")
             {

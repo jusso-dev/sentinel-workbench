@@ -216,16 +216,16 @@ Query history stays in your browser's local storage. Use **Clear history** on a 
 
 ## Command reference
 
-Add `--help` to any command for all of its options. Most list commands accept `-o json`.
+Add `--help` to any command for all of its options. Most list commands accept `-o json`. Where a command takes a rule, give its ID or its full name in quotes, such as `rules get "Break glass account used"`.
 
 | Command | What it does |
 | --- | --- |
 | `auth doctor` | Test every API and name missing roles |
 | `auth setup` | Create the app registration for desktop sign-in |
 | `auth login`, `auth logout` | Sign in through the browser or with a device code, or remove the saved sign-in |
-| `rules list`, `rules get <id>` | Show Sentinel analytics rules |
+| `rules list`, `rules get <rule>` | Show Sentinel analytics rules |
 | `rules health` | Find `AUTO DISABLED`, disabled and misconfigured rules. Add `--fail-on-issues` for scheduled checks |
-| `rules enable <id>`, `rules disable <id>` | Turn a rule on or off |
+| `rules enable <rule>`, `rules disable <rule>` | Turn a rule on or off |
 | `rules diff --file`, `rules apply --file` | Compare or deploy one rule file |
 | `rules export` | Save rules to YAML and KQL files |
 | `rules import <file or folder>` | Convert community rules from Microsoft's Azure-Sentinel repository, described below |
@@ -233,7 +233,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections create --file`, `update --file` | Deploy one custom detection. `update` shows the change and asks first |
 | `detections enable`, `disable`, `delete` | Change or remove one |
 | `detections migrate` | Check which Sentinel rules can become custom detections |
-| `detections migrate --rule <id> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
+| `detections migrate --rule <rule> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
 | `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since`. `--owner me` shows your own |
 | `incidents show <id>` | Show one incident with its alerts, evidence and comments |
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident. `assign <id> --to me` takes it yourself. Asks before it replaces an owner or classification that someone else has set |

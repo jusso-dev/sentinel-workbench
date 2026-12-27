@@ -23,7 +23,7 @@ internal static class RuleCommands
         Health(context),
     };
 
-    private static Argument<string> Id() => new("id") { Description = "Rule ID (the last part of its Azure resource ID)." };
+    private static Argument<string> Id() => new("id") { Description = "The rule's ID, or its full name in quotes." };
 
     private static Command List(CommandContext context)
     {
@@ -79,7 +79,7 @@ internal static class RuleCommands
         var command = new Command("get", "Show one rule.") { id, format };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var rule = await context.Open(parse).Sentinel.GetAsync(parse.GetValue(id)!, cancellationToken);
+            var rule = await RuleLookup.SentinelAsync(context.Open(parse), parse.GetValue(id)!, cancellationToken);
             switch (parse.GetValue(format))
             {
                 case "json": context.WriteJson(rule.Raw); break;
@@ -99,7 +99,9 @@ internal static class RuleCommands
         var command = new Command(verb, enabled ? "Turn a rule on. Also clears an AUTO DISABLED name." : "Turn a rule off.") { id };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var rule = await LiveCheck.SetSentinelAsync(context.Open(parse), parse.GetValue(id)!, enabled, cancellationToken);
+            var workbench = context.Open(parse);
+            var found = await RuleLookup.SentinelAsync(workbench, parse.GetValue(id)!, cancellationToken);
+            var rule = await LiveCheck.SetSentinelAsync(workbench, found.Id, enabled, cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.CleanDisplayName)} is {Status(rule)}.");
             return 0;
         });
@@ -155,14 +157,14 @@ internal static class RuleCommands
 
     private static Command Export(CommandContext context)
     {
-        var id = new Option<string?>("--id") { Description = "Export only this rule." };
+        var id = new Option<string?>("--id") { Description = "Export only the rule with this ID or full name." };
         var directory = new Option<string>("--dir", "-d") { Description = "Folder to write to.", DefaultValueFactory = _ => "exported-rules" };
         var command = new Command("export", "Save rules as YAML and .kql files. Existing files are never overwritten.") { id, directory };
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var workbench = context.Open(parse);
             var (rules, warning) = parse.GetValue(id) is { } one
-                ? new([await workbench.Sentinel.GetAsync(one, cancellationToken)], null)
+                ? new([await RuleLookup.SentinelAsync(workbench, one, cancellationToken)], null)
                 : await workbench.Sentinel.ListAsync(cancellationToken);
             var target = Path.GetFullPath(parse.GetValue(directory)!, context.Host.WorkingDirectory);
             foreach (var rule in rules)

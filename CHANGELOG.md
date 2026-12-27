@@ -7,6 +7,8 @@ Each release on GitHub uses the matching section below as its notes.
 - Take an incident with one click: its page has a new **Assign to me** button. On the command line, use `incidents assign <id> --to me`. Before, you had to type your sign-in name each time. Defender accepts any text as an owner, so with a mistake in it, the incident was in nobody's queue.
 - See only your own incidents by choosing `me` as the owner on the Incidents page, or with `incidents list --owner me`. The page's address keeps that choice, so you can bookmark it.
 - Both need you to be signed in yourself. An app, such as in a pipeline, has no incidents of its own, and the tool says so.
+- Commands that take a rule now accept its full name as well as its ID, such as `rules disable "Mass download from SharePoint"`. This applies to `rules get`, `enable`, `disable` and `export --id`, and to `detections get`, `enable`, `disable`, `delete` and `migrate --rule`. The whole name has to match, and if more than one rule has it, nothing is done and their IDs are listed.
+- When there is no such rule, the message says so and suggests names that are close. Before, it was only "HTTP 404 NotFound".
 
 ## 0.8.11
 

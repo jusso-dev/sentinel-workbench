@@ -353,6 +353,51 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Rules_can_be_given_by_name()
+    {
+        const string Id = "a4b7e2d1-93c6-4f0b-8f0f-6b7c8d9e0003";
+        Assert.Contains($"id: {Id}", (await Run("rules", "get", "mass download from sharepoint ")).Out);
+        Assert.Contains("Mass download from SharePoint is disabled.", (await Run("rules", "disable", "Mass download from SharePoint")).Out);
+        Assert.False(_tenant.AlertRules[Id].Bool("properties", "enabled"));
+        // With or without what Sentinel puts in front of the name.
+        Assert.Contains("0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001", (await Run("rules", "get", "AUTO DISABLED Rare process on domain controllers")).Out);
+        Assert.Contains("kind: NRT", (await Run("rules", "get", "Break glass account used")).Out);
+        Assert.Contains("1 rules exported.", (await Run("rules", "export", "--id", "Break glass account used")).Out);
+        Assert.Contains("(NRT): ready", (await Run("detections", "migrate", "--rule", "Break glass account used")).Out);
+        Assert.Contains("id: lsass-memory-read", (await Run("detections", "get", "LSASS memory read by unsigned process")).Out);
+        Assert.Contains("Deleted.", (await Run("detections", "delete", "LSASS memory read by unsigned process", "--yes")).Out);
+        Assert.False(_tenant.Detections.ContainsKey("lsass-memory-read"));
+    }
+
+    [Theory]
+    [InlineData("rules get 73e01a99-5cd7-4139-a149-000000000000", "There is no Sentinel rule with the ID or name '73e01a99-5cd7-4139-a149-000000000000'.", "Run 'rules list' to see them all.")]
+    [InlineData("rules disable sharepoint", "There is no Sentinel rule with the ID or name 'sharepoint'.", "Did you mean 'Mass download from SharePoint'?")]
+    [InlineData("rules disable Mass download from SharePiont", "There is no Sentinel rule", "Did you mean 'Mass download from SharePoint'?")]
+    [InlineData("rules disable for", "There is no Sentinel rule", "Did you mean 'Impossible travel for privileged users'?")]
+    [InlineData("rules disable on", "There is no Sentinel rule", "Give the whole name. These contain that text: '")]
+    [InlineData("detections delete a", "There is no custom detection with the ID or name 'a'.", "Give the whole name. These contain that text: '")]
+    public async Task Rule_that_does_not_exist_is_explained(string command, string error, string fix)
+    {
+        var parts = command.Split(' ', 3);
+        var result = await Run([.. parts, .. parts[1] == "delete" ? ["--yes"] : Array.Empty<string>()]);
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("error: " + error, result.Error);
+        Assert.Contains("fix:   " + fix, result.Error);
+        Assert.DoesNotContain(_tenant.Calls, c => c.StartsWith("PUT", StringComparison.Ordinal) || c.StartsWith("DELETE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Name_that_two_rules_share_changes_neither()
+    {
+        _tenant.AlertRules["5f0c9f7e-1c0e-49a5-8a43-0f5a4b1c0002"]["properties"]!["displayName"] = "Mass download from SharePoint";
+        var result = await Run("rules", "disable", "Mass download from SharePoint");
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("error: 2 rules are called 'Mass download from SharePoint': ", result.Error);
+        Assert.Contains("5f0c9f7e-1c0e-49a5-8a43-0f5a4b1c0002", result.Error);
+        Assert.DoesNotContain(_tenant.Calls, c => c.StartsWith("PUT", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Me_is_the_person_who_is_signed_in()
     {
         // An app has no incidents of its own.
