@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.3
+
+- The plan on a pull request now says when an "added" rule is not new, but was deleted in the tenant. Before, a rule that someone had deleted in the portal looked like a new one in the next pull request, and came back when it was merged.
+
 ## 0.8.2
 
 - In a busy tenant, a list of incidents or alerts no longer shows some of them twice. This happened when new ones arrived while the list was being read.

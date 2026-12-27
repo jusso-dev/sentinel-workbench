@@ -58,7 +58,11 @@ public static class Planner
     /// Compares Git with the tenant. The base revision tells apart a change made in Git (modified, deleted) from
     /// one made in the portal (drifted, unmanaged). Without a base, every difference counts as drift.
     /// </summary>
-    public static Plan Build(IReadOnlyList<RuleDocument> desired, LiveRules live, IReadOnlyList<RuleDocument>? baseRules)
+    /// <param name="baseWasDeployed">
+    /// True when the base is what was deployed before, as in a pipeline. The default base, HEAD, also holds what was only just
+    /// committed.
+    /// </param>
+    public static Plan Build(IReadOnlyList<RuleDocument> desired, LiveRules live, IReadOnlyList<RuleDocument>? baseRules, bool baseWasDeployed = false)
     {
         // A live rule that was not read would look new, and applying it would overwrite the tenant without any check.
         if (desired.Where(live.MayHaveMissed).ToList() is { Count: > 0 } unknown)
@@ -79,7 +83,11 @@ public static class Planner
         }
 
         // Only rules that Git does not have. Two files with one query can be on purpose, such as for two thresholds.
-        items = [.. items.Select(i => i.Change != ChangeKind.Added ? i : i with { Note = TwinNote(i.Desired!, liveByKey.Values.Select(l => l.Document)) })];
+        items = [.. items.Select(i => i.Change != ChangeKind.Added ? i : i with
+        {
+            Note = TwinNote(i.Desired!, liveByKey.Values.Select(l => l.Document))
+                ?? (baseWasDeployed && baseByKey.ContainsKey(i.Desired!.Key) ? GoneNote(i.Desired!) : null),
+        })];
 
         foreach (var leftover in liveByKey.Values)
         {
@@ -111,6 +119,10 @@ public static class Planner
             })],
         };
     }
+
+    /// <summary>Without this, a rule that someone deleted in the portal comes back with the next change, and looks like a new one.</summary>
+    private static string GoneNote(RuleDocument rule) =>
+        $"This rule is not new in Git. It was deleted in the tenant, or never deployed. Apply creates it{(rule.IsEnabled ? ", switched on" : "")}. If it should stay away, delete its file too.";
 
     /// <summary>Says when the tenant already has a rule under another ID, or null. A rule is known by its ID, so the new one would be a second copy.</summary>
     public static string? TwinNote(RuleDocument rule, IEnumerable<RuleDocument> live)

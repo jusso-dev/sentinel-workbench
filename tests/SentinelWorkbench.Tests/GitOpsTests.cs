@@ -648,6 +648,24 @@ public sealed class PlannerTests
     }
 
     [Fact]
+    public void Rule_that_was_deleted_in_the_tenant_is_not_presented_as_new()
+    {
+        PlanItem Plan(IReadOnlyList<RuleDocument>? git, bool deployed, RuleDocument? rule = null) =>
+            Assert.Single(Planner.Build([rule ?? Original], new LiveRules([], []), git, deployed).Items);
+
+        var gone = Plan([Original], deployed: true);
+        Assert.Equal(ChangeKind.Added, gone.Change);
+        Assert.Equal("This rule is not new in Git. It was deleted in the tenant, or never deployed. Apply creates it, switched on. If it should stay away, delete its file too.", gone.Note);
+        Assert.Contains("Apply creates it. If", Plan([Original], true, Make.Live(Make.Scheduled(enabled: false)).Document).Note);
+        Assert.Contains("not new in Git", PlanRenderer.Markdown(new([gone], [])));
+
+        // A rule that really is new, and one that was only just committed.
+        Assert.Null(Plan([], deployed: true).Note);
+        Assert.Null(Plan([Original], deployed: false).Note);
+        Assert.Null(Plan(null, deployed: false).Note);
+    }
+
+    [Fact]
     public void A_change_on_both_sides_is_drift_with_a_warning() =>
         Assert.Contains("Changed both in Git and in the tenant", Plan(Edited, Make.Scheduled().With("severity", "Low"), Original).Note);
 
