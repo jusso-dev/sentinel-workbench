@@ -70,7 +70,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         if (timespan > DefenderHistory && KqlAnalysis.Run(query).Words.Overlaps(KqlTables.Defender))
         {
-            yield return "Defender normally keeps 30 days of its own data, so older events may be missing.";
+            yield return "Defender keeps its own data for 30 days, or 90 with Microsoft 365 E5, so older events may be missing.";
         }
 
         if (rows >= MaxHuntingRows)

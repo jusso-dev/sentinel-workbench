@@ -234,7 +234,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections health` | The same as `rules health`, for custom detections |
 | `detections create --file`, `update --file` | Deploy one custom detection. `update` shows the change and asks first |
 | `detections enable`, `disable`, `delete` | Change or remove one |
-| `detections migrate` | Check which Sentinel rules can become custom detections |
+| `detections migrate` | Check which Sentinel rules can become custom detections, and what each one needs first |
 | `detections migrate --rule <rule> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
 | `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since`. `--owner me` shows your own, and `--status open` those that are not finished |
 | `incidents show <id>` | Show one incident with its alerts, evidence and comments |

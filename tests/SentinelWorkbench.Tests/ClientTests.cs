@@ -343,6 +343,15 @@ public sealed class MigrationTests
         Assert.Equal(mentioned, Assess(Make.Scheduled().With("tactics", tactics.Split(',').ToJsonArray())).Gaps.Any(g => g.Title == "Several tactics"));
 
     [Fact]
+    public void Rule_on_a_saved_function_needs_changes()
+    {
+        var result = Assess(Make.Scheduled(query: "imAuthentication | where x"));
+        Assert.Equal("needs changes", result.Verdict);
+        Assert.StartsWith("The query uses imAuthentication, saved in the Sentinel workspace.", Assert.Single(result.Gaps, g => g.Title == "Saved functions").Detail);
+        Assert.Equal("ready", Assess(Make.Scheduled(query: "_Im_Authentication | where x")).Verdict);
+    }
+
+    [Fact]
     public void Kinds_without_a_query_are_not_eligible()
     {
         var fusion = new JsonObject { ["name"] = "f", ["kind"] = "Fusion", ["properties"] = new JsonObject { ["displayName"] = "Fusion" } };
@@ -677,7 +686,7 @@ public sealed class KqlClientTests
     [InlineData(KqlEngine.LogAnalytics, "DeviceEvents", 90, null)]
     [InlineData(KqlEngine.Hunting, "DeviceEvents", 30, null)]
     [InlineData(KqlEngine.Hunting, "SigninLogs", 90, null)]
-    [InlineData(KqlEngine.Hunting, "DeviceEvents", 90, "Defender normally keeps 30 days of its own data, so older events may be missing.")]
+    [InlineData(KqlEngine.Hunting, "DeviceEvents", 90, "Defender keeps its own data for 30 days, or 90 with Microsoft 365 E5, so older events may be missing.")]
     [InlineData(KqlEngine.LogAnalytics, "T\n| where a in ('x\u200B', 'y', 'z\u200B')", 1, "Line 2: This text has a character that cannot be seen (U+200B), so it may never match. It often comes along when a value is copied. Delete it, or write \\u200B if it is meant. The query has 1 more like this.")]
     [InlineData(KqlEngine.Hunting, "AADSpnSignInEventsBeta", 1, "'AADSpnSignInEventsBeta' was replaced by 'EntraIdSpnSignInEvents'. Microsoft replaced it on 19 October 2026 and changed the queries in the tenant, so a file with the old name would undo that.")]
     public async Task Search_that_covered_less_than_asked_says_so(KqlEngine engine, string query, int days, string? warning)

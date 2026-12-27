@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.15.2
+
+- `detections migrate` finds rules that use a function saved in the Sentinel workspace, such as the ASIM parser `imAuthentication`. Custom detections do not support those, and such a rule was called ready. Functions that come with Sentinel, such as `_Im_Authentication` and `_GetWatchlist`, are fine.
+- For a Defender query over more than 30 days, the note says that Microsoft 365 E5 now keeps 90 days.
+
 ## 0.15.1
 
 - `gitops validate` warns when YAML cuts off the end of a name, a description or an alert text. A `#` after a space starts a comment, so `displayName: Blocked range, ticket #4821` without quotes was deployed as "Blocked range, ticket", and nothing said so. A comment with a space after the `#` gets no warning.

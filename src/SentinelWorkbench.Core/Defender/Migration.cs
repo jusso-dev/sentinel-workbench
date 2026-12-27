@@ -108,6 +108,12 @@ public static class Migration
             Add(GapLevel.Manual, "Cross-workspace query", "The workspace() operator is not supported in custom detections yet.");
         }
 
+        if (analysis.SavedFunctions is { Count: > 0 } functions)
+        {
+            // From https://learn.microsoft.com/defender-xdr/advanced-hunting-microsoft-defender#known-issues.
+            Add(GapLevel.Manual, "Saved functions", $"The query uses {string.Join(", ", functions)}, saved in the Sentinel workspace. Custom detections do not support such functions. Put the function's own query in its place, or, for an ASIM parser, use the one that comes with Sentinel, such as _Im_Authentication.");
+        }
+
         var overrides = properties.Obj("alertDetailsOverride");
         if (overrides.Str("alertSeverityColumnName") is not null || overrides.Str("alertTacticsColumnName") is not null || overrides.Arr("alertDynamicProperties") is { Count: > 0 })
         {

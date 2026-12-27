@@ -15,6 +15,12 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
     /// <summary>Where the query reads every table, with "search *" or "union *", or null.</summary>
     public KqlToken? EveryTable { get; private init; }
 
+    /// <summary>
+    /// Functions that the query reads from as if they were tables, and that somebody saved in the workspace, such as the ASIM parser
+    /// imAuthentication. Those that come with Sentinel start with an underscore and are not in here.
+    /// </summary>
+    public IReadOnlyList<string> SavedFunctions { get; private init; } = [];
+
     /// <summary>Says that the query reads a table which Microsoft has replaced, or null. Also one of the <see cref="Issues"/>.</summary>
     public KqlIssue? Replaced { get; private init; }
 
@@ -60,6 +66,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
         {
             EveryTable = FindEveryTable(tokens),
             Replaced = replaced,
+            SavedFunctions = FindSavedFunctions(tokens),
         };
     }
 
@@ -79,6 +86,57 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
 
         return null;
     }
+
+    private static List<string> FindSavedFunctions(List<KqlToken> tokens)
+    {
+        var declared = Enumerable.Range(0, Math.Max(0, tokens.Count - 1)).Where(i => tokens[i].Is("let")).Select(i => tokens[i + 1].Text).ToHashSet(StringComparer.Ordinal);
+        var found = new List<string>();
+        var body = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            body += token.Is("{") ? 1 : token.Is("}") ? -1 : 0;
+            if (token.Kind == KqlTokenKind.Word && !token.Text.StartsWith('_') && !declared.Contains(token.Text) && !Sources.Contains(token.Text) && !found.Contains(token.Text)
+                && (IsParser(token.Text) || (i + 1 < tokens.Count && tokens[i + 1].Is("(") && IsReadFrom(i))))
+            {
+                found.Add(token.Text);
+            }
+        }
+
+        return found;
+
+        // The parsers of the ASIM model can stand without brackets. Tables of that model have names like ASimDnsActivityLogs.
+        static bool IsParser(string name) => !name.Contains('_') && ((name.StartsWith("im", StringComparison.Ordinal) && name.Length > 2 && char.IsAsciiLetterUpper(name[2]))
+            || (name.StartsWith("vim", StringComparison.Ordinal) && name.Length > 3 && char.IsAsciiLetterUpper(name[3]))
+            || (name.StartsWith("ASim", StringComparison.Ordinal) && !name.EndsWith("Logs", StringComparison.Ordinal)));
+
+        // A call at the start of a statement or straight after "union" or "invoke" gives rows. After "let x =" or "(", and in the
+        // body of a function, which can also end with a single value, it does when a pipe follows.
+        bool IsReadFrom(int at)
+        {
+            if (at == 0 || (tokens[at - 1].Is(";") && body == 0) || tokens[at - 1].Is("union") || tokens[at - 1].Is("invoke"))
+            {
+                return true;
+            }
+
+            var opens = tokens[at - 1].Is("(") || tokens[at - 1].Is(";") || tokens[at - 1].Is("{") || (at > 2 && tokens[at - 1].Is("=") && tokens[at - 3].Is("let"));
+            var depth = 0;
+            for (var i = at + 1; opens && i < tokens.Count; i++)
+            {
+                depth += tokens[i].Kind != KqlTokenKind.Symbol ? 0 : tokens[i].Text is "(" or "[" or "{" ? 1 : tokens[i].Text is ")" or "]" or "}" ? -1 : 0;
+                if (depth == 0)
+                {
+                    return i + 1 < tokens.Count && tokens[i + 1].Is("|");
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>What Kusto itself has to start a query with, and that looks like a call.</summary>
+    private static readonly HashSet<string> Sources =
+        ["range", "datatable", "externaldata", "external_table", "table", "workspace", "app", "resource", "cluster", "database", "adx", "arg", "materialize", "view", "search", "find", "print", "union", "graph", "toscalar", "stored_query_result", "materialized_view"];
 
     private static KqlToken? FindEveryTable(List<KqlToken> tokens)
     {

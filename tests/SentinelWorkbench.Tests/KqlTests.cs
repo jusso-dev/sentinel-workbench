@@ -152,6 +152,26 @@ public sealed class KqlTests
     [InlineData("SigninLogs | where A == 'ThreatIntelligenceIndicator' // ThreatIntelligenceIndicator")]
     public void Query_that_also_reads_the_new_table_is_fine(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
+    [Theory]
+    [InlineData("imAuthentication | where x", "imAuthentication")]
+    [InlineData("imAuthentication(starttime=ago(1d)) | where x", "imAuthentication")]
+    [InlineData("union isfuzzy=true vimDnsAzureFirewall, ASimWebSession | take 1", "vimDnsAzureFirewall,ASimWebSession")]
+    [InlineData("MyLogons(7d) | where x", "MyLogons")]
+    [InlineData("MyLogons()", "MyLogons")]
+    [InlineData("let a = MyLogons() | where x; a | join kind=inner (Other(1) | take 5) on y", "MyLogons,Other")]
+    [InlineData("union MyLogons(), T", "MyLogons")]
+    [InlineData("T | invoke Enrich('x')", "Enrich")]
+    [InlineData("_Im_Authentication(starttime=ago(1d)) | join (_GetWatchlist('vip')) on $left.a == $right.b", "")]
+    [InlineData("ASimDnsActivityLogs | where x", "")]
+    [InlineData("let f = (d:timespan) { T | where TimeGenerated > ago(d) }; f(1d) | take 1", "")]
+    [InlineData("let a = ago(1d); let b = toscalar(T | count); let c = dynamic(['x']); T | where (isnotempty(x)) | extend y = strcat(a, b) | where x in ((U | project x))", "")]
+    [InlineData("range x from 1 to 3 step 1 | where x", "")]
+    [InlineData("let f = (s:string) { let t = trim(' ', s); iff(t == '', 'x', t) }; T | extend y = f(x) | summarize imNWS_mintime = min(x)", "")]
+    [InlineData("let f = () { let d = 1d; MyLogons(d) | where x }; f() | join (T) on y", "MyLogons")]
+    [InlineData("workspace('w').T | union (table('U') | take 1) | where image == 'imAuthentication'", "")]
+    [InlineData("let a = materialize(T | take 1); datatable(x:int)[1] | join (a) on x", "")]
+    public void Functions_saved_in_the_workspace_are_found(string query, string expected) => Assert.Equal(expected, string.Join(',', KqlAnalysis.Run(query).SavedFunctions));
+
     [Fact]
     public void Unseen_character_is_located()
     {
