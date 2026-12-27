@@ -228,6 +228,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `rules enable <id>`, `rules disable <id>` | Turn a rule on or off |
 | `rules diff --file`, `rules apply --file` | Compare or deploy one rule file |
 | `rules export` | Save rules to YAML and KQL files |
+| `rules import <file or folder>` | Convert community rules from Microsoft's Azure-Sentinel repository, described below |
 | `detections list`, `get`, `status` | Show Defender custom detections |
 | `detections create --file`, `update --file` | Deploy one custom detection. `update` shows the change and asks first |
 | `detections enable`, `disable`, `delete` | Change or remove one |
@@ -280,6 +281,23 @@ library:
 To work offline, clone the library and pass `--path <folder>`, or set `SENTINEL_WORKBENCH_LIBRARY_PATH`.
 
 The library is downloaded from GitHub without signing in, and nothing about your tenant is sent. Its repository cannot be changed in the config, so a pull request cannot point you at someone else's rules. The content is still checked before it is saved: every rule must pass the same validation as `gitops validate`.
+
+## Community rules from Microsoft
+
+[Azure/Azure-Sentinel](https://github.com/Azure/Azure-Sentinel) holds thousands of rules by Microsoft and the community. They use a different file format, so convert the ones you want:
+
+```bash
+git clone --depth 1 https://github.com/Azure/Azure-Sentinel
+sentinel-workbench rules import Azure-Sentinel/Detections/SigninLogs --dry-run
+sentinel-workbench rules import "Azure-Sentinel/Solutions/Microsoft Entra ID/Analytic Rules"
+```
+
+This works offline and only writes files in your repository. A rule reaches a tenant when you run `gitops apply`, like any other.
+
+- **Imported rules are off.** Each result names the tables the rule needs. Review it, then set `enabled: true` in its file.
+- **Rules that would not work are skipped, with the reason.** Some published files have mistakes, such as a misspelt setting. Correct your copy and import it again.
+- **Your edits are kept.** Importing a rule again shows the differences and leaves your file alone, unless you add `--overwrite`. That never turns a rule on or off.
+- **Hunting queries are not imported.** Run one with `kql run`.
 
 ## Detections in Git
 

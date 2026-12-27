@@ -181,6 +181,35 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void Damaged_yaml_is_always_a_message_and_never_a_fault()
+    {
+        var error = Assert.Throws<WorkbenchException>(() => YamlDocument.Parse("a: 1\nb: [\nc: 2\nd: |\n  text\n", "r.yaml"));
+        Assert.Matches(@"^r\.yaml:\d+: ", error.Message);
+
+        const string Marks = "[]{}:,-|>'\"&*#%@!?\n \t~";
+        var good = Make.Live(Make.Scheduled().With("entityMappings", JsonNode.Parse("""[{"entityType":"IP","fieldMappings":[{"identifier":"Address","columnName":"IPAddress"}]}]"""))).Document.ToYaml(null);
+        var random = new Random(20261227);
+        for (var i = 0; i < 5000; i++)
+        {
+            var text = good.ToList();
+            for (var change = random.Next(1, 4); change > 0; change--)
+            {
+                var at = random.Next(text.Count);
+                if (random.Next(2) == 0)
+                {
+                    text.RemoveRange(at, Math.Min(random.Next(1, 12), text.Count - at));
+                }
+
+                text.Insert(Math.Min(at, text.Count), Marks[random.Next(Marks.Length)]);
+            }
+
+            var damaged = string.Concat(text);
+            var thrown = Record.Exception(() => YamlDocument.Parse(damaged, "r.yaml"));
+            Assert.True(thrown is null or WorkbenchException, $"{thrown?.GetType().Name} for:\n{damaged}");
+        }
+    }
+
+    [Fact]
     public void Yaml_errors_give_the_line_once()
     {
         using var repo = new TempRepo();

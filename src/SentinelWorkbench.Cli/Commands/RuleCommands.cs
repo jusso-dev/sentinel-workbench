@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Library;
 using SentinelWorkbench.Output;
 using SentinelWorkbench.Sentinel;
 
@@ -18,6 +19,7 @@ internal static class RuleCommands
         Diff(context),
         Apply(context),
         Export(context),
+        Import(context),
         Health(context),
     };
 
@@ -170,6 +172,56 @@ internal static class RuleCommands
 
             context.Host.Out.WriteLine($"{rules.Count} rules exported.");
             return 0;
+        });
+        return command;
+    }
+
+    private static Command Import(CommandContext context)
+    {
+        var files = new Argument<string[]>("files") { Description = "Rule .yaml files in the format of Microsoft's Azure-Sentinel repository, or folders of them.", Arity = ArgumentArity.OneOrMore };
+        var enable = new Option<bool>("--enable") { Description = "Turn the new rules on. By default they are off until you have reviewed them." };
+        var overwrite = new Option<bool>("--overwrite") { Description = "Also replace rules that are already here and are different." };
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show what would be written without writing it." };
+        var command = new Command("import", "Convert community rules from Microsoft's Azure-Sentinel repository to files in yours. Works offline.") { files, enable, overwrite, dryRun };
+        context.Handle(command, (parse, _) =>
+        {
+            var config = context.Open(parse).Config;
+            LibraryCommands.RequireRepository(config);
+            var importer = new PublishedRuleImporter(config);
+            var inputs = parse.GetValue(files)!;
+            var imports = importer.Plan(inputs, context.Host.WorkingDirectory, parse.GetValue(enable), parse.GetValue(overwrite));
+            var output = context.Host.Out;
+            foreach (var import in imports)
+            {
+                // A folder can hold hundreds of other files. Only one that was named is worth a line of its own.
+                var named = inputs.Contains(import.Input);
+                if (import.Outcome != RuleImportOutcome.Unchanged && (import.Outcome != RuleImportOutcome.NotARule || named))
+                {
+                    var label = import.Outcome == RuleImportOutcome.NotARule ? "skipped" : import.Outcome.ToString().ToLowerInvariant();
+                    output.WriteLine($"{label,-10}{Text.Printable(import.File ?? import.Input)}");
+                    foreach (var note in import.Notes)
+                    {
+                        output.WriteLine($"    {Text.Printable(note)}");
+                    }
+
+                    output.Write(PlanRenderer.Fields(import.Fields));
+                }
+
+                if (!parse.GetValue(dryRun))
+                {
+                    importer.Write(import);
+                }
+            }
+
+            int Count(params RuleImportOutcome[] outcomes) => imports.Count(i => outcomes.Contains(i.Outcome));
+            output.WriteLine($"{(parse.GetValue(dryRun) ? "Dry run: " : "")}{Count(RuleImportOutcome.New)} new, {Count(RuleImportOutcome.Overwrite)} replaced, {Count(RuleImportOutcome.Unchanged)} unchanged, {Count(RuleImportOutcome.Kept)} kept, {Count(RuleImportOutcome.Skipped)} skipped, {Count(RuleImportOutcome.NotARule)} not rules.");
+            if (!parse.GetValue(dryRun) && Count(RuleImportOutcome.New) > 0)
+            {
+                output.WriteLine(parse.GetValue(enable) ? "The new rules start alerting once they are applied." : "New rules are off. Review them, turn on the ones you want, then run 'gitops plan'.");
+            }
+
+            // Asking for a file by name and not getting it is a failure. One of many in a folder is not.
+            return Task.FromResult(imports.Any(i => i.Outcome is RuleImportOutcome.Skipped or RuleImportOutcome.NotARule && inputs.Contains(i.Input)) ? 1 : 0);
         });
         return command;
     }

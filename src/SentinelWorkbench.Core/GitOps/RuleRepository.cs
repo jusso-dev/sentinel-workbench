@@ -35,21 +35,7 @@ public static partial class RuleRepository
             }
 
             var found = new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Where(f => IsRuleFile(f.Name)).ToList();
-            var read = new (string? Text, string? Refused, ExceptionDispatchInfo? Error)[found.Count];
-
-            // Security software scans each file as it is opened, which can take longer than all the other work together.
-            Parallel.For(0, found.Count, new ParallelOptions { MaxDegreeOfParallelism = FilesAtOnce }, i =>
-            {
-                try
-                {
-                    read[i] = Refusal(found[i], folder) is { } reason ? (null, reason, null) : (File.ReadAllText(found[i].FullName), null, null);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    read[i].Error = ExceptionDispatchInfo.Capture(ex);
-                }
-            });
-
+            var read = ReadAll(found, folder);
             for (var i = 0; i < found.Count; i++)
             {
                 read[i].Error?.Throw();
@@ -66,6 +52,25 @@ public static partial class RuleRepository
         }
 
         return files;
+    }
+
+    /// <summary>Reads files side by side. Security software scans each one as it is opened, which can take longer than all the other work together.</summary>
+    /// <param name="folder">The folder they were found in, or null for a file that was named directly.</param>
+    internal static (string? Text, string? Refused, ExceptionDispatchInfo? Error)[] ReadAll(IReadOnlyList<FileInfo> files, string? folder)
+    {
+        var read = new (string? Text, string? Refused, ExceptionDispatchInfo? Error)[files.Count];
+        Parallel.For(0, files.Count, new ParallelOptions { MaxDegreeOfParallelism = FilesAtOnce }, i =>
+        {
+            try
+            {
+                read[i] = Refusal(files[i], folder) is { } reason ? (null, reason, null) : (File.ReadAllText(files[i].FullName), null, null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                read[i].Error = ExceptionDispatchInfo.Capture(ex);
+            }
+        });
+        return read;
     }
 
     public static bool IsRuleFile(string name) =>
@@ -210,7 +215,9 @@ public static partial class RuleRepository
 
         if (Take("apiVersion") is not RuleDocument.ApiVersion)
         {
-            throw new RuleFileException(yaml.LineOf("apiVersion"), $"'apiVersion' must be '{RuleDocument.ApiVersion}'.");
+            throw new RuleFileException(yaml.LineOf("apiVersion"), Library.PublishedRule.Matches(yaml.Root)
+                ? "This file is in the format of Microsoft's Azure-Sentinel repository. Move it out of this folder and convert it with 'rules import <file>'."
+                : $"'apiVersion' must be '{RuleDocument.ApiVersion}'.");
         }
 
         if (Take("source") is { } declared && declared != source.Key())

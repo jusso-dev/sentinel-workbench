@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.0
+
+- New command `rules import <file or folder>`. It converts rules from Microsoft's [Azure-Sentinel](https://github.com/Azure/Azure-Sentinel) repository to files in yours, so that community rules can be reviewed and deployed like your own. It works offline, imported rules are off, and a rule that would not work is skipped with the reason.
+- `gitops validate` says how to convert such a file when it finds one in a detection folder.
+- A rule file with a bracket that is never closed is reported with its name and line. Before, it stopped the whole command with an unexpected fault.
+
 ## 0.7.5
 
 - Commands that read your detection folder, and the Drift and Library pages, are much faster on a computer with security software that scans each file as it is opened. Files are now read 16 at a time instead of one by one.

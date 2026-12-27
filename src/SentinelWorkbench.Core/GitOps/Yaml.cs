@@ -64,6 +64,12 @@ public sealed class YamlDocument(JsonObject root, IReadOnlyDictionary<string, in
         {
             throw new WorkbenchException($"{name}:{ex.Start.Line}: {ex.InnerException?.Message ?? ex.Message}", ex);
         }
+        catch (InvalidOperationException ex)
+        {
+            // The parser gives up this way, without a position, on input such as a list that is opened and never closed.
+            var line = lines.Count == 0 ? 1 : lines.Values.Max();
+            throw new WorkbenchException($"{name}:{line}: This is not valid YAML. Check that every bracket and quote near here is closed.", ex);
+        }
     }
 
     private static JsonNode? Read(Parser parser, string path, Dictionary<string, int> lines, int depth)
