@@ -184,6 +184,11 @@ public static partial class RuleValidator
             c.List(list);
         }
 
+        if (CorrelationTag.Misplaced(c.Body.Str("description")) is { } misplaced)
+        {
+            c.Warn("description", $"{misplaced} only works at the very start of the description, so it does nothing here.");
+        }
+
         SentinelAlerts(c);
         SentinelIncidents(c);
         var analysis = Query(c);
@@ -448,6 +453,14 @@ public static partial class RuleValidator
         }
 
         var template = c.Body.Obj("detectionAction", "alertTemplate");
+        foreach (var (path, text) in new[] { ("description", c.Body.Str("description")), ("detectionAction/alertTemplate/description", template.Str("description")) })
+        {
+            if ((CorrelationTag.In(text) ?? CorrelationTag.Misplaced(text)) is { } tag)
+            {
+                c.Warn(path, $"{tag} only works for Sentinel analytics rules. For a custom detection, include it in or exclude it from correlation on its page in the Defender portal, and take the tag out.");
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(template.Str("title")))
         {
             c.Error("detectionAction/alertTemplate", "'detectionAction.alertTemplate.title' is required.");

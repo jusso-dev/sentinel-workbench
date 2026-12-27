@@ -131,6 +131,22 @@ public static class Migration
             Add(GapLevel.Info, "No event time column", "Return Timestamp or TimeGenerated. Without one, Defender uses the lookback window as the alert's event time.");
         }
 
+        if (tactics.Count > 1)
+        {
+            Add(GapLevel.Info, "Several tactics", "Microsoft lists more than one tactic for a custom detection as planned. If Defender refuses the draft, keep only the main one.");
+        }
+
+        // Analytics rules start outside the correlation and custom detections inside it, so even without a tag this can change.
+        switch (CorrelationTag.In(properties.Str("description")))
+        {
+            case CorrelationTag.Exclude:
+                Add(GapLevel.Manual, "Incident correlation", $"The {CorrelationTag.Exclude} tag keeps this rule's alerts out of other incidents. It only works for analytics rules, so it is left out. After you create the detection, choose 'Exclude from correlation' on its page in the Defender portal. Graph v1.0 has no setting for it.");
+                break;
+            case null:
+                Add(GapLevel.Info, "Incident correlation", "Defender may merge the alerts of a custom detection with others into one incident. For analytics rules, that is off unless the tenant or the rule turns it on. To keep them apart, choose 'Exclude from correlation' on the detection's page in the Defender portal.");
+                break;
+        }
+
         if (properties.Bool("incidentConfiguration", "groupingConfiguration", "enabled") == true)
         {
             Add(GapLevel.Info, "Alert grouping", "Grouping settings do not carry over. Defender groups alerts itself. Custom detections have their own alert grouping in preview, which can only be set in the Defender portal.");
@@ -165,11 +181,11 @@ public static class Migration
         var properties = rule.Properties;
         var analysis = KqlAnalysis.Run(rule.Query);
         var overrides = properties.Obj("alertDetailsOverride");
-        var description = properties.Str("description");
+        var description = CorrelationTag.Without(properties.Str("description"));
         var template = new JsonObject
         {
             ["title"] = overrides.Str("alertDisplayNameFormat") ?? rule.CleanDisplayName,
-            ["description"] = overrides.Str("alertDescriptionFormat") ?? description ?? rule.CleanDisplayName,
+            ["description"] = overrides.Str("alertDescriptionFormat") ?? (description is { Length: > 0 } ? description : rule.CleanDisplayName),
             ["severity"] = (rule.Severity ?? "medium").ToLowerInvariant(),
         };
         if (Tactics(properties) is { Count: > 0 } tactics)

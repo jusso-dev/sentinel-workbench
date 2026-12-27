@@ -48,6 +48,7 @@ Known gaps in Defender custom detections, from [Microsoft's comparison page](htt
 - Sentinel automation rules with incident or alert triggers do not run for them.
 - They have no suppression and no way to create an alert without an incident.
 - Alert grouping is [in preview](https://learn.microsoft.com/defender-xdr/custom-detection-rules#alert-grouping-preview) and can only be set in the Defender portal, because Graph v1.0 has no setting for it.
+- Defender may merge their alerts with others into one incident. For analytics rules that is off by default, and a `#DONT_CORR#` or `#INC_CORR#` tag in the description decides it. For a custom detection, it can only be [excluded in the Defender portal](https://learn.microsoft.com/defender-xdr/exclude-analytics-rules-correlation), which is in preview.
 - Graph v1.0 has no lookback setting. Queries over Defender XDR tables get a fixed lookback based on their frequency.
 
 Two more limits to know about:

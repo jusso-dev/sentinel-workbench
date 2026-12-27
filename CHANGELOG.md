@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.14.3
+
+- `detections migrate` knows the `#DONT_CORR#` and `#INC_CORR#` tags, which decide whether Defender merges the alerts of an analytics rule with others into one incident. Before, the tag was copied into the text of every alert, and nothing said that it does not work for a custom detection. Now it is left out, and a rule with `#DONT_CORR#` needs changes, because the exclusion has to be set again in the Defender portal. Rules without a tag get a note, because custom detections are correlated by default and analytics rules are not.
+- It also mentions that Microsoft lists more than one tactic for a custom detection as planned.
+- A description that starts with such a tag needs quotes in YAML, because a `#` after a space starts a comment. Without them the whole description was lost, and `apply` removed it from the rule in Sentinel. This is now an error.
+- `gitops validate` warns about such a tag where it does nothing: anywhere but at the start of the description, or in a custom detection. If you migrated a rule with one before, this finds it.
+
 ## 0.14.2
 
 - All of the tables that Defender has today are known, such as `EntraIdSignInEvents`, `MessageEvents`, `IdentityEvents` and the vulnerability tables. Before, a custom detection on one of the newer tables was taken for one on Sentinel data. So `gitops validate` accepted a schedule that Microsoft only offers for Sentinel data, and did not warn when the query looks back further than Defender reads.

@@ -316,6 +316,29 @@ public sealed class MigrationTests
     public void Query_that_looks_at_each_event_by_itself_does_not_depend_on_the_lookback(string query, string verdict) =>
         Assert.Equal(verdict, Assess(Make.Scheduled(query: query).With("queryFrequency", "PT1H").With("queryPeriod", "P1D")).Verdict);
 
+    [Theory]
+    [InlineData("#DONT_CORR# Finds things.", "Finds things.", GapLevel.Manual)]
+    [InlineData("#dont_corr#Finds things.", "Finds things.", GapLevel.Manual)]
+    [InlineData("#INC_CORR#  Finds things.", "Finds things.", null)]
+    [InlineData("Finds things.", "Finds things.", GapLevel.Info)]
+    [InlineData("#DONT_CORR#", null, GapLevel.Manual)]
+    public void Correlation_tag_is_not_shown_in_alerts_and_not_lost_in_silence(string description, string? kept, GapLevel? level)
+    {
+        var rule = Make.Scheduled(name: "Odd").With("description", description);
+
+        Assert.Equal(level, Assess(rule).Gaps.SingleOrDefault(g => g.Title == "Incident correlation")?.Level);
+        var document = Migration.Scaffold(new AlertRule(rule));
+        Assert.Equal(kept, document.Body.Str("description"));
+        Assert.Equal(kept ?? "Odd", document.Body.Str("detectionAction", "alertTemplate", "description"));
+        Assert.DoesNotContain(RuleValidator.Validate(document), f => f.Message.Contains("_CORR#"));
+    }
+
+    [Theory]
+    [InlineData("Persistence", false)]
+    [InlineData("Persistence,Execution", true)]
+    public void Several_tactics_are_mentioned(string tactics, bool mentioned) =>
+        Assert.Equal(mentioned, Assess(Make.Scheduled().With("tactics", tactics.Split(',').ToJsonArray())).Gaps.Any(g => g.Title == "Several tactics"));
+
     [Fact]
     public void Kinds_without_a_query_are_not_eligible()
     {

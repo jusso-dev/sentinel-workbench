@@ -526,6 +526,48 @@ public sealed class AlertTextTests
     }
 }
 
+public sealed class CorrelationTagTests
+{
+    [Theory]
+    [InlineData("#DONT_CORR# Finds things.", null)]
+    [InlineData("Finds things.", null)]
+    [InlineData("Finds things. #dont_corr#", "#DONT_CORR# only works at the very start of the description")]
+    public void Sentinel_tag_has_to_come_first(string description, string? message)
+    {
+        var findings = RuleValidator.Validate(Make.Live(Make.Scheduled().With("description", description)).Document);
+        Assert.Equal(message is null ? 0 : 1, findings.Count);
+        Assert.All(findings, f => Assert.True(!f.IsError && f.Message.StartsWith(message!, StringComparison.Ordinal), f.Message));
+    }
+
+    [Fact]
+    public void Tag_without_quotes_does_not_lose_the_description()
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled().With("description", "#DONT_CORR# Finds things."));
+        const string File = "detections/sentinel/rule-1.yaml";
+        Assert.Contains("description: \"#DONT_CORR# Finds things.\"", repo.Read(File));
+        Assert.Equal("#DONT_CORR# Finds things.", RuleRepository.Load(repo.Config).Rules.Single().Body.Str("description"));
+
+        repo.Write(File, repo.Read(File).Replace("\"#DONT_CORR# Finds things.\"", "#dont_corr# Finds things."));
+        var finding = Assert.Single(RuleRepository.Load(repo.Config).Findings, f => f.IsError);
+        Assert.Equal(repo.Read(File).Split('\n').ToList().FindIndex(l => l.StartsWith("description:", StringComparison.Ordinal)) + 1, finding.Line);
+        Assert.Contains("Put it in quotes, such as \"#dont_corr# Finds", finding.Message);
+
+        // Any other comment there is only a comment.
+        repo.Write(File, repo.Read(File).Replace("#dont_corr# Finds things.", "# not written yet"));
+        Assert.DoesNotContain(RuleRepository.Load(repo.Config).Findings, f => f.IsError);
+    }
+
+    [Fact]
+    public void Tag_does_nothing_in_a_custom_detection()
+    {
+        var rule = Make.Detection();
+        rule["description"] = "#INC_CORR# Finds things.";
+        rule["detectionAction"]!["alertTemplate"]!["description"] = "Finds things.";
+        Assert.Contains(RuleValidator.Validate(Make.Live(rule).Document), f => !f.IsError && f.Message.StartsWith("#INC_CORR# only works for Sentinel analytics rules.", StringComparison.Ordinal));
+    }
+}
+
 public sealed class DefenderTableTests
 {
     private static IReadOnlyList<Finding> Check(string query, string frequency)

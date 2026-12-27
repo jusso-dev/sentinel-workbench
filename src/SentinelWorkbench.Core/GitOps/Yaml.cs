@@ -10,7 +10,7 @@ using YamlDotNet.Core.Events;
 namespace SentinelWorkbench.GitOps;
 
 /// <summary>YAML read into JSON nodes, with the line each key came from so findings can point at it.</summary>
-public sealed class YamlDocument(JsonObject root, IReadOnlyDictionary<string, int> lines)
+public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<string, int> lines)
 {
     private const int MaxDepth = 32;
 
@@ -53,6 +53,11 @@ public sealed class YamlDocument(JsonObject root, IReadOnlyDictionary<string, in
                 throw new WorkbenchException($"{name}: put one document in each file.");
             }
 
+            if (node is JsonObject rule && rule["description"] is null && lines.TryGetValue("description", out var at) && LostTag().Match(text.ReplaceLineEndings("\n").Split('\n')[at - 1]) is { Success: true } lost)
+            {
+                throw new WorkbenchException($"{name}:{at}: This description is empty, because YAML takes everything after ' #' as a comment. Put it in quotes, such as \"{lost.Groups[1].Value} Finds ...\".");
+            }
+
             return node switch
             {
                 JsonObject obj => new YamlDocument(obj, lines),
@@ -71,6 +76,10 @@ public sealed class YamlDocument(JsonObject root, IReadOnlyDictionary<string, in
             throw new WorkbenchException($"{name}:{line}: This is not valid YAML. Check that every bracket and quote near here is closed.", ex);
         }
     }
+
+    /// <summary>A correlation tag for Sentinel, which has to be the first thing in a description, written without quotes.</summary>
+    [GeneratedRegex(@"^description:\s+(#(?:INC|DONT)_CORR#)", RegexOptions.IgnoreCase)]
+    private static partial Regex LostTag();
 
     private static JsonNode? Read(Parser parser, string path, Dictionary<string, int> lines, int depth)
     {
