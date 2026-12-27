@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.10.3
+
+- Eight operators are no longer reported as "not a KQL operator": `graph-to-table`, `graph-shortest-paths`, `graph-mark-components`, `graph-where-nodes`, `graph-where-edges`, `project-by-names`, `macro-expand` and `assert-schema`. The error blocked the plan for a rule that used one of them.
+
 ## 0.10.2
 
 - A column name that starts with a digit, such as `5_Min_Count`, is read as one name. Before, a rule that used such a column for an entity or a custom detail was reported as an error, although it works, and that blocked the plan.

@@ -36,6 +36,20 @@ public sealed class KqlTests
     [InlineData("T | where a == 'Contoso \u2013 \u00FCber' // caf\u00E9 \u2014 \U0001F600\n| extend ['caf\u00E9'] = 1")]
     public void Valid_queries_pass(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
+    /// <summary>From QueryGrammar.cs in https://github.com/microsoft/Kusto-Query-Language.</summary>
+    [Fact]
+    public void Every_operator_is_known_by_its_whole_name()
+    {
+        foreach (var name in KqlOperators.Tabular)
+        {
+            Assert.DoesNotContain(KqlAnalysis.Run($"T | {name} x").Issues, i => i.Message.Contains("is not a KQL operator"));
+        }
+
+        Assert.Superset(new HashSet<string> { "assert-schema", "graph-mark-components", "graph-shortest-paths", "graph-to-table", "graph-where-edges", "graph-where-nodes", "macro-expand", "project-by-names" }, KqlOperators.Tabular);
+        Assert.Contains("Did you mean 'graph-to-table'?", Assert.Single(KqlAnalysis.Run("G | graph-to-tabel nodes").Issues).Message);
+        Assert.Empty(KqlAnalysis.Run("T | extend d = graph_count-other, e = f-g-h").Issues);
+    }
+
     [Theory]
     [InlineData("", 1, "empty")]
     [InlineData("// only a comment", 1, "empty")]

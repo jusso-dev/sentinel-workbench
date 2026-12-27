@@ -244,15 +244,16 @@ public static partial class KqlLexer
 
 public static class KqlOperators
 {
-    public static readonly HashSet<string> HyphenPrefixes = ["mv", "project", "make", "parse", "top", "sample", "graph", "partition"];
-
     /// <summary>Tabular operators that can follow a pipe.</summary>
     public static readonly HashSet<string> Tabular =
     [
-        "as", "consume", "count", "distinct", "evaluate", "extend", "externaldata", "facet", "filter", "find", "fork", "getschema",
-        "graph-mark-components", "graph-match", "graph-shortest-paths", "graph-to-table", "invoke", "join", "limit", "lookup", "macro-expand",
+        "as", "assert-schema", "consume", "count", "distinct", "evaluate", "extend", "externaldata", "facet", "filter", "find", "fork", "getschema",
+        "graph-mark-components", "graph-match", "graph-shortest-paths", "graph-to-table", "graph-where-edges", "graph-where-nodes", "invoke", "join", "limit", "lookup", "macro-expand",
         "make-graph", "make-series", "mv-apply", "mv-expand", "mvapply", "mvexpand", "order", "parse", "parse-kv", "parse-where", "partition",
-        "project", "project-away", "project-by-names", "project-keep", "project-rename", "project-reorder", "reduce", "render", "sample",
+        "project", "project-away", "project-by-names", "project-keep", "project-rename", "project-reorder", "project-smart", "reduce", "render", "sample",
         "sample-distinct", "scan", "search", "serialize", "sort", "summarize", "take", "top", "top-hitters", "top-nested", "union", "where",
     ];
+
+    /// <summary>What can stand before a hyphen inside an operator, such as "graph" and "graph-to" for graph-to-table.</summary>
+    public static readonly HashSet<string> HyphenPrefixes = [.. Tabular.SelectMany(o => o.Select((c, i) => (c, i)).Where(p => p.c == '-').Select(p => o[..p.i]))];
 }
