@@ -91,13 +91,15 @@ internal static class GitOpsCommands
     {
         var source = SourceOption();
         var dryRun = new Option<bool>("--dry-run") { Description = "List what would be written without writing it." };
-        var command = new Command("pull", "Save live rules to Git-friendly YAML and .kql files.") { source, dryRun };
+        var force = new Option<bool>("--force") { Description = "Also replace files with changes that are not committed to Git. Those changes are lost." };
+        var command = new Command("pull", "Save live rules to Git-friendly YAML and .kql files.") { source, dryRun, force };
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var workbench = context.Open(parse);
             var config = Sources(parse, source) is { } only ? workbench.Config with { Sources = only } : workbench.Config;
             var live = await LiveRules.FetchAsync(workbench.Sentinel, workbench.Defender, config.Sources, cancellationToken);
-            var results = Puller.Run(config, live, parse.GetValue(dryRun));
+            var uncommitted = parse.GetValue(force) ? UncommittedFiles.None : await UncommittedFiles.FindAsync(context.Host.Processes, config, cancellationToken);
+            var results = Puller.Run(config, live, parse.GetValue(dryRun), uncommitted);
             foreach (var result in results.Where(r => r.Outcome != PullOutcome.Unchanged))
             {
                 var label = result.Outcome switch { PullOutcome.KeptLocal => "kept", PullOutcome.OnlyInGit => "git only", _ => result.Outcome.ToString().ToLowerInvariant() };

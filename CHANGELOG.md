@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.5
+
+- `gitops pull` no longer replaces a rule or query file that has changes you have not committed to Git. Before, those changes were lost, and the output only said "updated". The file is now listed as kept. Commit the changes first, or use the new `--force` option to replace them.
+
 ## 0.8.4
 
 - `gitops validate --live` and `kql validate --live` now check every column a rule uses against what the query really returns. Before, they only checked entities, and custom details in Sentinel rules. A response action such as isolating a device, or an alert title, could name a column that does not exist, and the action would never happen. The error now names the line in the rule file. `kql test` and saving a query on a rule's page check the same.

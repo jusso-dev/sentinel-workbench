@@ -21,7 +21,7 @@ pool:
 variables:
   - group: sentinel-workbench
   - name: SENTINEL_WORKBENCH_VERSION
-    value: v0.8.4
+    value: v0.8.5
 
 jobs:
   - deployment: apply

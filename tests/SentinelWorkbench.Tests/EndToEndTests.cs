@@ -272,6 +272,25 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Pull_only_replaces_uncommitted_work_when_told_to()
+    {
+        const string Query = "detections/sentinel/break-glass-account-used.kql";
+        await Run("gitops", "pull", "--source", "sentinel");
+        await _repo.GitAsync("init", "--quiet");
+        await _repo.GitAsync("add", ".");
+        await _repo.GitAsync("commit", "--quiet", "-m", "pull");
+        _repo.Write(Query, _repo.Read(Query) + "// not finished\n");
+
+        var pull = await Run("gitops", "pull", "--source", "sentinel");
+        Assert.Equal(0, pull.ExitCode);
+        Assert.Contains("kept     detections/sentinel/break-glass-account-used.yaml  (It has changes that are not committed. Commit them first, or use --force to replace them.)", pull.Out);
+        Assert.EndsWith("// not finished\n", _repo.Read(Query));
+
+        Assert.Contains("updated  detections/sentinel/break-glass-account-used.yaml", (await Run("gitops", "pull", "--source", "sentinel", "--force")).Out);
+        Assert.DoesNotContain("not finished", _repo.Read(Query));
+    }
+
+    [Fact]
     public async Task Live_check_covers_every_column_a_rule_uses()
     {
         // The mock returns TimeGenerated, UserPrincipalName, IPAddress and FailedAttempts for every log query.

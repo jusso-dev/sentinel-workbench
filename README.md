@@ -312,7 +312,7 @@ detections/
     office-encoded-powershell.kql
 ```
 
-You can sort files into subfolders. `gitops pull` keeps each file where you put it. Rules can share one query file through `queryFile`. When the query of one of them changes in the tenant, pull saves it in a new file and leaves the shared one alone. See [`examples/`](examples) for complete rules.
+You can sort files into subfolders. `gitops pull` keeps each file where you put it. Rules can share one query file through `queryFile`. When the query of one of them changes in the tenant, pull saves it in a new file and leaves the shared one alone. Pull also keeps a file with changes that you have not committed to Git, and says so. Add `--force` to replace it. See [`examples/`](examples) for complete rules.
 
 ```bash
 sentinel-workbench gitops pull       # save live rules to files

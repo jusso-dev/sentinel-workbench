@@ -1042,6 +1042,64 @@ public sealed class PullAndGitTests
         Assert.Equal("SigninLogs\n| project TimeGenerated, IPAddress\n", repo.Read("detections/sentinel/one.kql"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("soc/sentinel/")]
+    public async Task Pull_keeps_work_that_is_not_committed(string folder)
+    {
+        using var repo = new TempRepo();
+        string At(string path) => $"{folder}detections/sentinel/{path}";
+        void Rule(string id, string severity = "Medium") => repo.Write(At(id + ".yaml"), Make.Live(Make.Scheduled(id, id).With("severity", severity)).Document.ToYaml(id + ".kql"));
+        foreach (var id in new[] { "clean", "query", "settings", "staged" })
+        {
+            Rule(id);
+            repo.Write(At(id + ".kql"), "SigninLogs\n");
+        }
+
+        repo.Write(folder + "sentinel-workbench.yaml", "tenantId: contoso.example\n");
+        var config = WorkbenchConfig.Load(null, Path.Combine(repo.Root, folder), _ => null);
+        Task<UncommittedFiles> Find() => UncommittedFiles.FindAsync(new ProcessRunner(), config, CancellationToken.None);
+        Assert.Same(UncommittedFiles.None, await Find());
+
+        await repo.GitAsync("init", "--quiet");
+        await repo.GitAsync("add", "--all");
+        Assert.Contains("detections/sentinel/clean.yaml", (await Find()).Files);
+        await repo.GitAsync("commit", "--quiet", "-m", "rules");
+        Assert.Empty((await Find()).Files);
+
+        repo.Write(At("query.kql"), "SigninLogs // mine\n");
+        Rule("settings", "Low");
+        Rule("staged", "Low");
+        await repo.GitAsync("add", At("staged.yaml"));
+        repo.Write(At("new one.yaml"), Make.Live(Make.Scheduled("new", "new")).Document.ToYaml("new one.kql"));
+        repo.Write(At("new one.kql"), "SigninLogs // mine\n");
+        var live = new LiveRules([.. new[] { "clean", "query", "settings", "staged" }.Select(id => Make.Live(Make.Scheduled(id, id, query: "SigninLogs | take 1")))], []);
+
+        var results = Puller.Run(config, live, dryRun: false, await Find());
+
+        Assert.Equal([PullOutcome.Updated, PullOutcome.KeptLocal, PullOutcome.KeptLocal, PullOutcome.KeptLocal], results.Take(4).Select(r => r.Outcome));
+        Assert.All(results.Skip(1).Take(3), r => Assert.Equal("It has changes that are not committed. Commit them first, or use --force to replace them.", r.Note));
+        Assert.Equal(("SigninLogs | take 1\n", "SigninLogs // mine\n"), (repo.Read(At("clean.kql")), repo.Read(At("query.kql"))));
+        Assert.Contains("severity: Low", repo.Read(At("settings.yaml")));
+        Assert.Contains("detections/sentinel/new one.yaml", (await Find()).Files);
+
+        Assert.All(Puller.Run(config, live, dryRun: false, UncommittedFiles.None).Take(4).Skip(1), r => Assert.Equal(PullOutcome.Updated, r.Outcome));
+    }
+
+    [Fact]
+    public async Task Pull_replaces_nothing_when_git_cannot_be_asked()
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "one");
+        await repo.GitAsync("init", "--quiet");
+        async Task<PullResult> Pull(ProcessResult? answer) => Assert.Single(Puller.Run(repo.Config, new LiveRules([Make.Live(Make.Scheduled(query: "SigninLogs | take 1"))], []), false,
+            await UncommittedFiles.FindAsync(new FakeProcesses((_, _) => answer), repo.Config, CancellationToken.None)));
+
+        Assert.Contains("Git is not installed. Use --force", (await Pull(null)).Note);
+        var refused = await Pull(new ProcessResult(128, [], "fatal: detected dubious ownership in repository\nTo add an exception, call:\n"));
+        Assert.Equal((PullOutcome.KeptLocal, "Git could not say whether it has changes that are not committed: fatal: detected dubious ownership in repository. Use --force to replace it."), (refused.Outcome, refused.Note));
+    }
+
     [Fact]
     public void Pull_never_replaces_a_query_file_that_no_rule_uses()
     {

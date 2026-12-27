@@ -18,7 +18,8 @@ public sealed record PullResult(PullOutcome Outcome, RuleSource Source, string D
 /// <summary>Writes live rules to disk. Files keep their location, so rules can be sorted into subfolders.</summary>
 public static class Puller
 {
-    public static IReadOnlyList<PullResult> Run(WorkbenchConfig config, LiveRules live, bool dryRun)
+    /// <param name="uncommitted">Files to leave alone, because replacing them would lose work for good. None when left out.</param>
+    public static IReadOnlyList<PullResult> Run(WorkbenchConfig config, LiveRules live, bool dryRun, UncommittedFiles? uncommitted = null)
     {
         var local = RuleRepository.Load(config);
         if (local.Findings.FirstOrDefault(f => f.IsError) is { } problem)
@@ -42,6 +43,12 @@ public static class Puller
             if (current is not null && RuleCanonical.AreEqual(current, document))
             {
                 results.Add(new(PullOutcome.Unchanged, document.Source, document.DisplayName, current.File!));
+                continue;
+            }
+
+            if (current is not null && uncommitted?.ReasonToKeep(current) is { } reason)
+            {
+                results.Add(new(PullOutcome.KeptLocal, document.Source, document.DisplayName, current.File!, reason));
                 continue;
             }
 
