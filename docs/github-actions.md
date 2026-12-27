@@ -49,7 +49,7 @@ New service principals can take a minute to appear. If a step fails with "does n
    - `AZURE_PLAN_CLIENT_ID`, the ID printed for `sentinel-plan`
    - `AZURE_APPLY_CLIENT_ID`, the ID printed for `sentinel-apply`
 2. Under **Settings > Environments**, create `sentinel-production`. Limit it to the `main` branch, and add required reviewers if you want approval before each deployment.
-3. Protect `main` and make the `validate` and `plan` checks required.
+3. Protect `main` and make the `validate` and `plan` checks required. A pull request that changes no detections skips `plan`, which GitHub counts as passed.
 
 The apply identity only trusts the `sentinel-production` environment, so step 2 is what keeps other branches from using it.
 
@@ -68,5 +68,8 @@ Commit the result and open a pull request. The plan appears as a comment.
 - **Pinned version:** set `SENTINEL_WORKBENCH_VERSION` in both files. Each download is checked against the release's SHA-256 list. When you run `gitops validate` on your own computer, it says if the pipelines use an older version than you do.
 - **Updating the pipelines themselves:** `gitops init --provider github --force` replaces both files with the current ones. It keeps `sentinel-workbench.yaml`. If you have changed the pipelines, look at the difference in Git before you commit.
 - **Defender only or Sentinel only:** remove the other source from `gitops.sources` in `sentinel-workbench.yaml`. You can then skip its permissions.
+- **Pipelines from before 0.13.1** only ran when a detection changed. If their checks are required, GitHub blocks every other pull request, because it waits for checks that never start. Update the pipelines as described above.
+- **Detections in other folders:** if you changed `gitops.sentinelPath` or `gitops.defenderPath`, change `detections` in both files too.
+- **Scheduled health check:** run `rules health --fail-on critical` and `detections health --fail-on critical` on a schedule. They fail when Microsoft has turned a rule off.
 - **Scheduled drift check:** run `gitops plan --detailed-exitcode` on a schedule. It exits with 2 when something has changed.
 - **Deleting rules:** the templates never delete. Add `--prune` to the apply step when you are ready.

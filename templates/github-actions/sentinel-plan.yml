@@ -8,10 +8,9 @@
 name: Sentinel plan
 
 on:
+  # Without a paths filter, because GitHub never reports the checks of a workflow that such a filter skips. If they are
+  # required, the pull request could then not be merged. A job that is skipped, like "plan" below, counts as passed.
   pull_request:
-    paths:
-      - "detections/**"
-      - "sentinel-workbench.yaml"
 
 permissions:
   contents: read
@@ -21,15 +20,28 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SENTINEL_WORKBENCH_VERSION: v0.13.0
+  SENTINEL_WORKBENCH_VERSION: v0.13.1
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      needs-plan: ${{ steps.changes.outputs.needs-plan }}
     steps:
       - uses: actions/checkout@v7
         with:
+          # The merge of the pull request, and the target branch before it.
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Look for changes to detections
+        id: changes
+        run: |
+          set -euo pipefail
+          # If Git cannot tell, the plan is made.
+          needs_plan=true
+          if git diff --quiet HEAD^1 HEAD -- detections sentinel-workbench.yaml .github/workflows/sentinel-plan.yml; then needs_plan=false; fi
+          echo "needs-plan=$needs_plan" | tee -a "$GITHUB_OUTPUT"
 
       - name: Install sentinel-workbench
         env:
@@ -50,7 +62,7 @@ jobs:
   plan:
     needs: validate
     # Pull requests from forks get no OIDC token, so only branches in this repository are planned.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.validate.outputs.needs-plan == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read

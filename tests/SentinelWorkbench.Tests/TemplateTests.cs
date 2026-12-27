@@ -86,6 +86,39 @@ public sealed partial class TemplateTests : IAsyncLifetime
         IReadOnlyList<string> Comments() => [.. JsonNode.Parse(Read("comments.json"))!.AsArray().Select(c => c.Str("body")!)];
     }
 
+    /// <summary>GitHub never reports a required check when a filter skips its whole workflow, and blocks the pull request.</summary>
+    [Fact]
+    public async Task GitHub_plan_is_only_skipped_when_no_detection_changed()
+    {
+        var workflow = Load("github-actions/sentinel-plan.yml");
+        Assert.Null(Child(Child(Child(workflow, "on"), "pull_request"), "paths"));
+        Assert.StartsWith("needs.validate.outputs.needs-plan == 'true' && ", Child(Child(Child(workflow, "jobs"), "plan"), "if")!.ToString());
+
+        var step = GitHubSteps("github-actions/sentinel-plan.yml", "validate", []).Single(s => s.Name == "Look for changes to detections");
+        foreach (var (file, expected) in new[]
+        {
+            (Query, "true"), ("README.md", "false"), ("detections/defender/new.yaml", "true"), ("docs/detections/notes.md", "false"), ("sentinel-workbench.yaml", "true"), (".github/workflows/sentinel-plan.yml", "true"),
+        })
+        {
+            _repo.Write(file, "changed");
+            await CommitAsync(file);
+            Assert.Equal(expected, await NeedsPlanAsync());
+        }
+
+        // In a checkout without the commit before it, Git cannot tell.
+        await _repo.GitAsync("checkout", "--quiet", "--orphan", "alone");
+        await CommitAsync("Only one");
+        Assert.Equal("true", await NeedsPlanAsync());
+
+        async Task<string> NeedsPlanAsync()
+        {
+            File.Delete(Path.Combine(_runner, "output"));
+            var result = await RunAsync(step);
+            Assert.True(result.ExitCode == 0, result.Output);
+            return Read("output").TrimEnd('\n')["needs-plan=".Length..];
+        }
+    }
+
     [Theory]
     [InlineData(false, "1 updated")]
     [InlineData(true, "1 failed")]
@@ -216,6 +249,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
             ["DOTNET_ROOT"] = Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.GetFullPath("../../..", Path.GetDirectoryName(typeof(object).Assembly.Location)!),
             ["RUNNER_TEMP"] = _runner,
             ["GITHUB_PATH"] = Path.Combine(_runner, "path"),
+            ["GITHUB_OUTPUT"] = Path.Combine(_runner, "output"),
             ["GITHUB_STEP_SUMMARY"] = Path.Combine(_runner, "summary"),
             ["GITHUB_REPOSITORY"] = "contoso/detections",
             ["AGENT_TEMPDIRECTORY"] = _runner,

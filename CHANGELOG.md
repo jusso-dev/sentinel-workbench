@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.13.1
+
+- The GitHub plan workflow runs on every pull request, and only skips the plan when no detection has changed. Before, the whole workflow was skipped then. The setup guide says to make its checks required, and GitHub waits for ever for the checks of a workflow that never starts, so such a pull request could not be merged. **To fix an existing repository, run `gitops init --provider github --force` with this version** and look at the difference in Git before you commit. Raising `SENTINEL_WORKBENCH_VERSION` alone does not change this.
+- When `gitops validate` finds a pipeline from an older version, it suggests that command first, because a new version number does not bring changes to the pipeline itself.
+
 ## 0.13.0
 
 - `detections health` finds custom detections that Defender turned off, that are disabled, or whose query looks back further than Defender reads. Before, only Sentinel rules had such a check, and `detections status` never failed a pipeline.

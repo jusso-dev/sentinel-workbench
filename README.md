@@ -358,7 +358,7 @@ sentinel-workbench gitops init --provider github
 
 This adds two workflows:
 
-- **`sentinel-plan.yml`** validates each pull request and posts the plan as a comment, which it updates on later pushes.
+- **`sentinel-plan.yml`** validates each pull request. If it changes detections, the plan is posted as a comment, which is updated on later pushes.
 - **`sentinel-apply.yml`** deploys after a merge to `main`, using an environment where you can require approval.
 
 Both sign in with GitHub's OIDC token, so there are no secrets to store. Use two app registrations: one that can only read, for pull requests, and one that can write, for `main`. [Full setup steps](docs/github-actions.md).

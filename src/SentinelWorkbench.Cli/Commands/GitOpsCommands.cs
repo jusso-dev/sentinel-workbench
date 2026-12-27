@@ -189,7 +189,7 @@ internal static class GitOpsCommands
 
             foreach (var (file, version) in PipelineVersions.OlderThan(config.RootDirectory, CliHost.Version))
             {
-                context.Host.Out.WriteLine($"note: {file} uses version {version} of this program, and this is {CliHost.Version}. To update it, set SENTINEL_WORKBENCH_VERSION to v{CliHost.Version} there.");
+                context.Host.Out.WriteLine($"note: {file} uses version {version} of this program, and this is {CliHost.Version}. To update it, run 'gitops init --provider {(file.Contains(".github/", StringComparison.Ordinal) ? "github" : "azdo")} --force' and check the difference in Git. If you have changed the file yourself, set SENTINEL_WORKBENCH_VERSION to v{CliHost.Version} there instead.");
             }
 
             context.Host.Out.WriteLine($"{set.Rules.Count} rules checked. {findings.Count(f => f.IsError)} errors, {findings.Count(f => !f.IsError)} warnings.");

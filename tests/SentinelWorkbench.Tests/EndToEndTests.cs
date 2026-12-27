@@ -811,7 +811,7 @@ public sealed class ScaffolderTests
         var validate = await Cli.RunAsync(repo.Root, http, null, "gitops", "validate");
         Assert.Equal(0, validate.ExitCode);
         Assert.Equal([".azure-pipelines/sentinel-apply.yml", ".github/workflows/sentinel-plan.yml"], validate.Out.Split('\n').Where(l => l.StartsWith("note: ", StringComparison.Ordinal)).Select(l => l.Split(' ')[1]));
-        Assert.Contains($"uses version 0.8.3 of this program, and this is {CliHost.Version}. To update it, set SENTINEL_WORKBENCH_VERSION to v{CliHost.Version} there.", validate.Out);
+        Assert.Contains($"uses version 0.8.3 of this program, and this is {CliHost.Version}. To update it, run 'gitops init --provider azdo --force' and check the difference in Git.", validate.Out);
         // It is not a finding about a rule.
         Assert.Contains("0 errors, 0 warnings.", validate.Out);
 
