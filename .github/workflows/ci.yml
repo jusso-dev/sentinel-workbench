@@ -55,3 +55,11 @@ jobs:
       - name: Smoke test the binary
         shell: bash
         run: scripts/smoke-test.sh "artifacts/${{ matrix.rid }}/sentinel-workbench"
+      # Needs no packages, only the Node and Chrome that this machine comes with.
+      - name: Test the web page in a browser
+        if: matrix.rid == 'linux-x64'
+        env:
+          WORKBENCH: artifacts/linux-x64/sentinel-workbench
+        run: |
+          dotnet build tests/SentinelWorkbench.MockTenant -c Release
+          node --test tests/browser/workbench.test.mjs

@@ -31,6 +31,14 @@ To run one group of tests:
 dotnet run --project tests/SentinelWorkbench.Tests -- -class SentinelWorkbench.Tests.KqlTests
 ```
 
+The web page has tests of its own. They need Node 20 or later and Chrome, and no packages:
+
+```bash
+node --test tests/browser/workbench.test.mjs
+```
+
+They use the last build of the program. Set `WORKBENCH` to the path of a compiled one to test that instead, and `CHROME` if Chrome is not found.
+
 To try your change by hand, use the [mock tenant](README.md#try-it-without-a-tenant). It holds invented data and keeps any changes you make until you stop it. The README also covers the [Native AOT toolchain](README.md#build-from-source) and the [code layout](README.md#code-layout).
 
 ## Rules for changes
@@ -50,7 +58,7 @@ These keep the tool small, quick to start and easy to audit:
 
 1. Keep each pull request to one change.
 2. Add a test that fails without your change.
-3. Run the full test suite.
+3. Run the full test suite, and the browser tests if you changed the web page.
 4. If you changed a command, the web workbench or JSON handling, also check the compiled program:
 
    ```bash
@@ -61,7 +69,7 @@ These keep the tool small, quick to start and easy to audit:
    Use `linux-x64`, `linux-arm64`, `osx-x64` or `win-x64` for other systems.
 5. Update the README or `docs/` if behaviour changed.
 
-CI runs the tests on Linux, Windows and macOS, and builds and checks the compiled program on each.
+CI runs the tests on Linux, Windows and macOS, and builds and checks the compiled program on each. The browser tests run on Linux.
 
 Write documentation in plain Australian English. Say what something does, and say what it cannot do.
 

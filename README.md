@@ -401,7 +401,7 @@ The test endpoint must be a loopback address, so this setting cannot send your t
 | --- | --- |
 | `src/SentinelWorkbench.Core` | API clients, sign-in, diagnostics, KQL checks and the GitOps engine |
 | `src/SentinelWorkbench.Cli` | Commands, the local web server and its page (plain HTML, CSS and JavaScript) |
-| `tests/` | xUnit tests and the mock tenant |
+| `tests/` | xUnit tests, browser tests for the web page, and the mock tenant |
 | `templates/` | Pipeline templates, also built into the program |
 
 There are two dependencies outside .NET itself: `System.CommandLine` from Microsoft, and `YamlDotNet` for reading YAML. No Azure or Graph SDKs are used. Every API call names the permission it needs in [`ApiOperation.cs`](src/SentinelWorkbench.Core/Http/ApiOperation.cs), which is a good place to start an audit.

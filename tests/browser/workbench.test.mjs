@@ -1,0 +1,188 @@
+// What the web page does with an analyst's work, and with text that an attacker can write.
+// Run with: node --test tests/browser/workbench.test.mjs
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { closeBrowser, until, workbench } from "./browser.mjs";
+
+const SPRAY = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+const RULE = `#/rules/sentinel/${SPRAY}`;
+const INCIDENT = "#/incidents/4821";
+
+after(closeBrowser);
+
+const normal = query => query.replaceAll("\r\n", "\n");
+
+test("every page loads, is named after what it shows, and fits a phone", async t => {
+  const { page } = await workbench(t);
+  const pages = {
+    "#/rules": "Rules", "#/incidents?status=any&since=90d": "Incidents", "#/kql": "KQL", "#/library": "Library", "#/drift": "Drift", "#/access": "Access",
+    [RULE]: "Password spray against Entra ID accounts", [INCIDENT]: "4821 Password spray followed by successful sign-in for one user",
+  };
+  for (const width of [1440, 420]) {
+    await page.size(width, 900);
+    for (const [hash, name] of Object.entries(pages)) {
+      await page.go(hash);
+      assert.equal(await page.run(() => document.title), `${name} - Sentinel Workbench`);
+      assert.equal(await page.text("main .note.error[role=alert]"), null, hash);
+      const [content, screen] = await page.run(() => [document.documentElement.scrollWidth, window.innerWidth]);
+      assert.ok(content <= screen, `${hash} is ${content} wide on a screen of ${screen}`);
+    }
+  }
+  assert.deepEqual(page.faults, []);
+});
+
+test("text from the tenant is never taken for markup", async t => {
+  const { page, rule } = await workbench(t);
+  const hostile = "<img src=x onerror=alert(1)><script>alert(2)</script>";
+  await rule(SPRAY, { displayName: hostile, description: hostile, query: `SigninLogs // ${hostile}` });
+  await page.click("Refresh");
+  for (const hash of ["#/rules", RULE, "#/incidents?status=any&since=90d", "#/incidents/4817", "#/drift"]) {
+    await page.go(hash);
+    assert.match(await page.text("main"), /<img src=x onerror=alert\(1\)>/, hash);
+    assert.equal(await page.run(() => document.querySelectorAll("main img, main script").length), 0, hash);
+  }
+  await page.go("#/kql");
+  await page.click("Run query");
+  await page.wait("the result", () => document.querySelector("main .results"));
+  assert.match(await page.text("main .results"), /<img src=x onerror=alert\(1\)>/);
+  assert.deepEqual(page.faults, []);
+});
+
+test("a query that a colleague changed is not replaced", async t => {
+  const { page, rule } = await workbench(t);
+  const before = normal((await rule(SPRAY)).query);
+  await page.go(RULE);
+  await page.fill(null, `${before}\n| where Mine == 1`);
+  await rule(SPRAY, { query: `${before}\n| where Theirs == 1` });
+
+  // Switching the rule reads it back, which must not make the older edit look up to date.
+  await page.click("Disable rule");
+  await page.wait("the warning", () => document.querySelector("main .note.warning")?.textContent.includes("Someone else changed this query"));
+  assert.equal(await page.enabled("Save query to tenant"), false);
+  assert.match(await page.value(null), /Mine == 1/);
+  assert.match((await rule(SPRAY)).query, /Theirs == 1/);
+
+  await page.click("Discard changes");
+  assert.match(await page.value(null), /Theirs == 1/);
+  assert.equal(await page.asksBeforeClosing(), false);
+});
+
+test("a colleague's change to another setting does not cost the edit", async t => {
+  const { page, rule } = await workbench(t);
+  await page.go(RULE);
+  await page.fill(null, "SigninLogs\n| summarize Failures = count() by IPAddress");
+  await rule(SPRAY, { severity: "Low" });
+  await page.click("Save query to tenant");
+  await page.wait("the explanation", () => document.querySelector("main .note.error")?.textContent.includes("but not its query"));
+  await page.click("Save query to tenant");
+  await page.wait("the save", () => document.querySelector(".toast")?.textContent.includes("Query saved"));
+  const saved = await rule(SPRAY);
+  assert.deepEqual([saved.severity, saved.query], ["Low", "SigninLogs\n| summarize Failures = count() by IPAddress"]);
+});
+
+test("an edited query outlives a look at another page", async t => {
+  const { page, rule } = await workbench(t);
+  await page.go(RULE);
+  const edited = `${await page.value(null)}\n| where Mine == 1`;
+  await page.fill(null, edited);
+  await page.click("Open in KQL");
+  await page.wait("the KQL page", () => document.querySelector("h1")?.textContent === "KQL");
+  assert.equal(await page.value(null), edited);
+  await page.go(RULE);
+  assert.equal(await page.value(null), edited);
+  assert.equal(await page.enabled("Save query to tenant"), true);
+  assert.equal(await page.asksBeforeClosing(), true);
+  assert.doesNotMatch((await rule(SPRAY)).query, /Mine/);
+});
+
+test("line endings alone are not a change", async t => {
+  const { page, rule } = await workbench(t);
+  await rule(SPRAY, { query: "SigninLogs\r\n| summarize count() by IPAddress" });
+  await page.go(RULE);
+  await page.fill(null, await page.value(null));
+  assert.deepEqual([await page.enabled("Save query to tenant"), await page.asksBeforeClosing()], [false, false]);
+});
+
+test("what was written on an incident is kept until it is sent", async t => {
+  const { page } = await workbench(t);
+  const form = async () => [await page.value("New comment"), await page.value("Closing note"), await page.value("Classification"), await page.value("Determination")];
+  await page.go(INCIDENT);
+  await page.fill("New comment", "Asked the user");
+  await page.fill("Closing note", "Known account");
+  await page.fill("Classification", "truePositive");
+  await page.fill("Determination", "phishing");
+  await page.go("#/kql");
+  await page.go("#/incidents/4820");
+  assert.deepEqual(await form(), ["", "", "", ""]);
+  await page.go(INCIDENT);
+  assert.deepEqual(await form(), ["Asked the user", "Known account", "truePositive", "phishing"]);
+  assert.equal(await page.asksBeforeClosing(), true);
+
+  await page.click("Add comment");
+  await page.wait("the comment", () => document.querySelector("main .comment")?.textContent.includes("Asked the user"));
+  assert.deepEqual(await form(), ["", "Known account", "truePositive", "phishing"]);
+  await page.click("Classify and close");
+  await page.wait("the incident to close", () => [...document.querySelectorAll("button")].some(b => b.textContent === "Reopen"));
+  assert.equal(await page.asksBeforeClosing(), false);
+});
+
+test("a query goes on while another page is open", async t => {
+  const { page } = await workbench(t);
+  // Answers wait until the test lets them go.
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = async (address, options) => {
+      if (address === "/api/kql") await new Promise(resolve => { window.answer = resolve; });
+      return real(address, options);
+    };
+  });
+  const running = () => page.wait("the query to be running", () => window.answer && document.querySelector("main .ghost") && !document.querySelector("main .results"));
+  const open = async (hash, heading) => { await page.run(h => { location.hash = h; }, hash); await page.wait(heading, n => document.querySelector("h1")?.textContent === n, heading); };
+
+  await page.go("#/kql");
+  await page.click("Run query");
+  await open("#/access", "Access");
+  await open("#/kql", "KQL");
+  await running();
+  assert.equal(await page.enabled("Run query"), false);
+  await page.run(() => { window.answer(); window.answer = null; });
+  await page.wait("the result", () => document.querySelector("main .results"));
+
+  await page.click("Run query");
+  await running();
+  await open("#/rules", "Rules");
+  await page.run(() => window.answer());
+  await page.wait("the message", () => document.querySelector(".toast")?.textContent.includes("Your query finished with 3 rows."));
+  await page.click("Show");
+  await page.wait("the result", () => document.querySelector("main .results"));
+});
+
+test("a new tab works while another one is open", async t => {
+  const { page, newTab, adopt } = await workbench(t);
+  await page.go("#/incidents?status=any&since=90d");
+  const { x, y } = await page.run(() => { const r = [...document.querySelectorAll("tbody a")].find(a => a.hash === "#/incidents/4821").getBoundingClientRect(); return { x: r.x + 8, y: r.y + 8 }; });
+  for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "middle", clickCount: 1 });
+  const second = await adopt([page.id]);
+  await second.loaded();
+  assert.match(await second.text("h1"), /^Password spray followed by/);
+
+  // One left over from before a restart answers too, with a key that is no longer good.
+  await page.run(() => { window.old = new BroadcastChannel("workbench-key"); window.old.onmessage = e => { if (e.data === "ask") window.old.postMessage({ key: "0".repeat(64) }); }; });
+  const third = await newTab(RULE);
+  await third.loaded();
+  assert.equal(await third.text("h1"), "Password spray against Entra ID accounts");
+
+  for (const tab of [page, second, third]) await tab.run(() => sessionStorage.clear());
+  const last = await newTab("#/rules");
+  assert.match(await until("the refusal", () => last.text("main .note.error")), /no valid session key/);
+});
+
+test("the keyboard link goes to the content, and a damaged address does no harm", async t => {
+  const { page } = await workbench(t);
+  await page.go(INCIDENT);
+  await page.run(() => document.querySelector(".skip-link").click());
+  assert.deepEqual(await page.run(() => [location.hash, document.activeElement.id]), [INCIDENT, "main"]);
+  await page.run(() => { location.hash = "#/incidents/%E0%A4%A"; });
+  await page.wait("the refusal", () => document.querySelector("main .note.error"));
+  assert.deepEqual(page.faults, []);
+});
