@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.9.0
+
+- Take an incident with one click: its page has a new **Assign to me** button. On the command line, use `incidents assign <id> --to me`. Before, you had to type your sign-in name each time. Defender accepts any text as an owner, so with a mistake in it, the incident was in nobody's queue.
+- See only your own incidents by choosing `me` as the owner on the Incidents page, or with `incidents list --owner me`. The page's address keeps that choice, so you can bookmark it.
+- Both need you to be signed in yourself. An app, such as in a pipeline, has no incidents of its own, and the tool says so.
+
 ## 0.8.11
 
 - On the web page, a rule or an incident now opens in a new tab, such as with a middle click. Before, the new tab only said that it had no valid session key, because browsers keep the key for each tab. A new tab now gets it from one that is already open.

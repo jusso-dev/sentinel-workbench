@@ -29,16 +29,17 @@ internal static class IncidentCommands
         var format = CommandContext.Format("table", "json");
         var severity = Choice("--severity", "Only this severity.", IncidentClient.Severities);
         var status = Choice("--status", "Only this status.", alerts ? IncidentClient.AlertStatuses : IncidentClient.Statuses);
-        var owner = new Option<string?>("--owner") { Description = "Only items assigned to this person. Use 'none' for unassigned." };
+        var owner = new Option<string?>("--owner") { Description = "Only items assigned to this person. Use 'me' for your own, or 'none' for unassigned." };
         var since = new Option<string?>("--since") { Description = "Only items created in this period, such as 24h or 7d." };
         var limit = new Option<int>("--limit") { Description = "How many to return, up to 1000.", DefaultValueFactory = _ => 50 };
         var command = new Command(alerts ? "alerts" : "list", alerts ? "List alerts (alerts_v2)." : "List incidents.") { severity, status, owner, since, limit, format };
         context.Handle(command, async (parse, cancellationToken) =>
         {
+            var workbench = context.Open(parse);
             var filter = new IncidentFilter(
-                parse.GetValue(severity), parse.GetValue(status), parse.GetValue(owner),
+                parse.GetValue(severity), parse.GetValue(status), await workbench.OwnerAsync(parse.GetValue(owner), cancellationToken),
                 parse.GetValue(since) is { } period ? Durations.ParseFlexible(period) : null, parse.GetValue(limit));
-            var client = context.Open(parse).Incidents;
+            var client = workbench.Incidents;
             var noun = alerts ? "alerts" : "incidents";
             var list = await (alerts ? client.ListAlertsAsync(filter, cancellationToken) : client.ListAsync(filter, cancellationToken));
             var items = list.Items;
@@ -129,7 +130,7 @@ internal static class IncidentCommands
     private static Command Assign(CommandContext context)
     {
         var id = Id();
-        var to = new Option<string?>("--to") { Description = "Who to assign it to, normally their sign-in name." };
+        var to = new Option<string?>("--to") { Description = "Who to assign it to: 'me', or someone's sign-in name." };
         var clear = new Option<bool>("--clear") { Description = "Remove the current owner." };
         var yes = Replace();
         var command = new Command("assign", "Set or clear the owner.") { id, to, clear, yes };
@@ -188,8 +189,10 @@ internal static class IncidentCommands
 
     private static async Task<int> Update(CommandContext context, ParseResult parse, Argument<string> id, Option<bool> yes, IncidentUpdate update, CancellationToken cancellationToken)
     {
-        var client = context.Open(parse).Incidents;
+        var workbench = context.Open(parse);
+        var client = workbench.Incidents;
         IncidentClient.Check(update);
+        update = update with { AssignedTo = await workbench.OwnerAsync(update.AssignedTo, cancellationToken) };
         var number = parse.GetValue(id)!;
         var seen = await client.GetStateAsync(number, cancellationToken);
         if (seen.ReplacedBy(update) is { } decided && !context.Host.Confirm($"Incident {Text.Printable(number)} is {Text.Printable(decided)}. Replace that?", parse.GetValue(yes)))

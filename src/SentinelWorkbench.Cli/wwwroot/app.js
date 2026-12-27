@@ -444,7 +444,7 @@ async function incidentsView() {
     h("div", { class: "tools" },
       field("Status", pick("status", [["any", "Any"], ["active", "Active"], ["inProgress", "In progress"], ["awaitingAction", "Awaiting action"], ["resolved", "Resolved"], ["redirected", "Redirected"]])),
       field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
-      field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "none" }, "Unassigned")),
+      field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "me" }, "Assigned to me"), h("option", { value: "none" }, "Unassigned")),
       field("Created in the last", pick("since", [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"]]))),
     body);
 
@@ -485,6 +485,12 @@ async function incidentsView() {
   await load();
 }
 
+// The sign-in name of the person, asked for once. An app has none, and then there is no button for it.
+let me;
+async function whoAmI() {
+  if (me === undefined) me = (await api("/me").catch(() => ({}))).user || null;
+}
+
 async function incidentView(id) {
   const mine = visit;
   render(main, back("incidents", "Incidents"), ghost("the incident", 5));
@@ -495,7 +501,7 @@ async function incidentView(id) {
   const reason = h("input", { value: kept?.reason, oninput: () => keep() });
   let draft = kept?.draft || null;
   const keep = () => { if (comment.value || reason.value || draft) notes.set(id, { comment: comment.value, reason: reason.value, draft }); else notes.delete(id); };
-  try { incident = await api(`/incidents/${encodeURIComponent(id)}`); }
+  try { [incident] = await Promise.all([api(`/incidents/${encodeURIComponent(id)}`), whoAmI()]); }
   catch (error) { if (mine === visit) render(main, back("incidents", "Incidents"), problem(error)); return; }
   draw();
 
@@ -524,6 +530,9 @@ async function incidentView(id) {
     const assign = h("button", { type: "submit" }, "Assign");
     const clear = h("button", { type: "button" }, "Unassign");
     clear.addEventListener("click", () => update(clear, { unassign: true }, "Incident unassigned."));
+
+    const take = h("button", { type: "button" }, "Assign to me");
+    take.addEventListener("click", () => update(take, { assignedTo: me }, "Incident assigned to you."));
 
     const closed = incident.status === "resolved";
     const known = value => value && value !== "unknown" ? value : "";
@@ -593,7 +602,7 @@ async function incidentView(id) {
           } }, field("New comment", comment), h("div", { class: "row" }, send))),
         h("div", { class: "panel" },
           h("form", { class: "form", onsubmit: e => { e.preventDefault(); if (owner.value.trim()) update(assign, { assignedTo: owner.value.trim() }, "Owner saved."); else owner.focus(); } },
-            field("Owner", owner), h("div", { class: "row" }, assign, incident.assignedTo && clear)),
+            field("Owner", owner), h("div", { class: "row" }, assign, me && me.toLowerCase() !== incident.assignedTo?.toLowerCase() && take, incident.assignedTo && clear)),
           h("form", { class: "form", onsubmit: e => { e.preventDefault(); const c = chosen(); if (c) update(close, { ...c, status: "resolved", resolvingComment: reason.value.trim() || null }, closed ? "Outcome updated." : "Incident closed.", () => { draft = null; reason.value = ""; }); } },
             field("Classification", verdict), hint, field("Determination", outcome), field("Closing note", reason), h("div", { class: "row" }, close, !closed && classify)))));
   }
@@ -902,6 +911,7 @@ async function accessView() {
   signIn.addEventListener("click", () => busy(signIn, async () => {
     toast("Finish signing in in the browser tab that opens.");
     const { user } = await api("/sign-in", { method: "POST" });
+    me = undefined;
     ruleData = null;
     toast(`Signed in as ${user || "unknown user"}.`);
     await load();

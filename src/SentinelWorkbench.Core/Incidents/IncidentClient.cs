@@ -8,6 +8,9 @@ public sealed record IncidentFilter(string? Severity = null, string? Status = nu
 {
     /// <summary>Owner value that means "nobody is assigned".</summary>
     public const string Unassigned = "none";
+
+    /// <summary>Stands for the person who is signed in. It has to be replaced by their name before it gets here.</summary>
+    public const string Me = "me";
 }
 
 public sealed record IncidentUpdate(string? AssignedTo = null, bool Unassign = false, string? Status = null, string? Classification = null, string? Determination = null, string? ResolvingComment = null);

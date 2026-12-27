@@ -64,6 +64,7 @@ internal static class WebApi
             ["authMode"] = workbench.Config.AuthMode,
             ["canSignIn"] = workbench.Config is { ClientId: not null, TenantId: not null, AuthMode: "auto" or "browser" or "device-code" },
         }));
+        api.MapGet("/me", async (CancellationToken cancellationToken) => Json(new JsonObject { ["user"] = await workbench.MeAsync(cancellationToken) }));
         api.MapPost("/sign-in", async (CancellationToken cancellationToken) =>
         {
             // What is still not covered shows up in the access checks, which the page runs next.
@@ -107,7 +108,7 @@ internal static class WebApi
 
         api.MapGet("/incidents", async (string? severity, string? status, string? owner, string? since, int? limit, CancellationToken cancellationToken) =>
         {
-            var filter = new IncidentFilter(Blank(severity), Blank(status), Blank(owner), Blank(since) is { } period ? Durations.ParseFlexible(period) : null, limit ?? 100);
+            var filter = new IncidentFilter(Blank(severity), Blank(status), await workbench.OwnerAsync(Blank(owner), cancellationToken), Blank(since) is { } period ? Durations.ParseFlexible(period) : null, limit ?? 100);
             var list = await workbench.Incidents.ListAsync(filter, cancellationToken);
             return Json(new JsonObject { ["incidents"] = CommandContext.ToArray(list.Items), ["warning"] = list.Warning("incidents") });
         });

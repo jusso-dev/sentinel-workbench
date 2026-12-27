@@ -156,18 +156,27 @@ class Page {
   asksBeforeClosing() { return this.run(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }))); }
 }
 
-/** Starts everything for one test, and stops it again afterwards. */
-export async function workbench(t) {
+/**
+ * Starts everything for one test, and stops it again afterwards.
+ * @param person True to be signed in as alex@example.com. Otherwise the program signs in as an app.
+ */
+export async function workbench(t, { person = false } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "swb-page-"));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   fs.writeFileSync(path.join(folder, "sentinel-workbench.yaml"), "tenantId: contoso.example\nworkspace: { subscriptionId: sub, resourceGroup: rg, name: ws }\n");
+
+  const home = path.join(folder, ".home");
+  if (person) {
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, "session.json"), JSON.stringify({ tenantId: "contoso.example", clientId: "demo", refreshToken: "demo" }));
+  }
 
   const tenant = await start("dotnet", [built("tests/SentinelWorkbench.MockTenant", "SentinelWorkbench.MockTenant.dll"), "0"]);
   t.after(tenant.stop);
   const [program, ...before] = process.env.WORKBENCH ? [path.resolve(process.env.WORKBENCH)] : ["dotnet", built("src/SentinelWorkbench.Cli", "sentinel-workbench.dll")];
   const server = await start(program, [...before, "serve", "--port", "0"], {
     cwd: folder,
-    env: { ...process.env, SENTINEL_WORKBENCH_TEST_ENDPOINT: tenant.url, SENTINEL_WORKBENCH_HOME: path.join(folder, ".home"), AZURE_CLIENT_ID: "demo", AZURE_CLIENT_SECRET: "demo" },
+    env: { ...process.env, SENTINEL_WORKBENCH_TEST_ENDPOINT: tenant.url, SENTINEL_WORKBENCH_HOME: home, SENTINEL_WORKBENCH_AUTH: person ? "browser" : "client-secret", AZURE_CLIENT_ID: "demo", AZURE_CLIENT_SECRET: "demo" },
   });
   t.after(server.stop);
 

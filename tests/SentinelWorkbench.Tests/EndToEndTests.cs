@@ -353,6 +353,30 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Me_is_the_person_who_is_signed_in()
+    {
+        // An app has no incidents of its own.
+        var app = await Run("incidents", "assign", "4821", "--to", "me");
+        Assert.Equal(1, app.ExitCode);
+        Assert.StartsWith("error: This sign-in belongs to an app and not to a person, so 'me' is nobody.", app.Error);
+        Assert.Equal(1, (await Run("incidents", "list", "--owner", "me")).ExitCode);
+        Assert.DoesNotContain(_tenant.Calls, c => c.StartsWith("PATCH", StringComparison.Ordinal));
+
+        new SessionStore(Path.Combine(_repo.Root, ".home")).Write("contoso.example", "client", "rt");
+        Task<CliResult> Person(params string[] args) => Cli.RunAsync(_repo.Root, new SocketsHttpHandler(), new()
+        {
+            [Endpoints.TestEndpointVariable] = _tenant.Url, ["AZURE_CLIENT_ID"] = "client", ["SENTINEL_WORKBENCH_AUTH"] = "browser",
+        }, args);
+        Assert.Contains("1 incident.", (await Person("incidents", "list", "--owner", "me")).Out);
+        Assert.Contains("owner alex@example.com", (await Person("incidents", "assign", "4821", "--to", "me")).Out);
+        Assert.Contains("2 incidents.", (await Person("incidents", "list", "--owner", "ME")).Out);
+
+        // It is still asked before a colleague's incident is taken.
+        await Person("incidents", "assign", "4821", "--to", "sam@example.com", "--yes");
+        Assert.Contains("is assigned to sam@example.com. Replace that?", (await Person("incidents", "assign", "4821", "--to", "me")).Error);
+    }
+
+    [Fact]
     public async Task Pull_only_replaces_uncommitted_work_when_told_to()
     {
         const string Query = "detections/sentinel/break-glass-account-used.kql";
@@ -941,5 +965,7 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal(9, (await Send(HttpMethod.Get, "/api/plan")).Body.Int("summary", "unmanaged"));
         Assert.True((await Send(HttpMethod.Get, "/api/doctor")).Body.Bool("healthy"));
         Assert.Equal("ws", (await Send(HttpMethod.Get, "/api/status")).Body.Str("workspace"));
+        Assert.Null((await Send(HttpMethod.Get, "/api/me")).Body.Str("user"));
+        Assert.Contains("'me' is nobody", (await Send(HttpMethod.Get, "/api/incidents?owner=me")).Body.Str("error"));
     }
 }

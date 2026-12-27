@@ -162,6 +162,19 @@ public sealed class Workbench
         }
     }
 
+    /// <summary>The sign-in name of the person using the tool, which is how Defender names owners. Null for an app.</summary>
+    public async Task<string?> MeAsync(CancellationToken cancellationToken) =>
+        TokenClaims.TryParse((await Tokens.GetTokenAsync(ApiResource.Graph, cancellationToken)).Value)?.User;
+
+    /// <summary>
+    /// Turns "me" into that name, and leaves any other alone. Graph takes any text for an owner, so a name that is typed wrong
+    /// is saved like a right one, and the incident is then in nobody's queue.
+    /// </summary>
+    public async Task<string?> OwnerAsync(string? name, CancellationToken cancellationToken) =>
+        !IncidentFilter.Me.Equals(name, StringComparison.OrdinalIgnoreCase) ? name
+        : await MeAsync(cancellationToken) ?? throw new Common.WorkbenchException("This sign-in belongs to an app and not to a person, so 'me' is nobody.",
+            fix: "Give a sign-in name instead, or sign in yourself with 'sentinel-workbench auth login'.");
+
     public UserSignIn UserSignIn(string? tenantId, string? clientId) => new(
         Entra(tenantId ?? Config.TenantId ?? throw new AuthException("No tenant was given.", "Pass --tenant, or set tenantId in sentinel-workbench.yaml.")),
         clientId ?? Config.ClientId ?? throw new AuthException("No app registration was given.", "Run 'sentinel-workbench auth setup' to create one, or pass --client-id."),

@@ -126,6 +126,27 @@ test("what was written on an incident is kept until it is sent", async t => {
   assert.equal(await page.asksBeforeClosing(), false);
 });
 
+test("an incident can be taken with one click, and found again", async t => {
+  const { page } = await workbench(t, { person: true });
+  const owner = () => page.run(() => [...document.querySelectorAll("main dt")].find(d => d.textContent === "Owner").nextSibling.textContent);
+  await page.go(INCIDENT);
+  assert.equal(await owner(), "Unassigned");
+  await page.click("Assign to me");
+  await page.wait("the new owner", () => document.querySelector(".toast")?.textContent === "Incident assigned to you.");
+  assert.equal(await owner(), "alex@example.com");
+  assert.equal(await page.enabled("Assign to me"), false);
+  await page.go("#/incidents?status=any&since=90d&owner=me");
+  // The other one was theirs from the start.
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash)), [INCIDENT, "#/incidents/4809"]);
+});
+
+test("an app is not offered incidents of its own", async t => {
+  const { page } = await workbench(t);
+  await page.go(INCIDENT);
+  assert.equal(await page.enabled("Assign"), true);
+  assert.equal(await page.enabled("Assign to me"), false);
+});
+
 test("a query goes on while another page is open", async t => {
   const { page } = await workbench(t);
   // Answers wait until the test lets them go.
