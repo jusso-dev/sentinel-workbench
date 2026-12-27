@@ -32,6 +32,7 @@ Reports about these are especially useful:
 - a web page or another user on the network reaching the local web workbench
 - a pull request that can run code, read files outside the repository, or change where tokens go, through rule files or `sentinel-workbench.yaml`
 - `gitops apply` changing or deleting a rule that the plan did not show
+- text in a rule, from a pull request or from the tenant, controlling the pipeline that prints it
 - tenant data, such as an incident title, running as script in the web workbench or changing what the terminal shows
 
 Problems in Microsoft's own services belong with the [Microsoft Security Response Center](https://msrc.microsoft.com/report/vulnerability/new). This project is not affiliated with Microsoft and cannot fix or pass on those reports.
@@ -45,7 +46,7 @@ Problems in Microsoft's own services belong with the [Microsoft Security Respons
 | Certificates | Checked against the system's trusted roots. There is no option to turn this off |
 | Web workbench | Listens on `127.0.0.1` only. Every API request needs a random key made for that session, and unexpected `Host` headers are refused |
 | Detection library | Downloaded over HTTPS from one fixed GitHub repository, without sending credentials. It is read under size limits, only plain files in two folders are used, and file names on disk never come from the download. Imported rules are off and carry no response actions |
-| Pipelines | The templates sign in with OIDC or workload identity federation, so no secrets are stored. They check the program's SHA-256 checksum before running it |
+| Pipelines | The templates sign in with OIDC or workload identity federation, so no secrets are stored. They check the program's SHA-256 checksum before running it. Agents carry out commands that they find in a log, such as `##vso[...]`, so the program breaks up any that are in the text it prints there |
 | Deleting rules | Off unless you add `--prune`, and it stops at 10 rules unless you raise the limit |
 
 ## Known limits

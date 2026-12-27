@@ -15,6 +15,8 @@ public static class CommandLine
 {
     public static Task<int> RunAsync(string[] args, CliHost host, CancellationToken cancellationToken = default)
     {
+        // Every command writes here, so none can forget it.
+        host = host with { Out = PipelineLog.For(host.Out, host.Env), Error = PipelineLog.For(host.Error, host.Env) };
         var context = new CommandContext(host);
         var root = new RootCommand("Manage Microsoft Sentinel and Defender XDR detections and incidents straight from Microsoft's APIs.")
         {
@@ -111,7 +113,11 @@ public sealed class CommandContext(CliHost host)
             }
         });
 
-    public void WriteJson(JsonNode node) => host.Out.WriteLine(node.ToText(indented: true));
+    public void WriteJson(JsonNode node)
+    {
+        var json = node.ToText(indented: true);
+        host.Out.WriteLine(host.Out is PipelineLog ? PipelineLog.Json(json) : json);
+    }
 
     public void WriteTable(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string?>> rows) => Table.Write(host.Out, headers, rows, host.Width);
 
