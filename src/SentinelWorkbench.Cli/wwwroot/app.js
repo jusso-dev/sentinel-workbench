@@ -41,7 +41,7 @@ async function api(path, options = {}) {
     response = await fetch("/api" + path, {
       method: options.method || "GET",
       signal: options.signal,
-      headers: { "X-Workbench-Key": sessionStorage.getItem(KEY) || "", ...(options.body ? { "Content-Type": "application/json" } : {}) },
+      headers: { "X-Workbench-Key": options.key || sessionStorage.getItem(KEY) || "", ...(options.body ? { "Content-Type": "application/json" } : {}) },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
   } catch (error) {
@@ -54,6 +54,9 @@ async function api(path, options = {}) {
   if (!response.ok) throw new ApiError(response.status, body);
   return body;
 }
+
+// Many incidents or rules can be open at once, so each tab says which one it holds.
+const title = text => { document.title = `${text} - Sentinel Workbench`; };
 
 const toasts = document.getElementById("toasts");
 
@@ -313,6 +316,7 @@ async function ruleView(source, id) {
   try { rule = await api(`/rules/${source}/${encodeURIComponent(id)}`); }
   catch (error) { if (mine === visit) render(main, back("rules", "Rules"), problem(error)); return; }
   if (mine !== visit) return;
+  title(rule.name);
 
   const definition = h("pre", { class: "block", tabindex: "0" });
   const modified = h("span");
@@ -515,6 +519,7 @@ async function incidentView(id) {
 
   function draw() {
     if (mine !== visit) return;
+    title(`${incident.id} ${incident.displayName || "Incident"}`);
     const owner = h("input", { value: incident.assignedTo || "", placeholder: "Unassigned" });
     const assign = h("button", { type: "submit" }, "Assign");
     const clear = h("button", { type: "button" }, "Unassign");
@@ -783,6 +788,7 @@ async function libraryItemView(id) {
   if (mine !== visit) return;
   const item = library.items.find(i => i.id === id);
   if (!item) { render(main, back("library", "Library"), h("p", { class: "empty" }, "This is not in the library any more.")); return; }
+  title(item.name);
   const messages = h("div");
   const code = h("code");
   highlight(code, item.query);
@@ -924,13 +930,16 @@ async function accessView() {
 // Counts page changes, so a slow response for a page the analyst has left is dropped.
 let visit = 0;
 
+// An address that was typed or cut off can hold a broken escape.
+const decode = text => { try { return decodeURIComponent(text); } catch { return text; } };
+
 function route() {
   visit++;
   for (const old of toasts.querySelectorAll(".toast:not(.error)")) old.remove();
-  const parts = location.hash.replace(/^#\/?/, "").split("?")[0].split("/").map(decodeURIComponent);
+  const parts = location.hash.replace(/^#\/?/, "").split("?")[0].split("/").map(decode);
   const [page, a, b] = parts;
   for (const link of document.querySelectorAll(".bar nav a")) {
-    if (link.getAttribute("href") === `#/${page || "rules"}`) link.setAttribute("aria-current", "page");
+    if (link.getAttribute("href") === `#/${page || "rules"}`) { link.setAttribute("aria-current", "page"); title(link.textContent); }
     else link.removeAttribute("aria-current");
   }
   window.scrollTo(0, 0);
@@ -960,6 +969,29 @@ document.addEventListener("keydown", e => {
   }
 });
 
+// Its address would be taken for a page of the workbench.
+document.querySelector(".skip-link").addEventListener("click", e => { e.preventDefault(); main.focus(); });
+
+// The key is kept for each tab, and a browser gives a tab that was opened with a middle click nothing of the first one. So a
+// new tab asks the others. Only pages from this very address and port can hear it.
+const tabs = new BroadcastChannel("workbench-key");
+tabs.addEventListener("message", e => { if (e.data === "ask" && sessionStorage.getItem(KEY)) tabs.postMessage({ key: sessionStorage.getItem(KEY) }); });
+
+function askOtherTabs() {
+  return new Promise(resolve => {
+    const finish = status => { clearTimeout(limit); tabs.removeEventListener("message", hear); resolve(status); };
+    // A tab from before a restart answers with a key that has expired, so each one is tried.
+    const hear = async ({ data }) => {
+      if (!/^[0-9a-f]{64}$/.test(data?.key)) return;
+      const status = await api("/status", { key: data.key }).catch(() => null);
+      if (status) { sessionStorage.setItem(KEY, data.key); finish(status); }
+    };
+    const limit = setTimeout(() => finish(null), 1500);
+    tabs.addEventListener("message", hear);
+    tabs.postMessage("ask");
+  });
+}
+
 async function start() {
   const key = location.hash.match(/^#key=([0-9a-f]{64})$/);
   if (key) {
@@ -967,7 +999,11 @@ async function start() {
     history.replaceState(null, "", "#/rules");
   }
   try {
-    const status = await api("/status");
+    const status = await api("/status").catch(async error => {
+      const answer = error.status === 401 ? await askOtherTabs() : null;
+      if (answer) return answer;
+      throw error;
+    });
     document.getElementById("workspace").textContent = status.workspace || "No workspace configured";
     canSignIn = status.canSignIn;
   } catch (error) {

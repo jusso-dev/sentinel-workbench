@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.11
+
+- On the web page, a rule or an incident now opens in a new tab, such as with a middle click. Before, the new tab only said that it had no valid session key, because browsers keep the key for each tab. A new tab now gets it from one that is already open.
+- Each tab is named after what it shows, such as the number and name of an incident. Before, all of them were called "Sentinel Workbench".
+- The "Skip to content" link, for people who use the keyboard, goes to the content. Before, it left the page and opened the Rules page.
+
 ## 0.8.10
 
 - `gitops apply` now accepts a new `queryPeriod` or frequency as the repair of a rule that Microsoft turned off. Using too much is one of the reasons for turning a rule off, and reading less or running less often is how to fix that. Before, only a new query counted. The change was merged, and the rule was skipped with "the query has not changed".
