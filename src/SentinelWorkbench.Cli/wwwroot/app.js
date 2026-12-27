@@ -297,7 +297,10 @@ async function setEnabled(rule, enabled, after) {
 // Queries that were edited and are not saved, by rule. They outlive the page, so trying one in KQL or looking something up
 // does not lose it.
 const drafts = new Map();
-window.addEventListener("beforeunload", e => { if (drafts.size) e.preventDefault(); });
+
+// The same for an incident: a comment, a closing note and a classification that were not sent.
+const notes = new Map();
+window.addEventListener("beforeunload", e => { if (drafts.size || notes.size) e.preventDefault(); });
 
 // A text box turns every line ending into \n, so a query has to be compared the same way.
 const sameQuery = (a, b) => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
@@ -483,9 +486,11 @@ async function incidentView(id) {
   render(main, back("incidents", "Incidents"), ghost("the incident", 5));
   let incident;
   // Kept outside draw(), which rebuilds the page after each change, so half-written text is never lost.
-  const comment = h("textarea", { rows: 3 });
-  const reason = h("input");
-  let draft = null;
+  const kept = notes.get(id);
+  const comment = h("textarea", { rows: 3, value: kept?.comment, oninput: () => keep() });
+  const reason = h("input", { value: kept?.reason, oninput: () => keep() });
+  let draft = kept?.draft || null;
+  const keep = () => { if (comment.value || reason.value || draft) notes.set(id, { comment: comment.value, reason: reason.value, draft }); else notes.delete(id); };
   try { incident = await api(`/incidents/${encodeURIComponent(id)}`); }
   catch (error) { if (mine === visit) render(main, back("incidents", "Incidents"), problem(error)); return; }
   draw();
@@ -501,6 +506,7 @@ async function incidentView(id) {
         throw error;
       }
       saved?.();
+      keep();
       incident = await api(`/incidents/${encodeURIComponent(id)}`);
       draw();
       toast(message);
@@ -525,7 +531,7 @@ async function incidentView(id) {
       render(outcome, h("option", { value: "" }, "Not set"), options.map(d => h("option", { value: d }, words(d))));
       if (options.includes(value.determination)) outcome.value = value.determination;
     };
-    const remember = () => { draft = { classification: verdict.value, determination: outcome.value }; };
+    const remember = () => { draft = { classification: verdict.value, determination: outcome.value }; keep(); };
     const verdict = select([...classifications, ...(value.classification && !determinations[value.classification] ? [[value.classification, words(value.classification)]] : [])], value.classification, e => { fill(e.target.value); remember(); render(hint); verdict.removeAttribute("aria-invalid"); });
     outcome.addEventListener("change", remember);
     fill(value.classification);
@@ -578,7 +584,7 @@ async function incidentView(id) {
           h("form", { class: "form", onsubmit: e => {
             e.preventDefault();
             if (!comment.value.trim()) { comment.focus(); return; }
-            busy(send, async () => { incident = await api(`/incidents/${encodeURIComponent(id)}/comments`, { method: "POST", body: { comment: comment.value.trim() } }); comment.value = ""; draw(); toast("Comment added."); });
+            busy(send, async () => { incident = await api(`/incidents/${encodeURIComponent(id)}/comments`, { method: "POST", body: { comment: comment.value.trim() } }); comment.value = ""; keep(); draw(); toast("Comment added."); });
           } }, field("New comment", comment), h("div", { class: "row" }, send))),
         h("div", { class: "panel" },
           h("form", { class: "form", onsubmit: e => { e.preventDefault(); if (owner.value.trim()) update(assign, { assignedTo: owner.value.trim() }, "Owner saved."); else owner.focus(); } },
@@ -591,7 +597,8 @@ async function incidentView(id) {
 /* ---------- KQL ---------- */
 
 let pending = null;
-const kqlState = { query: "SecurityIncident\n| summarize Incidents = dcount(IncidentNumber) by Severity\n| order by Incidents desc", engine: "logs", since: "24h", result: null };
+const kqlState = { query: "SecurityIncident\n| summarize Incidents = dcount(IncidentNumber) by Severity\n| order by Incidents desc", engine: "logs", since: "24h", result: null, failed: null, running: null };
+let showKql = null;
 
 const ranges = [["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]];
 
@@ -609,7 +616,8 @@ function readHistory() {
 }
 
 function kqlView() {
-  if (pending) { Object.assign(kqlState, pending, { result: null }); pending = null; }
+  // A query brought from another page takes the place of one that is still running.
+  if (pending) { kqlState.running?.abort(); Object.assign(kqlState, pending, { result: null, failed: null, running: null }); pending = null; }
   const kql = editor(kqlState.query, "KQL query");
   const output = h("div");
   const past = h("div", { class: "history" });
@@ -619,20 +627,20 @@ function kqlView() {
   const engine = select([["logs", "Log Analytics"], ["hunting", "Advanced hunting"]], kqlState.engine, e => { kqlState.engine = e.target.value; });
   const since = select(ranges, kqlState.since, e => { kqlState.since = e.target.value; });
   setRange(since, kqlState.since);
-  let controller = null;
 
   kql.input.addEventListener("input", () => { kqlState.query = kql.input.value; });
   kql.input.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); execute(); } });
   run.addEventListener("click", execute);
-  stop.addEventListener("click", () => controller?.abort());
+  stop.addEventListener("click", () => kqlState.running?.abort());
 
   render(main,
     h("div", { class: "head" }, h("h1", {}, "KQL")),
     h("div", { class: "split" },
       h("div", {}, kql.node, h("div", { class: "tools" }, field("Run against", engine), field("Time range", since), run, stop), output),
       h("section", {}, h("div", { class: "row" }, h("h2", {}, "History"), h("span", { class: "grow" }), clear), past)));
-  drawHistory();
-  drawResult();
+  const mine = visit;
+  showKql = () => { if (mine !== visit) return false; drawHistory(); drawResult(); return true; };
+  showKql();
 
   function drawHistory() {
     const items = readHistory();
@@ -643,36 +651,16 @@ function kqlView() {
       } }, h("small", {}, item.engine === "logs" ? "Log Analytics, " : "Advanced hunting, ", when(new Date(item.at).toISOString())), item.query.split("\n").slice(0, 2).join("\n")))));
   }
 
-  async function execute() {
-    if (controller) return;
-    const { query } = kqlState;
-    controller = new AbortController();
-    run.disabled = true;
-    stop.classList.remove("idle");
-    render(output, ghost("results", 5));
-    try {
-      const errors = (await issuesFor(query)).filter(i => i.error);
-      if (errors.length) {
-        render(output, h("div", { class: "note error", role: "alert" }, errors.map(i => h("p", {}, `Line ${i.line}, column ${i.column}: ${i.message}`))));
-        return;
-      }
-      kqlState.result = await api("/kql", { method: "POST", signal: controller.signal, body: { query, engine: kqlState.engine, since: kqlState.since } });
-      const items = readHistory().filter(i => i.query !== query || i.engine !== kqlState.engine);
-      localStorage.setItem(HISTORY, JSON.stringify([{ query, engine: kqlState.engine, since: kqlState.since, at: Date.now() }, ...items].slice(0, 50)));
-      drawHistory();
-      drawResult();
-    } catch (error) {
-      kqlState.result = null;
-      render(output, error.name === "AbortError" ? h("p", { class: "empty" }, "The query was stopped.") : problem(error));
-    } finally {
-      controller = null;
-      run.disabled = false;
-      stop.classList.add("idle");
-    }
-  }
-
   function drawResult() {
-    const { result } = kqlState;
+    const { result, failed, running } = kqlState;
+    run.disabled = !!running;
+    stop.classList.toggle("idle", !running);
+    if (running) { render(output, ghost("results", 5)); return; }
+    if (failed) {
+      render(output, failed.name === "AbortError" ? h("p", { class: "empty" }, "The query was stopped.") : failed.issues
+        ? h("div", { class: "note error", role: "alert" }, failed.issues.map(i => h("p", {}, `Line ${i.line}, column ${i.column}: ${i.message}`))) : problem(failed));
+      return;
+    }
     if (!result) return;
     const show = value => value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
     const limit = 1000;
@@ -686,6 +674,28 @@ function kqlView() {
           h("thead", {}, h("tr", {}, result.columns.map((c, i) => h("th", { title: c.type, class: result.rows.some(r => typeof r[i] === "number") && "num" }, c.name)))),
           h("tbody", { onclick: e => e.target.closest("td")?.classList.toggle("open") }, result.rows.slice(0, limit).map(r => h("tr", {}, r.map(v => h("td", { class: typeof v === "number" ? "num" : undefined }, show(v)))))))));
   }
+}
+
+// Runs on when the page is left, because a query can take minutes. The page picks it up again, and a message says when it is done.
+async function execute() {
+  if (kqlState.running) return;
+  const { query, engine, since } = kqlState;
+  const controller = new AbortController();
+  Object.assign(kqlState, { running: controller, result: null, failed: null });
+  showKql();
+  let result = null, failed = null;
+  try {
+    const issues = (await issuesFor(query)).filter(i => i.error);
+    if (issues.length) failed = { issues };
+    else result = await api("/kql", { method: "POST", signal: controller.signal, body: { query, engine, since } });
+  } catch (error) { failed = error; }
+  if (kqlState.running !== controller) return;
+  Object.assign(kqlState, { running: null, result, failed });
+  if (result) {
+    const items = readHistory().filter(i => i.query !== query || i.engine !== engine);
+    localStorage.setItem(HISTORY, JSON.stringify([{ query, engine, since, at: Date.now() }, ...items].slice(0, 50)));
+  }
+  if (!showKql()) toast(result ? `Your query finished with ${result.rows.length} ${result.rows.length === 1 ? "row" : "rows"}.` : "Your query failed.", { label: "Show", run: () => { location.hash = "#/kql"; } });
 }
 
 // Text that starts like a formula gets an apostrophe, so a spreadsheet does not run attacker-written log data.

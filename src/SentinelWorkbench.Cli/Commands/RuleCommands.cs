@@ -64,7 +64,7 @@ internal static class RuleCommands
 
     public static string Status(AlertRule rule) => rule.IsAutoDisabled ? AlertRule.AutoDisabledPrefix : rule.Enabled ? "enabled" : "disabled";
 
-    private static void Warn(CommandContext context, string? warning)
+    public static void Warn(CommandContext context, string? warning)
     {
         if (warning is not null)
         {
@@ -161,9 +161,9 @@ internal static class RuleCommands
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var workbench = context.Open(parse);
-            var rules = parse.GetValue(id) is { } one
-                ? [await workbench.Sentinel.GetAsync(one, cancellationToken)]
-                : (await workbench.Sentinel.ListAsync(cancellationToken)).Rules;
+            var (rules, warning) = parse.GetValue(id) is { } one
+                ? new([await workbench.Sentinel.GetAsync(one, cancellationToken)], null)
+                : await workbench.Sentinel.ListAsync(cancellationToken);
             var target = Path.GetFullPath(parse.GetValue(directory)!, context.Host.WorkingDirectory);
             foreach (var rule in rules)
             {
@@ -171,6 +171,7 @@ internal static class RuleCommands
             }
 
             context.Host.Out.WriteLine($"{rules.Count} rules exported.");
+            Warn(context, warning);
             return 0;
         });
         return command;

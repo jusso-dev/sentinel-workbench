@@ -308,6 +308,23 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(2, visited.Count);
     }
 
+    [Theory]
+    [InlineData("rules", "export")]
+    [InlineData("detections", "migrate")]
+    [InlineData("detections", "migrate", "-o", "json")]
+    public async Task Rules_that_could_not_be_read_are_mentioned(params string[] command)
+    {
+        var all = await Run(command);
+        Assert.Equal((0, ""), (all.ExitCode, all.Error));
+        Assert.Contains("break", all.Out, StringComparison.OrdinalIgnoreCase);
+
+        _tenant.PreviewListFailure = 500;
+        var partial = await Run(command);
+        Assert.Equal(0, partial.ExitCode);
+        Assert.DoesNotContain("break glass", partial.Out, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("warning: NRT, ML and Threat Intelligence rules may be missing", partial.Error);
+    }
+
     [Fact]
     public async Task Pull_only_replaces_uncommitted_work_when_told_to()
     {

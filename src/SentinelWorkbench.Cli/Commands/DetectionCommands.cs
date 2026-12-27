@@ -210,7 +210,9 @@ internal static class DetectionCommands
                     throw new WorkbenchException("--scaffold needs --rule, so each conversion is reviewed on its own.");
                 }
 
-                var assessments = (await workbench.Sentinel.ListAsync(cancellationToken)).Rules.Select(r => Migration.Assess(r, detections)).ToList();
+                var list = await workbench.Sentinel.ListAsync(cancellationToken);
+                var assessments = list.Rules.Select(r => Migration.Assess(r, detections)).ToList();
+                RuleCommands.Warn(context, list.Warning);
                 if (parse.GetValue(format) == "json")
                 {
                     context.WriteJson(CommandContext.ToArray(assessments.Select(ToJson)));

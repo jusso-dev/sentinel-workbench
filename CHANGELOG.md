@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.8
+
+- A half-written comment, closing note or classification on an incident is kept when you leave the page, such as to look something up, and is still there when you come back. The browser asks before it closes the tab with one that is not sent.
+- A query on the KQL page keeps running when you go to another page. Before, its result was never shown if you came back before it finished, and the page looked as if nothing had been run. The page now picks it up again, and a message says when it has finished.
+- `rules export` and `detections migrate` now warn when the NRT, ML and Threat Intelligence rules could not be read. Before, they left them out without saying so.
+
 ## 0.8.7
 
 - **Security: update your pipelines.** A rule could give commands to the pipeline that printed it. Azure DevOps agents carry out `##vso[...]` wherever it is in a log, and GitHub runners do the same with `##[...]`. `gitops plan` and `apply` print the names and queries of rules, so someone who could only edit a rule in the portal, or propose one, could for example set a variable for the next step. In a pipeline, the program now puts a space into such text, so that it is no longer a command. In JSON it is escaped instead, and reads back unchanged. The risk was highest in Azure DevOps. Set `SENTINEL_WORKBENCH_VERSION` to `v0.8.7` in your pipeline files to get the fix.
