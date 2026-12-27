@@ -496,6 +496,11 @@ public static partial class RuleValidator
             DefenderFrequency(c, value, analysis, c.Rule.Query!);
         }
 
+        if (analysis is not null && DefenderSchema.Differences(c.Rule.Query!) is { Count: > 0 } differences)
+        {
+            c.QueryIssue(new(false, 1, 1, $"This query looks written for the copy of a table in Sentinel. Defender's own table is different. {string.Join(' ', differences)}"));
+        }
+
         const string MappingPath = "detectionAction/alertTemplate/entityMappings";
         foreach (var group in (c.GraphMap(MappingPath, [.. EntityTypes.Defender.Keys]) ?? []).Select(p => p.Key))
         {

@@ -108,6 +108,11 @@ public static class Migration
             Add(GapLevel.Manual, "Cross-workspace query", "The workspace() operator is not supported in custom detections yet.");
         }
 
+        if (DefenderSchema.Differences(rule.Query) is { Count: > 0 } differences)
+        {
+            Add(GapLevel.Manual, "Table differences", $"Defender's own tables differ from their copies in Sentinel. {string.Join(' ', differences)}");
+        }
+
         if (analysis.SavedFunctions is { Count: > 0 } functions)
         {
             // From https://learn.microsoft.com/defender-xdr/advanced-hunting-microsoft-defender#known-issues.

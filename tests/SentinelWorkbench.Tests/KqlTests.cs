@@ -172,6 +172,35 @@ public sealed class KqlTests
     [InlineData("let a = materialize(T | take 1); datatable(x:int)[1] | join (a) on x", "")]
     public void Functions_saved_in_the_workspace_are_found(string query, string expected) => Assert.Equal(expected, string.Join(',', KqlAnalysis.Run(query).SavedFunctions));
 
+    [Theory]
+    [InlineData("DeviceEvents | where TimeGenerated > ago(1h) | extend A = tostring(AdditionalFields.Name)", "AdditionalFields in DeviceEvents is text there. Parse it before you use its parts: todynamic(tostring(AdditionalFields)).")]
+    [InlineData("EmailEvents | extend A = AdditionalFields['x']", "AdditionalFields in EmailEvents")]
+    [InlineData("DeviceInfo | mv-expand LoggedOnUsers", "LoggedOnUsers in DeviceInfo")]
+    [InlineData("DeviceInfo | mv-expand User = LoggedOnUsers to typeof(dynamic) | take 1", "LoggedOnUsers in DeviceInfo")]
+    [InlineData("DeviceNetworkInfo | mv-expand IPAddresses", "IPAddresses in DeviceNetworkInfo")]
+    [InlineData("DeviceEvents | extend A = AdditionalFields.x | extend AdditionalFields = parse_json(AdditionalFields)", "AdditionalFields in DeviceEvents")]
+    [InlineData("IdentityLogonEvents | where Port == '3389'", "Port in IdentityLogonEvents is a number there.")]
+    [InlineData("IdentityQueryEvents | where DestinationPort in ('445', '139')", "DestinationPort in IdentityQueryEvents")]
+    [InlineData("MessageUrlInfo | where ThreatTypes has 'Phish'", "MessageUrlInfo has no ThreatTypes there. Use a join with MessageEvents on TeamsMessageId.")]
+    [InlineData("AlertEvidence | project AzureResourceId", "AlertEvidence has no AzureResourceId there. Use ResourceID.")]
+    [InlineData("EmailEvents | project LastEventExecutionTime", "EmailEvents has no LastEventExecutionTime there. Take it out.")]
+    [InlineData("DeviceEvents | project Site_CF, SentinelScope_CF", "DeviceEvents has no custom columns there, so Site_CF cannot come from it.")]
+    public void Query_that_depends_on_sentinels_copy_of_a_table_is_found(string query, string expected) =>
+        Assert.StartsWith(expected, Assert.Single(DefenderSchema.Differences(query)));
+
+    [Theory]
+    [InlineData("DeviceEvents | extend A = parse_json(AdditionalFields).Name | where AdditionalFields has 'x'")]
+    [InlineData("DeviceEvents | extend AdditionalFields = todynamic(AdditionalFields) | extend A = AdditionalFields.Name")]
+    [InlineData("DeviceInfo | extend U = todynamic(LoggedOnUsers) | mv-expand U")]
+    [InlineData("DeviceInfo | mv-expand U = parse_json(LoggedOnUsers)")]
+    [InlineData("DeviceNetworkInfo | mvexpand parse_json(IPAddresses) | project A = IPAddresses.IPAddress")]
+    [InlineData("MessageUrlInfo | join MessageEvents on TeamsMessageId | where ThreatTypes has 'Phish'")]
+    [InlineData("CloudAppEvents | extend A = RawEventData.UserId, B = AdditionalFields.x")]
+    [InlineData("IdentityLogonEvents | where Port == 3389 or toint(DestinationPort) in (445) or Protocol == 'Ntlm'")]
+    [InlineData("SigninLogs | project AzureResourceId | where Port == '1'")]
+    [InlineData("DeviceEvents | where A == 'AdditionalFields.Name' // AdditionalFields.Name")]
+    public void Query_that_works_in_both_places_is_left_alone(string query) => Assert.Empty(DefenderSchema.Differences(query));
+
     [Fact]
     public void Unseen_character_is_located()
     {

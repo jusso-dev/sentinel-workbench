@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.15.3
+
+- `detections migrate` finds rules that depend on Sentinel's copy of a Defender table. Some columns are different in Defender itself: `AdditionalFields` is text and has to be parsed first, ports in the identity tables are numbers, and a few columns have another name or are gone. Such a rule was called ready, and its query would fail or find nothing. The report names each column and what to use, from [Microsoft's list](https://learn.microsoft.com/azure/sentinel/transition-advanced-hunting-tables).
+- `gitops validate` says the same for a custom detection, such as a draft from an earlier migration.
+
 ## 0.15.2
 
 - `detections migrate` finds rules that use a function saved in the Sentinel workspace, such as the ASIM parser `imAuthentication`. Custom detections do not support those, and such a rule was called ready. Functions that come with Sentinel, such as `_Im_Authentication` and `_GetWatchlist`, are fine.

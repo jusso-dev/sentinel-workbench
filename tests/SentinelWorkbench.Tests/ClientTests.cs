@@ -352,6 +352,19 @@ public sealed class MigrationTests
     }
 
     [Fact]
+    public void Rule_that_depends_on_sentinels_copy_of_a_defender_table_needs_changes()
+    {
+        var result = Assess(Make.Scheduled(query: "DeviceEvents | where AdditionalFields.Name == 'x'"));
+        Assert.Equal("needs changes", result.Verdict);
+        Assert.Contains("AdditionalFields in DeviceEvents is text there.", Assert.Single(result.Gaps, g => g.Title == "Table differences").Detail);
+
+        // The draft keeps the query, so checking it has to say so again.
+        var draft = Migration.Scaffold(new AlertRule(Make.Scheduled(query: "DeviceEvents | where AdditionalFields.Name == 'x'")));
+        Assert.Contains(RuleValidator.Validate(draft), f => !f.IsError && f.Message.Contains("AdditionalFields in DeviceEvents is text there."));
+        Assert.DoesNotContain(Assess(Make.Scheduled(query: "DeviceEvents | where TimeGenerated > ago(1h)")).Gaps, g => g.Title == "Table differences");
+    }
+
+    [Fact]
     public void Kinds_without_a_query_are_not_eligible()
     {
         var fusion = new JsonObject { ["name"] = "f", ["kind"] = "Fusion", ["properties"] = new JsonObject { ["displayName"] = "Fusion" } };
