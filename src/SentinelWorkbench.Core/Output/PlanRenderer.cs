@@ -101,7 +101,7 @@ public static partial class PlanRenderer
         var shown = 0;
         foreach (var item in changes)
         {
-            var row = $"| {Label(item.Change)} | {item.Source.Key()} | {Escape(item.DisplayName)} | {(hasConsequences ? $"{Escape(Sentence(item.Consequences))} | " : "")}{(item.File is null ? "" : Escape(item.File))} |\n";
+            var row = $"| {Label(item.Change)} | {item.Source.Key()} | {Escape(item.DisplayName)} | {(hasConsequences ? $"{Escape(string.Join(' ', item.Consequences))} | " : "")}{(item.File is null ? "" : Escape(item.File))} |\n";
             if (output.Length + row.Length > maxLength * 3 / 4)
             {
                 output.Append($"\n{changes.Count - shown} more changes are not listed. See the pipeline log.\n");
@@ -173,9 +173,6 @@ public static partial class PlanRenderer
             ["warnings"] = plan.Warnings.ToArrayNode(),
         };
     }
-
-    private static string Sentence(IReadOnlyList<string> parts) =>
-        string.Join(", ", parts) is { Length: > 0 } text ? char.ToUpperInvariant(text[0]) + text[1..] : "";
 
     private static JsonArray ToArrayNode(this IEnumerable<string> values) => Common.JsonNodes.ToJsonArray(values);
 

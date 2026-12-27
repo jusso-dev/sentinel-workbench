@@ -41,7 +41,7 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
     /// <summary>Unattended response actions the desired rule would run.</summary>
     public IReadOnlyList<string> AutomatedActions { get; init; } = [];
 
-    /// <summary>What a reviewer must not miss, because it changes what is detected or what happens next. Empty for most changes.</summary>
+    /// <summary>What a reviewer must not miss, because it changes what is detected or what happens next. Whole sentences. Empty for most changes.</summary>
     public IReadOnlyList<string> Consequences
     {
         get
@@ -54,17 +54,20 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
 
             if (Live is { } live && live.Document.IsEnabled != Desired.IsEnabled)
             {
-                found.Add(Desired.IsEnabled ? "turns the rule on" : "turns the rule off");
+                found.Add(Desired.IsEnabled ? "Apply turns it on." : "Apply turns it off.");
             }
 
-            if (AutomatedActions.Count > 0)
+            if (AutomatedActions.Count > 0 && Desired.IsEnabled)
             {
-                found.Add($"acts without an analyst ({string.Join(", ", AutomatedActions)})");
+                // A rule that is off does nothing, so turning it on is what lets it act.
+                var already = Live?.Document is { IsEnabled: true } now ? DetectionRule.ActionsIn(now.Body) : [];
+                var added = AutomatedActions.Except(already).ToList();
+                found.Add(added.Count > 0 ? $"Apply lets it act without an analyst ({string.Join(", ", added)})." : $"It already acts without an analyst ({string.Join(", ", AutomatedActions)}).");
             }
 
             if (Change == ChangeKind.Drifted)
             {
-                found.Add("undoes a change made in the tenant");
+                found.Add("Apply undoes a change made in the tenant.");
             }
 
             return found;

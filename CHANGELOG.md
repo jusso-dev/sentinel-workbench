@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.11.1
+
+- The Drift page says in the heading of each change whether apply turns the rule on or off, and whether the rule acts without an analyst. Before, this was only inside, and the changes are folded when there are more than five.
+- The same notes in a pull request comment, and `consequences` in the JSON, now say that apply does it. "Turns the rule on" beside a rule that was changed in the tenant could be read as what that change had done.
+- For a rule that acts without an analyst, the plan now says whether that is new or already the case, and names the actions that are new.
+
 ## 0.11.0
 
 - The plan in a pull request comment shows what a reviewer must not miss in its table: a change that turns a rule on or off, a rule that acts without an analyst, such as by isolating a device, and a change that undoes one made in the tenant. Before, this was only in the folded details, and a long comment leaves some of those out. These rules now come first. `gitops plan --format json` has the same as `consequences`.

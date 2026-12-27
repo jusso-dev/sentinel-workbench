@@ -802,9 +802,9 @@ public sealed class PlannerTests
     }
 
     [Theory]
-    [InlineData("enabled", "disabled", "enabled", "Turns the rule off")]
-    [InlineData("disabled", "enabled", "disabled", "Turns the rule on")]
-    [InlineData("enabled", "disabled", "disabled", "Turns the rule off, undoes a change made in the tenant")]
+    [InlineData("enabled", "disabled", "enabled", "Apply turns it off.")]
+    [InlineData("disabled", "enabled", "disabled", "Apply turns it on.")]
+    [InlineData("enabled", "disabled", "disabled", "Apply turns it off. Apply undoes a change made in the tenant.")]
     [InlineData("autoDisabled", "enabled", "enabled", null)]
     public void Comment_table_says_when_a_rule_is_turned_on_or_off(string live, string git, string before, string? shown)
     {
@@ -821,6 +821,28 @@ public sealed class PlannerTests
         Assert.Contains($"| defender | Test detection | {shown} |", markdown);
     }
 
+    [Theory]
+    [InlineData("enabled", "", "enabled", "Apply lets it act without an analyst (isolateDevices, runAntivirusScans).")]
+    [InlineData("enabled", "isolateDevices", "enabled", "Apply lets it act without an analyst (runAntivirusScans).")]
+    [InlineData("enabled", "isolateDevices,runAntivirusScans", "enabled", "It already acts without an analyst (isolateDevices, runAntivirusScans).")]
+    [InlineData("disabled", "isolateDevices,runAntivirusScans", "enabled", "Apply turns it on. Apply lets it act without an analyst (isolateDevices, runAntivirusScans).")]
+    [InlineData("enabled", "isolateDevices,runAntivirusScans", "disabled", "Apply turns it off.")]
+    public void Plan_says_whether_a_response_action_is_new(string liveStatus, string liveActions, string gitStatus, string expected)
+    {
+        static JsonObject Acting(string status, string actions)
+        {
+            var rule = Make.Detection(status: status);
+            rule["detectionAction"]!["automatedActions"] = new JsonObject(actions.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(a => KeyValuePair.Create<string, JsonNode?>(a, new JsonArray(new JsonObject { ["deviceIdColumn"] = "DeviceId" }))));
+            return rule;
+        }
+
+        var live = Acting(liveStatus, liveActions);
+        var git = Acting(gitStatus, "isolateDevices,runAntivirusScans");
+        git["description"] = "Changed.";
+        Assert.Equal(expected, string.Join(' ', Plan(Make.Live(git).Document, live, Make.Live(live).Document).Consequences));
+    }
+
     [Fact]
     public void Response_action_comes_first_in_a_comment_that_is_too_long()
     {
@@ -832,7 +854,7 @@ public sealed class PlannerTests
         var markdown = PlanRenderer.Markdown(Planner.Build([.. others, Make.Live(acting).Document], new LiveRules([.. live], []), [.. live.Select(l => l.Document)]));
 
         Assert.Contains("Some details were left out", markdown);
-        Assert.Contains("| --- |\n| modified | defender | Zebra | Acts without an analyst (isolateDevices) |", markdown);
+        Assert.Contains("| --- |\n| modified | defender | Zebra | Apply lets it act without an analyst (isolateDevices). |", markdown);
         Assert.Contains("|\n\n<details><summary>modified: Zebra", markdown);
         Assert.Contains("| modified | defender | Rule 1 |  |", markdown);
     }

@@ -902,11 +902,13 @@ async function driftView() {
   function change(item, few) {
     const isQuery = f => f.path === "query" || f.path === "queryCondition.queryText";
     const fields = item.fields.filter(f => !isQuery(f));
+    // In the heading, because the rest is folded when there are many. The last one repeats "Changed in the tenant".
+    const effects = item.change === "drifted" ? item.consequences.slice(0, -1) : item.consequences;
     return h("details", { class: "change", open: few },
-      h("summary", {}, h("span", { class: item.change === "autoDisabled" ? "badge" : `kind ${item.change}` }, changeText[item.change]), h("strong", {}, item.displayName), h("span", { class: "file" }, item.file || (item.source === "sentinel" ? "Sentinel" : "Defender"))),
+      h("summary", {}, h("span", { class: item.change === "autoDisabled" ? "badge" : `kind ${item.change}` }, changeText[item.change]), h("strong", {}, item.displayName),
+        effects.length > 0 && h("span", { class: "effects" }, effects.map((e, i) => [i > 0 && " ", e === "Apply turns it off." ? h("strong", {}, e) : e])), h("span", { class: "file" }, item.file || (item.source === "sentinel" ? "Sentinel" : "Defender"))),
       h("div", { class: "body" },
         item.note && h("p", {}, item.note),
-        item.automatedActions.length ? h("p", {}, h("strong", {}, "Acts without an analyst: "), item.automatedActions.join(", ")) : null,
         fields.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Setting", "Tenant", "Git"].map(t => h("th", {}, t)))),
           h("tbody", {}, fields.map(f => h("tr", {}, h("td", { class: "tight" }, h("code", {}, f.path)), h("td", {}, f.live ?? "not set"), h("td", {}, f.desired ?? "not set")))))) : null,
         item.fields.filter(isQuery).map(f => [h("p", { class: "legend" }, h("span", { class: "del" }, "Query in the tenant"), h("span", { class: "add" }, "Query in Git")), diff(f.live || "", f.desired || "")]),

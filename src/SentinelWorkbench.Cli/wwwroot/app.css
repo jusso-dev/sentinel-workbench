@@ -196,6 +196,7 @@ pre.block { margin: 0; padding: 12px 14px; background: var(--panel); border-radi
 .change[open] summary::before { transform: rotate(135deg); }
 .change summary:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .kind { min-width: 160px; }
+.effects { color: var(--medium); }
 .change .file { color: var(--muted); font: 12px var(--mono); overflow-wrap: anywhere; }
 .change .body { padding: 4px 14px 16px 33px; }
 .change .body p:last-child { margin-bottom: 0; }
