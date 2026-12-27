@@ -66,13 +66,14 @@ internal static class WebApi
         }));
         api.MapPost("/sign-in", async (CancellationToken cancellationToken) =>
         {
-            var token = await workbench.SignInAsync(null, null, url =>
+            // What is still not covered shows up in the access checks, which the page runs next.
+            var (token, _) = await workbench.SignInAsync(null, null, (user, step) => user.SignInWithBrowserAsync(step, url =>
             {
                 if (!host.OpenBrowser(url))
                 {
                     throw new AuthException("No browser could be opened.", "Run 'sentinel-workbench auth login' in a terminal.");
                 }
-            }, cancellationToken);
+            }, cancellationToken), cancellationToken);
             return Json(new JsonObject { ["user"] = TokenClaims.TryParse(token.Value)?.User });
         });
         api.MapGet("/doctor", async (CancellationToken cancellationToken) => Json(AuthCommands.ToJson(await workbench.Doctor.RunAsync(cancellationToken))));

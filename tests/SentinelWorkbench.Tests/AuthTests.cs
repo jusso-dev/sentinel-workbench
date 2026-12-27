@@ -49,6 +49,14 @@ public sealed class AuthTests : IDisposable
     }
 
     [Fact]
+    public async Task Azure_cli_that_needs_another_step_is_sent_to_the_right_api()
+    {
+        var refused = new FakeProcesses((_, _) => new ProcessResult(1, [], "ERROR: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication to access 'x'."));
+        var error = await Assert.ThrowsAsync<AuthException>(() => new AzureCliTokenSource(refused, "t").GetTokenAsync(ApiResource.LogAnalytics, default));
+        Assert.Contains("Run 'az login --tenant t --scope https://api.loganalytics.io/.default'", error.Fix);
+    }
+
+    [Fact]
     public async Task Azure_cli_crash_shows_the_cause_and_not_the_traceback()
     {
         const string Crash = """
@@ -130,7 +138,7 @@ public sealed class AuthTests : IDisposable
         Dictionary<string, string> sent = [];
         Task<string>? page = null;
 
-        var token = await new UserSignIn(Entra(http), "client-1", store).SignInWithBrowserAsync(url =>
+        var token = await new UserSignIn(Entra(http), "client-1", store).SignInWithBrowserAsync(SignInStep.First, url =>
         {
             Assert.StartsWith("https://login.microsoftonline.com/tenant-1/oauth2/v2.0/authorize?", url);
             sent = new Uri(url).Query.TrimStart('?').Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
@@ -157,12 +165,50 @@ public sealed class AuthTests : IDisposable
     }
 
     [Fact]
+    public async Task Sign_in_goes_back_for_an_api_that_asks_for_more()
+    {
+        const string Claims = """{"access_token":{"polids":{"essential":true,"Values":["p"]}}}""";
+        var http = new FakeHttp(request => request.Form["scope"].Contains("management")
+            ? Make.Json(new JsonObject { ["error"] = "interaction_required", ["error_description"] = "AADSTS50076: You must use multi-factor authentication.\r\nTrace ID: 1", ["claims"] = Claims }.ToText(), HttpStatusCode.BadRequest)
+            : Make.Json("""{"error":"invalid_client","error_description":"AADSTS650057: Invalid resource."}""", HttpStatusCode.BadRequest));
+        var store = new SessionStore(_home);
+        store.Write("tenant-1", "client-1", "rt-1");
+        var signIn = new UserSignIn(Entra(http), "client-1", store);
+        var steps = new List<SignInStep>();
+
+        var problems = await signIn.CoverAsync([ApiResource.Arm, ApiResource.LogAnalytics], new(Make.Token(new { upn = "a@b.c", scp = "x" }), default), step =>
+        {
+            steps.Add(step);
+            return Task.CompletedTask;
+        }, default);
+
+        Assert.Equal([new SignInStep(ApiResource.Arm, Claims, "a@b.c")], steps);
+        // Signing in again does not help an app that was never set up for the API.
+        var (resource, problem) = Assert.Single(problems);
+        Assert.Equal(ApiResource.LogAnalytics, resource);
+        Assert.Contains("Log Analytics API Data.Read", problem.Fix);
+    }
+
+    [Theory]
+    [InlineData("interaction_required", "AADSTS50076: Multi-factor authentication.", true, "auth login")]
+    [InlineData("invalid_grant", "AADSTS50079: Multi-factor authentication.", true, "auth login")]
+    [InlineData("interaction_required", "AADSTS53003: Blocked by Conditional Access.", false, "Conditional Access policy blocked")]
+    [InlineData("interaction_required", "AADSTS53000: Device not compliant.", false, "managed device")]
+    [InlineData("invalid_grant", "AADSTS50173: Revoked.", false, "auth login")]
+    public void Only_what_a_person_can_settle_leads_to_another_sign_in(string error, string description, bool needsPerson, string fix)
+    {
+        var failure = EntraTokenClient.Failure(new JsonObject { ["error"] = error, ["error_description"] = description });
+        Assert.Equal(needsPerson, failure.NeedsPerson);
+        Assert.Contains(fix, failure.Fix);
+    }
+
+    [Fact]
     public async Task Browser_sign_in_reports_the_entra_error()
     {
         using var browser = new HttpClient();
         var signIn = new UserSignIn(Entra(new FakeHttp(_ => Make.Json(TokenJson))), "client-1", new SessionStore(_home));
 
-        var error = await Assert.ThrowsAsync<AuthException>(() => signIn.SignInWithBrowserAsync(url =>
+        var error = await Assert.ThrowsAsync<AuthException>(() => signIn.SignInWithBrowserAsync(SignInStep.First, url =>
         {
             var query = new Uri(url).Query.TrimStart('?').Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
             _ = browser.GetAsync($"{query["redirect_uri"]}/?error=access_denied&error_description=AADSTS65004%3A%20User%20declined&state={query["state"]}");
@@ -190,7 +236,7 @@ public sealed class AuthTests : IDisposable
             return Task.CompletedTask;
         });
 
-        var token = await signIn.SignInWithDeviceCodeAsync(p => shown = p, default);
+        var token = await signIn.SignInWithDeviceCodeAsync(SignInStep.First, p => shown = p, default);
 
         Assert.Equal("at", token.Value);
         Assert.Equal("ABC-123", shown!.UserCode);

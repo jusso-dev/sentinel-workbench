@@ -128,7 +128,7 @@ Put the ID in `sentinel-workbench.yaml` under `auth.clientId`, or pass it to `gi
 sentinel-workbench auth login
 ```
 
-This opens your default browser. If you already have an Entra ID session there, you are signed in without typing a password. That includes Microsoft Edge on a joined Windows device and Platform SSO on a managed Mac. Because the sign-in happens in your normal browser, multi-factor authentication and device-based Conditional Access rules apply as usual.
+This opens your default browser. If you already have an Entra ID session there, you are signed in without typing a password. That includes Microsoft Edge on a joined Windows device and Platform SSO on a managed Mac. Because the sign-in happens in your normal browser, multi-factor authentication and device-based Conditional Access rules apply as usual. Your tenant can have stricter rules for Azure than for Microsoft Graph. When the Azure CLI does not cover Azure and Log Analytics, the sign-in is checked for those too, and your browser opens again if one of them needs another step.
 
 The web workbench has the same button on its **Access** page.
 

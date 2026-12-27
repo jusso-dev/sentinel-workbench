@@ -272,6 +272,43 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Sign_in_covers_azure_when_only_azure_needs_multi_factor_authentication()
+    {
+        _tenant.NeedsStrongSignIn.Add("management.azure.com");
+        using var browser = new HttpClient();
+        var visited = new List<string>();
+        async Task<CliResult> Interactive(params string[] args)
+        {
+            var (output, error) = (new StringWriter(), new StringWriter());
+            var environment = new Dictionary<string, string> { [Endpoints.TestEndpointVariable] = _tenant.Url, ["AZURE_CLIENT_ID"] = "client", ["SENTINEL_WORKBENCH_AUTH"] = "browser" };
+            var exit = await CommandLine.RunAsync(args, Cli.Host(_repo.Root, new SocketsHttpHandler(), environment, output, error, url =>
+            {
+                visited.Add(Uri.UnescapeDataString(url));
+                _ = browser.GetAsync(url);
+                return true;
+            }));
+            return new(exit, output.ToString(), error.ToString());
+        }
+
+        var login = await Interactive("auth", "login");
+        Assert.Equal((0, ""), (login.ExitCode, login.Error));
+        Assert.Contains("Azure needs another step, such as multi-factor authentication.", login.Out);
+        Assert.Equal(2, visited.Count);
+        Assert.Contains("scope=https://graph.microsoft.com/.default", visited[0]);
+        Assert.DoesNotContain("claims=", visited[0]);
+        Assert.Contains("scope=https://management.azure.com/.default", visited[1]);
+        Assert.Contains("""claims={"access_token":""", visited[1]);
+        Assert.Equal(0, (await Interactive("rules", "list")).ExitCode);
+
+        // A policy that is added later is reported with what to do.
+        _tenant.NeedsStrongSignIn.Add("management.azure.com");
+        var refused = await Interactive("rules", "list");
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Contains("fix:   Entra ID wants another step, such as multi-factor authentication. Run 'sentinel-workbench auth login'", refused.Error);
+        Assert.Equal(2, visited.Count);
+    }
+
+    [Fact]
     public async Task Pull_only_replaces_uncommitted_work_when_told_to()
     {
         const string Query = "detections/sentinel/break-glass-account-used.kql";

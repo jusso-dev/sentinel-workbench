@@ -17,7 +17,14 @@ public interface ITokenSource
 }
 
 /// <summary>Raised when no usable token could be obtained, as opposed to an API rejecting a token.</summary>
-public sealed class AuthException(string message, string? fix = null, Exception? inner = null) : WorkbenchException(message, inner, fix);
+public sealed class AuthException(string message, string? fix = null, Exception? inner = null) : WorkbenchException(message, inner, fix)
+{
+    /// <summary>True when the person has to do something in an interactive sign-in for this API, such as multi-factor authentication.</summary>
+    public bool NeedsPerson { get; init; }
+
+    /// <summary>What Entra ID wants to have sent with that sign-in, or null.</summary>
+    public string? Claims { get; init; }
+}
 
 /// <summary>
 /// Claims read from an access token for diagnostics only. The signature is not checked, and nothing in this

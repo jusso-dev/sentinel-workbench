@@ -8,6 +8,14 @@ namespace SentinelWorkbench.Auth;
 
 public sealed record DeviceCodePrompt(string VerificationUri, string UserCode);
 
+/// <summary>One interactive sign-in. The first is for Graph, and another follows for an API that asks for more.</summary>
+/// <param name="Claims">What Entra ID asked for when it refused a token for this API.</param>
+/// <param name="User">Who signed in first, so that the same account is used again.</param>
+public sealed record SignInStep(ApiResource Resource, string? Claims = null, string? User = null)
+{
+    public static readonly SignInStep First = new(ApiResource.Graph);
+}
+
 /// <summary>
 /// Signs a person in and keeps the refresh token. The browser flow gives desktop single sign-on: it runs in the
 /// system browser, so an existing Entra session or device sign-in (Windows, or macOS Platform SSO) is reused.
@@ -23,22 +31,33 @@ public sealed class UserSignIn(EntraTokenClient entra, string clientId, SessionS
     public bool HasSession => store.Read(entra.TenantId, clientId) is not null;
 
     /// <summary>Authorisation code flow with PKCE, answered on a temporary loopback port.</summary>
-    public async Task<AccessToken> SignInWithBrowserAsync(Action<string> openBrowser, CancellationToken cancellationToken)
+    public async Task<AccessToken> SignInWithBrowserAsync(SignInStep step, Action<string> openBrowser, CancellationToken cancellationToken)
     {
         using var listener = StartListener(out var redirectUri);
         var verifier = RandomText();
         var state = RandomText();
-        openBrowser(entra.AuthorizeUrl(new()
+        var request = new Dictionary<string, string>
         {
             ["client_id"] = clientId,
             ["response_type"] = "code",
             ["redirect_uri"] = redirectUri,
             ["response_mode"] = "query",
-            ["scope"] = EntraTokenClient.Scope(ApiResource.Graph) + " offline_access",
+            ["scope"] = EntraTokenClient.Scope(step.Resource) + " offline_access",
             ["state"] = state,
             ["code_challenge"] = Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
             ["code_challenge_method"] = "S256",
-        }));
+        };
+        if (step.Claims is { } claims)
+        {
+            request["claims"] = claims;
+        }
+
+        if (step.User is { } user)
+        {
+            request["login_hint"] = user;
+        }
+
+        openBrowser(entra.AuthorizeUrl(request));
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(BrowserTimeout);
@@ -63,12 +82,12 @@ public sealed class UserSignIn(EntraTokenClient entra, string clientId, SessionS
     }
 
     /// <summary>Device code flow, for SSH sessions and machines without a browser.</summary>
-    public async Task<AccessToken> SignInWithDeviceCodeAsync(Action<DeviceCodePrompt> prompt, CancellationToken cancellationToken)
+    public async Task<AccessToken> SignInWithDeviceCodeAsync(SignInStep step, Action<DeviceCodePrompt> prompt, CancellationToken cancellationToken)
     {
         var (start, started) = await entra.PostAsync("devicecode", new()
         {
             ["client_id"] = clientId,
-            ["scope"] = EntraTokenClient.Scope(ApiResource.Graph) + " offline_access",
+            ["scope"] = EntraTokenClient.Scope(step.Resource) + " offline_access",
         }, cancellationToken);
         if (!started)
         {
@@ -108,6 +127,38 @@ public sealed class UserSignIn(EntraTokenClient entra, string clientId, SessionS
                     throw EntraTokenClient.Failure(body);
             }
         }
+    }
+
+    /// <summary>
+    /// Makes the saved sign-in cover more APIs. Entra ID checks Conditional Access when a token is requested, for that API alone,
+    /// so a sign-in that was enough for Graph can still need multi-factor authentication for Azure. Only a sign-in for the API
+    /// itself settles that: https://learn.microsoft.com/entra/identity-platform/v2-conditional-access-dev-guide.
+    /// </summary>
+    /// <returns>Why an API is still not covered, for each one that is not.</returns>
+    public async Task<IReadOnlyList<(ApiResource Resource, AuthException Problem)>> CoverAsync(
+        IEnumerable<ApiResource> resources, AccessToken first, Func<SignInStep, Task> signIn, CancellationToken cancellationToken)
+    {
+        var problems = new List<(ApiResource, AuthException)>();
+        foreach (var resource in resources)
+        {
+            try
+            {
+                try
+                {
+                    await GetTokenAsync(resource, cancellationToken);
+                }
+                catch (AuthException ex) when (ex.NeedsPerson)
+                {
+                    await signIn(new(resource, ex.Claims, TokenClaims.TryParse(first.Value)?.User));
+                }
+            }
+            catch (AuthException ex)
+            {
+                problems.Add((resource, ex));
+            }
+        }
+
+        return problems;
     }
 
     public async Task<AccessToken> GetTokenAsync(ApiResource resource, CancellationToken cancellationToken)

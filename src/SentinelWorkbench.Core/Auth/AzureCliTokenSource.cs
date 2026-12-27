@@ -24,10 +24,12 @@ public sealed class AzureCliTokenSource(IProcessRunner processes, string? tenant
         if (result.ExitCode != 0)
         {
             var error = result.Error.Trim();
+            var login = $"az login{(tenantId is null ? "" : " --tenant " + tenantId)}";
             throw new AuthException(
                 $"The Azure CLI could not issue a token for {Endpoints.Audience(resource)}: {Cause(error)}",
-                error.Contains("az login", StringComparison.OrdinalIgnoreCase) || error.Contains("AADSTS", StringComparison.Ordinal)
-                    ? $"Run 'az login{(tenantId is null ? "" : " --tenant " + tenantId)}' and try again."
+                // Conditional Access is checked for each API, and without a scope the CLI only signs in to Azure itself.
+                EntraTokenClient.NeedsPerson(error) ? $"Entra ID wants another step for this API, such as multi-factor authentication. Run '{login} --scope {EntraTokenClient.Scope(resource)}' and try again."
+                    : error.Contains("az login", StringComparison.OrdinalIgnoreCase) || error.Contains("AADSTS", StringComparison.Ordinal) ? $"Run '{login}' and try again."
                     : error.Contains("Max retries exceeded", StringComparison.Ordinal) ? "The Azure CLI could not reach Entra ID. Check your network and proxy settings, then try again."
                     : null);
         }

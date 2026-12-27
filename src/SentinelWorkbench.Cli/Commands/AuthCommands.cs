@@ -194,16 +194,28 @@ internal static class AuthCommands
             var workbench = context.Open(parse);
             var client = parse.GetValue(clientId) ?? workbench.Config.ClientId;
             var tenantId = parse.GetValue(tenant) ?? workbench.Config.TenantId;
-            var token = parse.GetValue(deviceCode) || workbench.Config.AuthMode == "device-code"
-                ? await workbench.UserSignIn(tenantId, client).SignInWithDeviceCodeAsync(
-                    prompt => host.Out.WriteLine($"Open {prompt.VerificationUri} and enter the code {prompt.UserCode}"), cancellationToken)
-                : await workbench.SignInAsync(tenantId, client, url =>
-                    host.Out.WriteLine(host.OpenBrowser(url)
+            var useCode = parse.GetValue(deviceCode) || workbench.Config.AuthMode == "device-code";
+            var (token, problems) = await workbench.SignInAsync(tenantId, client, (user, step) =>
+            {
+                if (step != SignInStep.First)
+                {
+                    host.Out.WriteLine($"{Name(step.Resource)} needs another step, such as multi-factor authentication.");
+                }
+
+                return useCode
+                    ? user.SignInWithDeviceCodeAsync(step, prompt => host.Out.WriteLine($"Open {prompt.VerificationUri} and enter the code {prompt.UserCode}"), cancellationToken)
+                    : user.SignInWithBrowserAsync(step, url => host.Out.WriteLine(host.OpenBrowser(url)
                         ? $"Finish signing in in your browser. If it did not open, go to:\n{url}"
                         : $"No browser could be opened. Go to this address on this machine, or use --device-code:\n{url}"), cancellationToken);
+            }, cancellationToken);
             var claims = TokenClaims.TryParse(token.Value);
             host.Out.WriteLine($"Signed in as {claims?.User ?? "unknown user"}.");
             host.Out.WriteLine($"Graph permissions: {(claims is null || claims.Scopes.Count == 0 ? "none reported" : string.Join(", ", claims.Scopes))}");
+            foreach (var (resource, problem) in problems)
+            {
+                host.Error.WriteLine($"warning: This sign-in does not cover {Name(resource)}. {Output.Text.Printable(problem.Message)}{(problem.Fix is null ? "" : $"\nfix:   {problem.Fix}")}");
+            }
+
             if (workbench.Config.ClientId != client || workbench.Config.TenantId != tenantId)
             {
                 host.Out.WriteLine($"To use this sign-in, set tenantId: {tenantId} and auth.clientId: {client} in sentinel-workbench.yaml.");
@@ -212,6 +224,8 @@ internal static class AuthCommands
             return 0;
         });
         return command;
+
+        static string Name(ApiResource resource) => resource == ApiResource.Arm ? "Azure" : "Log Analytics";
     }
 
     private static Command Logout(CommandContext context)

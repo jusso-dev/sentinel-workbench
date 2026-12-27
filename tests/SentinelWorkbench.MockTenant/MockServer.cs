@@ -36,12 +36,17 @@ public sealed class MockServer : IAsyncDisposable
     /// <summary>How many times creating a service principal fails first, as Entra ID does while a new app replicates.</summary>
     public int ServicePrincipalFailures { get; set; }
 
+    /// <summary>Hosts of the APIs that need multi-factor authentication, until a browser sign-in for that API brings the claims.</summary>
+    public HashSet<string> NeedsStrongSignIn { get; } = [];
+
     /// <summary>Method and path of each API call, in order.</summary>
     public List<string> Calls { get; } = [];
 
     /// <summary>Graph permissions put in issued tokens. Remove some to see the access diagnostics.</summary>
     public List<string> GraphRoles { get; } =
         ["CustomDetection.ReadWrite.All", "SecurityIncident.ReadWrite.All", "SecurityAlert.Read.All", "ThreatHunting.Read.All"];
+
+    private const string StrongClaims = """{"access_token":{"polids":{"essential":true,"Values":["policy-1"]}}}""";
 
     public string Url => _app.Urls.First();
 
@@ -83,6 +88,16 @@ public sealed class MockServer : IAsyncDisposable
             var form = await request.ReadFormAsync();
             var graph = form["scope"].ToString().Contains("graph.microsoft.com", StringComparison.Ordinal) || form.ContainsKey("code");
             var app = form["grant_type"] == "client_credentials";
+            if (form["grant_type"] == "refresh_token" && NeedsStrongSignIn.Any(h => form["scope"].ToString().Contains(h, StringComparison.Ordinal)))
+            {
+                return Json(new JsonObject
+                {
+                    ["error"] = "interaction_required",
+                    ["error_description"] = "AADSTS50076: Due to a configuration change made by your administrator, or because you moved to a new location, you must use multi-factor authentication to access the resource.\r\nTrace ID: 1",
+                    ["claims"] = StrongClaims,
+                }, 400);
+            }
+
             return Json(new JsonObject
             {
                 ["access_token"] = Token(graph ? GraphRoles : [], app),
@@ -93,8 +108,11 @@ public sealed class MockServer : IAsyncDisposable
         });
 
         // Signs the browser straight in, as Entra does when there is already a session.
-        _app.MapGet("/{tenant}/oauth2/v2.0/authorize", (string redirect_uri, string state) =>
-            Results.Redirect($"{redirect_uri}/?code=mock-code&state={Uri.EscapeDataString(state)}"));
+        _app.MapGet("/{tenant}/oauth2/v2.0/authorize", (string redirect_uri, string state, string scope, string? claims) =>
+        {
+            NeedsStrongSignIn.RemoveWhere(h => claims == StrongClaims && scope.Contains(h, StringComparison.Ordinal));
+            return Results.Redirect($"{redirect_uri}/?code=mock-code&state={Uri.EscapeDataString(state)}");
+        });
 
         const string Workspace = "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.OperationalInsights/workspaces/{ws}";
         const string Rules = Workspace + "/providers/Microsoft.SecurityInsights/alertRules";

@@ -87,6 +87,8 @@ public sealed class LibraryReader(HttpClient http, Endpoints endpoints, IProcess
 /// <summary>The API clients for one invocation, built from the config file and environment.</summary>
 public sealed class Workbench
 {
+    private readonly Func<string?, AzureCliTokenSource> _cli;
+
     public Workbench(CliHost host, WorkbenchConfig config)
     {
         Config = config;
@@ -103,7 +105,8 @@ public sealed class Workbench
         Sessions = SessionStore.Default(host.Env);
         Tokens = TokenBroker.Create(new AuthSettings(config.AuthMode, config.TenantId, config.ClientId), http, endpoints, host.Processes, Sessions, host.Env, host.Time);
         Entra = tenant => new EntraTokenClient(http, endpoints, tenant, host.Time);
-        AzureCliApi = tenant => new ApiClient(api, new TokenBroker(_ => new AzureCliTokenSource(host.Processes, tenant), host.Time), endpoints);
+        _cli = tenant => new AzureCliTokenSource(host.Processes, tenant);
+        AzureCliApi = tenant => new ApiClient(api, new TokenBroker(_ => _cli(tenant), host.Time), endpoints);
         Api = new ApiClient(api, Tokens, endpoints);
         Sentinel = new SentinelClient(Api, config.Workspace);
         Defender = new DefenderClient(Api);
@@ -124,12 +127,39 @@ public sealed class Workbench
     /// <summary>Calls made as the Azure CLI user whatever auth.mode is, for creating the app the other modes need.</summary>
     public Func<string?, ApiClient> AzureCliApi { get; }
 
-    /// <summary>Desktop single sign-on through the system browser, using the configured app registration.</summary>
-    public async Task<AccessToken> SignInAsync(string? tenantId, string? clientId, Action<string> openBrowser, CancellationToken cancellationToken)
+    /// <summary>Signs a person in with the configured app registration, for every API that nothing else covers.</summary>
+    /// <param name="signIn">Does one step, in the browser or with a code. There can be another for Azure or Log Analytics.</param>
+    /// <returns>The token for Graph, and why an API is still not covered.</returns>
+    public async Task<(AccessToken Token, IReadOnlyList<(ApiResource Resource, AuthException Problem)> Problems)> SignInAsync(
+        string? tenantId, string? clientId, Func<UserSignIn, SignInStep, Task<AccessToken>> signIn, CancellationToken cancellationToken)
     {
-        var token = await UserSignIn(tenantId, clientId).SignInWithBrowserAsync(openBrowser, cancellationToken);
+        var user = UserSignIn(tenantId, clientId);
+        var token = await signIn(user, SignInStep.First);
+        var uncovered = new List<ApiResource>();
+        foreach (var resource in new[] { ApiResource.Arm, ApiResource.LogAnalytics })
+        {
+            if (Config.AuthMode is "browser" or "device-code" || (Config.AuthMode == "auto" && !await CliCoversAsync(resource)))
+            {
+                uncovered.Add(resource);
+            }
+        }
+
+        var problems = await user.CoverAsync(uncovered, token, step => signIn(user, step), cancellationToken);
         Tokens.Reset();
-        return token;
+        return (token, problems);
+
+        async Task<bool> CliCoversAsync(ApiResource resource)
+        {
+            try
+            {
+                await _cli(tenantId ?? Config.TenantId).GetTokenAsync(resource, cancellationToken);
+                return true;
+            }
+            catch (AuthException)
+            {
+                return false;
+            }
+        }
     }
 
     public UserSignIn UserSignIn(string? tenantId, string? clientId) => new(

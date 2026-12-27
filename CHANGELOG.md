@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.7
+
+- `auth login` and the sign-in button on the Access page now work when your tenant asks for multi-factor authentication for Azure or Log Analytics, but not for Microsoft Graph. Before, the sign-in seemed fine, every Sentinel command was refused with `AADSTS50076`, and signing in again changed nothing. This affected `browser` and `device-code` mode, and `auto` without the Azure CLI. The browser now opens a second time for the API that asks for it.
+- `auth login` says when the sign-in does not cover Azure or Log Analytics and nothing else does, and what to do about it.
+- More refusals from Entra ID come with what to do: multi-factor authentication that is missing or has expired, a changed password, a policy that needs a managed device, and an app without the right API. For the Azure CLI, the advice now names the API to sign in to.
+
 ## 0.8.6
 
 - On a rule's page, saving a query no longer overwrites a colleague's change without a warning. This could happen when they changed the query while you had the page open and you then turned the rule on or off, which also accepted their version as the one you had seen. The page now says that someone else changed the query, and shows theirs when you discard yours.
