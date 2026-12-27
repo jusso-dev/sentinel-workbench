@@ -238,7 +238,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `incidents show <id>` | Show one incident with its alerts, evidence and comments |
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident. Asks before it replaces an owner or classification that someone else has set |
 | `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
-| `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them |
+| `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them, and checks that they return every column the rule uses |
 | `kql test <rule file>` | Run a rule's query over the time the rule reads, and say whether it would raise an alert now. `--since 7d` shows how much it would find |
 | `library list`, `library show <name>` | Browse published detections and hunting queries |
 | `library import`, `library update` | Save them to your repository, and keep them up to date |
@@ -320,6 +320,8 @@ sentinel-workbench gitops validate   # check them, offline
 sentinel-workbench gitops plan       # compare with the tenant
 sentinel-workbench gitops apply      # deploy, after asking you to confirm
 ```
+
+`gitops validate --live` also asks Microsoft to compile each query. It is the only way to check a query that ends without a `project` or `summarize`, because only the service knows which columns a table has.
 
 `plan` puts each rule in one of these groups:
 

@@ -390,8 +390,8 @@ public sealed class RepositoryTests
         "'incidentConfiguration.groupingConfiguration.reopenClosedIncident' is required.", "'AllEntitys' is not valid for 'matchingMethod'. Use one of: AllEntities, AnyAlert, Selected.", "Alerts can be grouped over 5 minutes to 7 days.")]
     [InlineData("eventGroupingSettings", """{"aggregationKind":"AlertPerRow"}""", "'AlertPerRow' is not valid for 'aggregationKind'. Use one of: SingleAlert, AlertPerResult.")]
     [InlineData("alertDetailsOverride", """{"alertDisplayName":"x"}""", "'alertDisplayName' is not a known setting for Scheduled rules. Use one of: alertDisplayNameFormat, alertDescriptionFormat, alertTacticsColumnName, alertSeverityColumnName, alertDynamicProperties.")]
-    [InlineData("alertDetailsOverride", """{"alertDynamicProperties":[{"alertProperty":"Techniqs","value":"Nope"}]}""",
-        "'Techniqs' is not valid for 'alertProperty'. Use one of: AlertLink, ConfidenceLevel, ConfidenceScore, ExtendedLinks, ProductComponentName, ProductName, ProviderName, RemediationSteps, SubTechniques, Techniques.", "The query does not return column 'Nope', which alert property 'Techniqs' needs.")]
+    [InlineData("alertDetailsOverride", """{"alertDynamicProperties":[{"alertProperty":"Techniqs","value":"IPAddress"}]}""",
+        "'Techniqs' is not valid for 'alertProperty'. Use one of: AlertLink, ConfidenceLevel, ConfidenceScore, ExtendedLinks, ProductComponentName, ProductName, ProviderName, RemediationSteps, SubTechniques, Techniques.")]
     [InlineData("tactics", "\"Execution\"", "'tactics' must be a list, with a '-' before each item.")]
     public void Nested_mistakes_are_caught(string setting, string json, params string[] messages)
     {
@@ -419,6 +419,18 @@ public sealed class RepositoryTests
              "Incidents cannot be grouped by alert detail 'Name'. Use DisplayName or Severity.",
              "Incidents cannot be grouped by custom detail 'Other'. This rule does not have it in 'customDetails'."],
             findings.Select(f => f.Message));
+    }
+
+    [Theory]
+    [InlineData("""{"alertDisplayNameFormat":"From {{Country}}"}""", true)]
+    [InlineData("""{"alertSeverityColumnName":"Level"}""", true)]
+    // Published rules have these two, so they are not refused.
+    [InlineData("""{"alertSeverityColumnName":"{{Level}}"}""", false)]
+    [InlineData("""{"alertDynamicProperties":[{"alertProperty":"ProviderName","value":"Contoso"}]}""", false)]
+    public void Alert_details_need_a_column_the_query_returns(string details, bool isError)
+    {
+        var document = Make.Live(Make.Scheduled(query: "SigninLogs | project TimeGenerated, IPAddress").With("alertDetailsOverride", JsonNode.Parse(details))).Document;
+        Assert.Equal(isError, Assert.Single(RuleValidator.Validate(document)).IsError);
     }
 
     [Fact]
@@ -515,6 +527,29 @@ public sealed class DetectionValidationTests
         string Details(int count) => new JsonObject { ["customDetails"] = new JsonObject(Enumerable.Range(0, count).Select(i => KeyValuePair.Create($"k{i}", (JsonNode?)"SHA1"))) }.ToText();
         Assert.Empty(Check(template: Details(20)));
         Assert.Contains("Defender allows 20", Assert.Single(Check(template: Details(21))).Message);
+    }
+
+    [Fact]
+    public void Columns_the_service_returns_settle_what_the_query_alone_cannot()
+    {
+        // The columns of a bare table are only known to the service.
+        var rule = Make.Detection();
+        rule["queryCondition"]!["queryText"] = "DeviceProcessEvents";
+        rule["detectionAction"]!["alertTemplate"]!["title"] = "On {{DeviceName}}";
+        rule["detectionAction"]!["alertTemplate"]!["customDetails"] = new JsonObject { ["Hash"] = "SHA256" };
+        rule["detectionAction"]!["automatedActions"] = JsonNode.Parse("""{"isolateDevices":[{"deviceIdColumn":"MachineId"}]}""");
+        var document = Make.Live(rule).Document;
+        Assert.DoesNotContain(RuleValidator.Validate(document), f => f.IsError);
+        Assert.Empty(RuleValidator.CheckColumns(document));
+
+        Assert.Empty(RuleValidator.CheckColumns(document, new(["Timestamp", "ReportId", "DeviceId", "DeviceName", "SHA256", "MachineId"], IsExact: true)));
+        var findings = RuleValidator.CheckColumns(document, new(["Timestamp", "ReportId", "DeviceId"], IsExact: true));
+        Assert.All(findings, f => Assert.True(f.IsError));
+        Assert.Equal(
+            ["The query does not return column 'DeviceName', which the alert title needs.",
+             "The query does not return column 'SHA256', which custom detail 'Hash' needs.",
+             "The query does not return column 'MachineId', which 'isolateDevices.deviceIdColumn' needs."],
+            findings.Select(f => f.Message));
     }
 
     [Theory]

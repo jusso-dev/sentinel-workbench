@@ -191,12 +191,15 @@ internal static class KqlCommands
                 }
             }
 
-            return 0;
+            // The offline checks passed, but only the answer says for certain which columns the rule can use.
+            var known = findings.ToList();
+            CheckColumns(document, result, findings);
+            return GitOpsCommands.PrintFindings(context, [.. findings.Except(known)]) ? 1 : 0;
         });
         return command;
     }
 
-    /// <summary>The service returns the real column list, so mapped columns can be checked for any query.</summary>
+    /// <summary>The service returns the real column list, so the columns a rule uses can be checked for any query.</summary>
     public static async Task DryRun(Workbench workbench, KqlEngine engine, string query, string file, RuleDocument? document, List<Finding> findings, CancellationToken cancellationToken)
     {
         KqlResult result;
@@ -210,29 +213,21 @@ internal static class KqlCommands
             return;
         }
 
-        if (document is null || result.Columns.Count == 0)
+        if (document is not null)
+        {
+            CheckColumns(document, result, findings);
+        }
+    }
+
+    /// <summary>Replaces what was worked out from the query alone, which is not always possible or certain.</summary>
+    private static void CheckColumns(RuleDocument document, KqlResult result, List<Finding> findings)
+    {
+        if (result.Columns.Count == 0)
         {
             return;
         }
 
-        var columns = result.Columns.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-        foreach (var column in MappedColumns(document).Distinct().Where(c => !columns.Contains(c)))
-        {
-            findings.Add(new(true, file, 1, $"The live query does not return column '{column}', which this rule maps."));
-        }
-    }
-
-    private static IEnumerable<string> MappedColumns(RuleDocument document)
-    {
-        if (document.Source == RuleSource.Sentinel)
-        {
-            var fields = (document.Body.Arr("entityMappings") ?? []).SelectMany(m => m.Arr("fieldMappings") ?? []).Select(f => f.Str("columnName"));
-            var details = (document.Body.Obj("customDetails") ?? []).Select(d => d.Value.Str());
-            return fields.Concat(details).OfType<string>();
-        }
-
-        var template = document.Body.Obj("detectionAction", "alertTemplate");
-        return (template.Obj("entityMappings") ?? []).SelectMany(g => g.Value as JsonArray ?? [])
-            .SelectMany(m => m as JsonObject ?? []).Select(p => p.Value.Str()).OfType<string>();
+        findings.RemoveAll(RuleValidator.CheckColumns(document).Contains);
+        findings.AddRange(RuleValidator.CheckColumns(document, new KqlColumns([.. result.Columns.Select(c => c.Name)], IsExact: true)));
     }
 }

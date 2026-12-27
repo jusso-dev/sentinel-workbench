@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.4
+
+- `gitops validate --live` and `kql validate --live` now check every column a rule uses against what the query really returns. Before, they only checked entities, and custom details in Sentinel rules. A response action such as isolating a device, or an alert title, could name a column that does not exist, and the action would never happen. The error now names the line in the rule file. `kql test` and saving a query on a rule's page check the same.
+- With `--live`, a warning about a column that turns out to exist is no longer shown.
+- A fixed text in `alertDynamicProperties`, or a severity column written as `{{Column}}`, is a warning and not an error, because rules that Microsoft publishes have them.
+
 ## 0.8.3
 
 - The plan on a pull request now says when an "added" rule is not new, but was deleted in the tenant. Before, a rule that someone had deleted in the portal looked like a new one in the next pull request, and came back when it was merged.

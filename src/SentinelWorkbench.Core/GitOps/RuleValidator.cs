@@ -86,9 +86,19 @@ public static partial class RuleValidator
         return [.. findings.OrderBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line)];
     }
 
-    public static IReadOnlyList<Finding> Validate(RuleDocument rule)
+    public static IReadOnlyList<Finding> Validate(RuleDocument rule) => Validate(rule, a => a.Columns);
+
+    /// <summary>
+    /// Only what is wrong with the columns a rule uses: in its entities, details, alert text and response actions. A column that
+    /// is missing there means an alert that names nobody, or a response that never happens.
+    /// </summary>
+    /// <param name="returned">What the service says the query returns, or null to work it out from the query, which is not always possible.</param>
+    public static IReadOnlyList<Finding> CheckColumns(RuleDocument rule, KqlColumns? returned = null) =>
+        [.. Validate(rule, a => returned ?? a.Columns).Except(Validate(rule, _ => null))];
+
+    private static List<Finding> Validate(RuleDocument rule, Func<KqlAnalysis, KqlColumns?> columns)
     {
-        var context = new Context(rule);
+        var context = new Context(rule, columns);
         if (string.IsNullOrWhiteSpace(rule.Body.Str("displayName")))
         {
             context.Error("displayName", "'displayName' is required.");
@@ -381,14 +391,16 @@ public static partial class RuleValidator
         {
             if (details.Str(key) is { } column)
             {
-                c.Column($"alertDetailsOverride/{key}", column, $"'{key}'", analysis);
+                // Some published rules write {{Column}} here, so Sentinel does not refuse it.
+                c.Column($"alertDetailsOverride/{key}", column, $"'{key}'", analysis, certain: !column.Contains('{'));
             }
         }
 
         var dynamic = details.Arr("alertDynamicProperties") ?? [];
         for (var i = 0; i < dynamic.Count; i++)
         {
-            c.Column($"alertDetailsOverride/alertDynamicProperties/{i}", dynamic[i].Str("value"), $"alert property '{dynamic[i].Str("alertProperty")}'", analysis);
+            // Microsoft documents a column name, but some published rules have a fixed text, such as the name of a product.
+            c.Column($"alertDetailsOverride/alertDynamicProperties/{i}", dynamic[i].Str("value"), $"alert property '{dynamic[i].Str("alertProperty")}'", analysis, certain: false);
         }
     }
 
@@ -727,7 +739,7 @@ public static partial class RuleValidator
             c.QueryIssue(issue);
         }
 
-        return analysis;
+        return analysis with { Columns = c.Columns(analysis) };
     }
 
     [GeneratedRegex(@"^T\d{4}(\.\d{3})?\z")]
@@ -739,9 +751,12 @@ public static partial class RuleValidator
     [GeneratedRegex(@"\{\{([^{}]+)\}\}")]
     private static partial Regex Placeholder();
 
-    private sealed class Context(RuleDocument rule)
+    private sealed class Context(RuleDocument rule, Func<KqlAnalysis, KqlColumns?> columns)
     {
         public List<Finding> Findings { get; } = [];
+
+        /// <summary>Which columns the query returns, or null when that is not known.</summary>
+        public Func<KqlAnalysis, KqlColumns?> Columns => columns;
 
         public RuleDocument Rule => rule;
 
@@ -954,7 +969,8 @@ public static partial class RuleValidator
             return null;
         }
 
-        public void Column(string path, string? column, string usedBy, KqlAnalysis? analysis)
+        /// <param name="certain">False when a rule may work without the column, so that a missing one is only a warning.</param>
+        public void Column(string path, string? column, string usedBy, KqlAnalysis? analysis, bool certain = true)
         {
             if (string.IsNullOrWhiteSpace(column))
             {
@@ -962,7 +978,7 @@ public static partial class RuleValidator
             }
             else if (analysis?.Columns is { } columns && !columns.Names.Contains(column))
             {
-                Add(columns.IsExact, path, $"The query does not return column '{column}', which {usedBy} needs.");
+                Add(columns.IsExact && certain, path, $"The query does not return column '{column}', which {usedBy} needs.");
             }
         }
 

@@ -130,6 +130,9 @@ public sealed class CliTests : IAsyncLifetime
     {
         const string Id = "0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001";
         _tenant.AlertRules[Id]["properties"]!["query"] = query;
+
+        // A column missing from the alert's title does not stop a rule, so it is no reason to keep it off.
+        _tenant.AlertRules[Id]["properties"]!["alertDetailsOverride"] = new JsonObject { ["alertDisplayNameFormat"] = "From {{Country}}" };
         var enable = await Run("rules", "enable", Id);
 
         Assert.Equal((works ? 0 : 1, works), (enable.ExitCode, _tenant.AlertRules[Id].Bool("properties", "enabled")));
@@ -266,6 +269,35 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(0, (await Run("kql", "validate", "good.kql", "--live")).ExitCode);
         Assert.Contains("bad.kql:1: error: 'takee'", (await Run("kql", "validate", "good.kql", "bad.kql")).Error);
         Assert.Contains("The service rejected the query", (await Run("kql", "validate", "missing.kql", "--live")).Error);
+    }
+
+    [Fact]
+    public async Task Live_check_covers_every_column_a_rule_uses()
+    {
+        // The mock returns TimeGenerated, UserPrincipalName, IPAddress and FailedAttempts for every log query.
+        void Rule(string title, string query)
+        {
+            _repo.Write("detections/sentinel/r.yaml", Make.Live(Make.Scheduled(name: "Try me").With("alertDetailsOverride", new JsonObject { ["alertDisplayNameFormat"] = title })).Document.ToYaml("r.kql"));
+            _repo.Write("detections/sentinel/r.kql", query);
+        }
+
+        Rule("From {{Country}}", "SigninLogs\n");
+        Assert.Contains("0 errors, 0 warnings.", (await Run("gitops", "validate")).Out);
+        var live = await Run("gitops", "validate", "--live");
+        Assert.Equal(1, live.ExitCode);
+        Assert.Matches(@"^detections/sentinel/r\.yaml:\d+: error: The query does not return column 'Country', which 'alertDisplayNameFormat' needs\.\s*$", live.Error);
+        Assert.DoesNotContain("r.yaml:1:", live.Error);
+        Assert.Contains("does not return column 'Country'", (await Run("kql", "validate", "detections/sentinel/r.yaml", "--live")).Error);
+        var tried = await Run("kql", "test", "detections/sentinel/r.yaml");
+        Assert.Equal(1, tried.ExitCode);
+        Assert.Contains("does not return column 'Country'", tried.Error);
+
+        // Without the service this is only a guess, because the query does not name its second column.
+        Rule("{{FailedAttempts}} attempts", "SigninLogs\n| project TimeGenerated, toint(Tries)\n");
+        Assert.Contains("warning: The query does not return column 'FailedAttempts'", (await Run("gitops", "validate")).Out);
+        var settled = await Run("gitops", "validate", "--live");
+        Assert.Equal((0, ""), (settled.ExitCode, settled.Error));
+        Assert.Contains("0 errors, 0 warnings.", settled.Out);
     }
 
     [Fact]

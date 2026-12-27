@@ -61,10 +61,24 @@ internal static class LiveCheck
     /// <summary>A rule that was turned off for failing would only fail again, while its status says that it is detecting.</summary>
     private static async Task RequireWorkingAsync(Workbench workbench, RuleDocument rule, string owner, CancellationToken cancellationToken)
     {
-        if (await ProblemsAsync(workbench, rule, cancellationToken) is { Count: > 0 } problems)
+        if (await ProblemsAsync(workbench, WithoutAlertText(rule), cancellationToken) is { Count: > 0 } problems)
         {
             throw new WorkbenchException($"'{Text.Printable(rule.DisplayName)}' was not turned on. {owner} turned it off because it kept failing, and its query still does not work. {string.Join(' ', problems)}",
                 fix: "Correct the query first, on the rule's page or in its file.");
         }
+    }
+
+    /// <summary>A rule still runs when a column for its alert text or a response action is missing, so that is no reason to keep it off.</summary>
+    private static RuleDocument WithoutAlertText(RuleDocument rule)
+    {
+        var body = rule.Body.CloneObject();
+        body.Remove("alertDetailsOverride");
+        body.Obj("detectionAction")?.Remove("automatedActions");
+        foreach (var name in new[] { "title", "description", "customDetails" })
+        {
+            body.Obj("detectionAction", "alertTemplate")?.Remove(name);
+        }
+
+        return rule with { Body = body };
     }
 }
