@@ -224,12 +224,13 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `auth setup` | Create the app registration for desktop sign-in |
 | `auth login`, `auth logout` | Sign in through the browser or with a device code, or remove the saved sign-in |
 | `rules list`, `rules get <rule>` | Show Sentinel analytics rules |
-| `rules health` | Find `AUTO DISABLED`, disabled and misconfigured rules. Add `--fail-on-issues` for scheduled checks |
+| `rules health` | Find `AUTO DISABLED`, disabled and misconfigured rules. Add `--fail-on critical` for a scheduled check that only fails when a rule has stopped detecting, or `--fail-on warning` to include rules that someone turned off |
 | `rules enable <rule>`, `rules disable <rule>` | Turn a rule on or off |
 | `rules diff --file`, `rules apply --file` | Compare or deploy one rule file |
 | `rules export` | Save rules to YAML and KQL files |
 | `rules import <file or folder>` | Convert community rules from Microsoft's Azure-Sentinel repository, described below |
 | `detections list`, `get`, `status` | Show Defender custom detections |
+| `detections health` | The same as `rules health`, for custom detections |
 | `detections create --file`, `update --file` | Deploy one custom detection. `update` shows the change and asks first |
 | `detections enable`, `disable`, `delete` | Change or remove one |
 | `detections migrate` | Check which Sentinel rules can become custom detections |

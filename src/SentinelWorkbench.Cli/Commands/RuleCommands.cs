@@ -229,15 +229,27 @@ internal static class RuleCommands
         return command;
     }
 
-    private static Command Health(CommandContext context)
+    private static Command Health(CommandContext context) =>
+        Health(context, "Find AUTO DISABLED, disabled and misconfigured rules.", async (workbench, cancellationToken) =>
+        {
+            var list = await workbench.Sentinel.ListAsync(cancellationToken);
+            return (RuleHealth.Check(list.Rules), list.Rules.Count, list.Warning);
+        });
+
+    /// <param name="check">Returns what was found, how many rules were read, and why some could not be, or null.</param>
+    public static Command Health(CommandContext context, string description, Func<Workbench, CancellationToken, Task<(IReadOnlyList<HealthIssue> Issues, int Rules, string? Warning)>> check)
     {
         var format = CommandContext.Format("table", "json");
-        var fail = new Option<bool>("--fail-on-issues") { Description = "Exit with 1 if any critical issue or warning is found." };
-        var command = new Command("health", "Find AUTO DISABLED, disabled and misconfigured rules.") { fail, format };
+        var fail = new Option<bool>("--fail-on-issues") { Description = "The same as --fail-on warning." };
+        var failOn = new Option<string?>("--fail-on")
+        {
+            Description = "Exit with 1 on a critical issue, which means that a rule has stopped detecting, or also on a warning, such as a rule that someone turned off. For scheduled checks: critical or warning.",
+        };
+        failOn.AcceptOnlyFromAmong("critical", "warning");
+        var command = new Command("health", description) { failOn, fail, format };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var list = await context.Open(parse).Sentinel.ListAsync(cancellationToken);
-            var issues = RuleHealth.Check(list.Rules);
+            var (issues, rules, warning) = await check(context.Open(parse), cancellationToken);
             if (parse.GetValue(format) == "json")
             {
                 context.WriteJson(ToJson(issues));
@@ -246,11 +258,14 @@ internal static class RuleCommands
             {
                 context.WriteTable(["Level", "Issue", "Rule", "Detail", "ID"], issues.Select(i => new[] { i.Level.ToString().ToUpperInvariant(), i.Issue, i.RuleName, i.Detail, i.RuleId }));
                 context.Host.Out.WriteLine(
-                    $"{list.Rules.Count} rules checked. {issues.Count(i => i.Level == HealthLevel.Critical)} critical, {issues.Count(i => i.Level == HealthLevel.Warning)} warnings, {issues.Count(i => i.Level == HealthLevel.Info)} notes.");
+                    $"{rules} rules checked. {issues.Count(i => i.Level == HealthLevel.Critical)} critical, {issues.Count(i => i.Level == HealthLevel.Warning)} warnings, {issues.Count(i => i.Level == HealthLevel.Info)} notes.");
             }
 
-            Warn(context, list.Warning);
-            return parse.GetValue(fail) && issues.Any(i => i.Level != HealthLevel.Info) ? 1 : 0;
+            Warn(context, warning);
+            HealthLevel? limit = parse.GetValue(failOn) is { } level ? Enum.Parse<HealthLevel>(level, ignoreCase: true) : parse.GetValue(fail) ? HealthLevel.Warning : null;
+
+            // A check that did not see every rule cannot say that all is well.
+            return limit is not null && (warning is not null || issues.Any(i => i.Level <= limit)) ? 1 : 0;
         });
         return command;
     }

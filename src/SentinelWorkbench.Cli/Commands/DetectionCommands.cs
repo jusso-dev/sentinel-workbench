@@ -21,6 +21,11 @@ internal static class DetectionCommands
         SetEnabled(context, false),
         Delete(context),
         Status(context),
+        RuleCommands.Health(context, "Find custom detections that Defender turned off, that are disabled, or that read too little.", async (workbench, cancellationToken) =>
+        {
+            var rules = await workbench.Defender.ListAsync(cancellationToken);
+            return (Sentinel.RuleHealth.Check(rules), rules.Count, null);
+        }),
         Migrate(context),
     };
 

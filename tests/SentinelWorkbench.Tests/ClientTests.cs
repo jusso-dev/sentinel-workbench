@@ -175,6 +175,30 @@ public sealed class SentinelClientTests
 public sealed class DefenderClientTests
 {
     [Fact]
+    public void Health_finds_detections_that_do_not_detect()
+    {
+        var mapped = Make.Detection("ok");
+        mapped["detectionAction"]!["alertTemplate"]!["entityMappings"] = new JsonObject { ["hosts"] = new JsonArray(new JsonObject { ["deviceIdColumn"] = "DeviceId" }) };
+        JsonObject Rule(string id, string status = "enabled", string? query = null)
+        {
+            var rule = mapped.CloneObject();
+            (rule["id"], rule["displayName"], rule["status"]) = (id, id, status);
+            rule["queryCondition"]!["queryText"] = query ?? (string)rule["queryCondition"]!["queryText"]!;
+            return rule;
+        }
+
+        var issues = RuleHealth.Check(new[]
+        {
+            Rule("fine"), Rule("later", "somethingNew"), Rule("off", "disabled"), Rule("empty", query: " "), Rule("broken", "autoDisabled"),
+            Rule("short", query: "DeviceEvents | where Timestamp > ago(14d) | summarize count() by DeviceId"), Make.Detection("bare", "bare"),
+        }.Select(r => new DetectionRule(r)));
+
+        Assert.Equal(
+            [("broken", HealthLevel.Critical, "AUTO DISABLED"), ("empty", HealthLevel.Critical, "No query"), ("off", HealthLevel.Warning, "Disabled"), ("short", HealthLevel.Warning, "Lookback too short"), ("bare", HealthLevel.Info, "No entity mappings")],
+            issues.Select(i => (i.RuleId, i.Level, i.Issue)));
+    }
+
+    [Fact]
     public async Task List_follows_every_page()
     {
         var http = new FakeHttp(r => Make.Json(r.Url.Query.Length == 0

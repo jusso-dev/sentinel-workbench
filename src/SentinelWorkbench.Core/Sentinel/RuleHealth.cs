@@ -50,8 +50,45 @@ public static class RuleHealth
             }
         }
 
-        return [.. issues.OrderBy(i => i.Level).ThenBy(i => i.RuleName, StringComparer.OrdinalIgnoreCase)];
+        return Sorted(issues);
     }
+
+    /// <summary>The same for custom detections. Graph v1.0 says whether Defender turned one off, but not why or how its last run went.</summary>
+    public static IReadOnlyList<HealthIssue> Check(IEnumerable<DetectionRule> rules)
+    {
+        var issues = new List<HealthIssue>();
+        foreach (var rule in rules)
+        {
+            void Add(HealthLevel level, string issue, string detail) => issues.Add(new(rule.Id, rule.DisplayName, "", level, issue, detail));
+
+            if (rule.IsAutoDisabled)
+            {
+                Add(HealthLevel.Critical, "AUTO DISABLED", "Defender turned this rule off, so it creates no alerts. Check that its query still works, then turn it back on.");
+            }
+            else if (rule.Status == DetectionRule.Disabled)
+            {
+                Add(HealthLevel.Warning, "Disabled", "This rule is off and creates no alerts.");
+            }
+
+            if (string.IsNullOrWhiteSpace(rule.Query))
+            {
+                Add(HealthLevel.Critical, "No query", "The rule has no KQL query.");
+            }
+
+            issues.AddRange(Problems(rule));
+            if (rule.Raw.Obj("detectionAction", "alertTemplate", "entityMappings") is not { Count: > 0 })
+            {
+                Add(HealthLevel.Info, "No entity mappings", NoEntities);
+            }
+        }
+
+        return Sorted(issues);
+    }
+
+    private static IReadOnlyList<HealthIssue> Sorted(List<HealthIssue> issues) =>
+        [.. issues.OrderBy(i => i.Level).ThenBy(i => i.RuleName, StringComparer.OrdinalIgnoreCase)];
+
+    private const string NoEntities = "Alerts carry no entities, which weakens correlation and investigation.";
 
     /// <summary>What can stop a rule from detecting while it looks fine. Whether it is on is left out, because its status says that.</summary>
     public static IReadOnlyList<HealthIssue> Problems(AlertRule rule)
@@ -106,7 +143,7 @@ public static class RuleHealth
 
         if (properties.Arr("entityMappings") is not { Count: > 0 })
         {
-            add(HealthLevel.Info, "No entity mappings", "Alerts carry no entities, which weakens correlation and investigation.");
+            add(HealthLevel.Info, "No entity mappings", NoEntities);
         }
     }
 }

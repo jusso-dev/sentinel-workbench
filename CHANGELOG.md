@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.13.0
+
+- `detections health` finds custom detections that Defender turned off, that are disabled, or whose query looks back further than Defender reads. Before, only Sentinel rules had such a check, and `detections status` never failed a pipeline.
+- `rules health` and `detections health` take `--fail-on critical`, for a scheduled check that only fails when a rule has stopped detecting. `--fail-on-issues` also fails for a rule that was turned off on purpose, so such a check stayed red. It still works, and is the same as `--fail-on warning`.
+- With either option, `rules health` also fails when some rules could not be read. Before, it passed with a warning.
+
 ## 0.12.0
 
 - `gitops validate`, `kql validate`, `kql run` and the KQL page point out a character in a text that cannot be seen, such as the zero-width space that often comes along when a domain name is copied from a web page, or a space that is not a plain one. Such a query is valid, so it ran, or was deployed as a rule, and never matched. If the character is meant, write it as an escape such as `\u200B`.

@@ -141,6 +141,36 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("rules")]
+    [InlineData("detections")]
+    public async Task Scheduled_health_check_fails_for_what_it_was_asked_to(string source)
+    {
+        async Task<int> Check(params string[] options) => (await Run([source, "health", .. options])).ExitCode;
+        async Task<string> CheckAll() => $"{await Check()} {await Check("--fail-on", "critical")} {await Check("--fail-on", "warning")} {await Check("--fail-on-issues")}";
+        Assert.Equal("0 1 1 1", await CheckAll());
+
+        // Someone turns off every rule on purpose, which is a warning but nothing that stopped by itself.
+        foreach (var rule in _tenant.AlertRules.Values)
+        {
+            rule["properties"]!["enabled"] = false;
+            rule["properties"]!["displayName"] = "Off";
+        }
+
+        foreach (var rule in _tenant.Detections.Values)
+        {
+            rule["status"] = "disabled";
+        }
+
+        Assert.Equal("0 0 1 1", await CheckAll());
+        Assert.Contains("\"issue\": \"Disabled\"", (await Run(source, "health", "-o", "json")).Out);
+
+        // Rules that could not be read may be the ones that stopped.
+        _tenant.PreviewListFailure = 500;
+        Assert.Equal(source == "rules" ? 1 : 0, await Check("--fail-on", "critical"));
+        Assert.Equal(0, await Check());
+    }
+
+    [Theory]
     [InlineData("NoSuchTable | take 1", false)]
     [InlineData("SigninLogs | take 1", true)]
     public async Task Rule_that_microsoft_turned_off_only_comes_back_when_its_query_works(string query, bool works)
