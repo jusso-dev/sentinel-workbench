@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.12.0
+
+- `gitops validate`, `kql validate`, `kql run` and the KQL page point out a character in a text that cannot be seen, such as the zero-width space that often comes along when a domain name is copied from a web page, or a space that is not a plain one. Such a query is valid, so it ran, or was deployed as a rule, and never matched. If the character is meant, write it as an escape such as `\u200B`.
+- The plan and the Drift page show these characters, so that two values that look the same can be told apart.
+
 ## 0.11.1
 
 - The Drift page says in the heading of each change whether apply turns the rule on or off, and whether the rule acts without an analyst. Before, this was only inside, and the changes are folded when there are more than five.

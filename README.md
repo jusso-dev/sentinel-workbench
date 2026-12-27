@@ -323,6 +323,8 @@ sentinel-workbench gitops apply      # deploy, after asking you to confirm
 
 `gitops validate --live` also asks Microsoft to compile each query. It is the only way to check a query that ends without a `project` or `summarize`, because only the service knows which columns a table has.
 
+`gitops validate` also warns about characters that cannot be seen, such as a zero-width space at the end of a copied domain name. Such a query runs and never matches. The plan shows them as `[U+200B]`, and `kql run` and the KQL page mention them with the results.
+
 `plan` puts each rule in one of these groups:
 
 | Group | Meaning | What `apply` does |
@@ -343,7 +345,7 @@ Safety checks in `apply`:
 - `--dry-run` shows each step and changes nothing.
 - `--prune` is off by default. It stops if more than 10 rules would be deleted (`--max-prune`), or if Git has no rules for that source. It never deletes Fusion, ML or Threat Intelligence rules.
 - If someone changes a rule while `apply` is running, that rule is reported as failed and their change is kept. Azure checks this for Sentinel. For Defender, which has no such check, the tool reads the detection again just before writing it.
-- If either API cannot be read, the plan fails. It never treats a permission error as an empty tenant. NRT, ML and Threat Intelligence rules are read separately, so if only they cannot be read, the plan fails when Git has any of them and shows a warning when it does not.
+- If either API cannot be read, the plan fails. It never treats a permission error as an empty tenant. NRT, ML and Threat Intelligence rules are read separately, and so are the sub-techniques of other rules. If only those cannot be read, the plan fails when Git has any of them and shows a warning when it does not.
 - A rule that Microsoft turned off is only turned back on when its query works. Log Analytics or Defender is asked first. For an identity that may not run queries, this check is left out.
 - `--reenable-auto-disabled` turns such rules back on even if nothing in Git has changed. Fix the cause first.
 

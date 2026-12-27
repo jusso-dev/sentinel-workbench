@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace SentinelWorkbench.Kql;
@@ -74,6 +75,7 @@ public static partial class KqlLexer
                 var closed = ReadString(prefix > 0 && text[(start)..(start + prefix)].Contains('@'));
                 tokens.Add(new(KqlTokenKind.String, text[start..i], startLine, column, start));
                 CheckDirection(tokens[^1]);
+                CheckUnseen(tokens[^1], prefix);
                 if (!closed)
                 {
                     issues.Add(new(true, startLine, column, "This string is never closed."));
@@ -136,6 +138,32 @@ public static partial class KqlLexer
             {
                 issues.Add(new(false, token.Line, token.Column, $"There is a hidden character here (U+{(int)token.Text[at]:X4}) that changes the direction of text, so this can look different from what runs."));
             }
+        }
+
+        // A value like this is valid, so the query runs, and never matches. It is reported once for each string.
+        void CheckUnseen(KqlToken token, int prefix)
+        {
+            var value = token.Text;
+            if (Ascii.IsValid(value))
+            {
+                return;
+            }
+
+            var found = Enumerable.Range(0, value.Length).Where(n => Output.Text.IsUnseen(value, n) || Output.Text.IsOtherSpace(value, n)).ToList();
+
+            // Text with nothing else in it is there to look for the character itself, or to replace it.
+            if (found.Count == 0 || !Output.Text.HasVisible(value[prefix..].Trim('"', '\'', '`')))
+            {
+                return;
+            }
+
+            var (at, before) = (found[0], value[..found[0]]);
+            var code = char.ConvertToUtf32(value, at);
+            var written = code > 0xFFFF ? $"\\U{code:X8}" : $"\\u{code:X4}";
+            var breaks = before.Count(c => c == '\n');
+            issues.Add(new(false, token.Line + breaks, breaks == 0 ? token.Column + at : at - before.LastIndexOf('\n'),
+                (Output.Text.IsUnseen(value, at) ? $"This text has a character that cannot be seen (U+{code:X4}), so it may never match." : $"This text has a character that only looks like a space (U+{code:X4}), so it may never match.")
+                + $" It often comes along when a value is copied. {(Output.Text.IsUnseen(value, at) ? "Delete it" : "Replace it with a space")}, or write {written} if it is meant."));
         }
 
         char Peek(int offset) => i + offset < text.Length ? text[i + offset] : '\0';

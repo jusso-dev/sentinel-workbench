@@ -105,6 +105,11 @@ public sealed class KqlTests
     // These run, but a person who reads them sees something else.
     [InlineData("T | where a == 'x\u202E'", false, "(U+202E) that changes the direction of text")]
     [InlineData("T // \u2066 x", false, "(U+2066) that changes the direction of text")]
+    [InlineData("T | where a == 'evil.example\u200B'", false, "cannot be seen (U+200B), so it may never match. It often comes along when a value is copied. Delete it, or write \\u200B")]
+    [InlineData("T | where a == 'ad\u200Dmin'", false, "(U+200D)")]
+    [InlineData("T | where a == 'x\U000E0041'", false, "write \\U000E0041")]
+    [InlineData("T | where a == 'New\u00A0York'", false, "only looks like a space (U+00A0), so it may never match. It often comes along when a value is copied. Replace it with a space, or write \\u00A0")]
+    [InlineData("T | where a in ('\uFEFFx\u200By', 'z')", false, "(U+FEFF)")]
     // Only the service can say for certain that it does not take another alphabet.
     [InlineData("T | where caf\u00E9 == 1", false, "brackets and quotes, such as ['name']")]
     // The same goes for what SQL writes in another way.
@@ -119,6 +124,22 @@ public sealed class KqlTests
         var issue = Assert.Single(KqlAnalysis.Run(query).Issues);
         Assert.Equal(isError, issue.IsError);
         Assert.Contains(message, issue.Message);
+    }
+
+    [Theory]
+    [InlineData("T | where a has '\u200B' or b has @\"\u200B\u200C\"")]
+    [InlineData("T | extend a = replace_string(a, '\u00A0', ' ')")]
+    [InlineData("T | where a has '\u0645\u06CC\u200C\u062E' or b == '\U0001F468\u200D\U0001F4BB'")]
+    [InlineData("T | where a == 'Attention\u00A0\u00AB x \u00BB'")]
+    [InlineData("T | where a == 'x\\u200B' // y\u200B")]
+    public void Unseen_characters_that_are_meant_or_do_no_harm_are_left_alone(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
+
+    [Fact]
+    public void Unseen_character_is_located()
+    {
+        var issue = Assert.Single(KqlAnalysis.Run("T\n| where a == ```x\ny\u200Bz```").Issues);
+        Assert.Equal((3, 2), (issue.Line, issue.Column));
+        Assert.Equal((2, 14), KqlAnalysis.Run("T\n| where a =='\u200Bz'").Issues.Select(i => (i.Line, i.Column)).Single());
     }
 
     [Theory]

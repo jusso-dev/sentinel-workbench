@@ -775,12 +775,13 @@ public sealed class PlannerTests
     [Fact]
     public void Plan_shows_characters_that_would_change_how_a_query_reads()
     {
-        var turned = Make.Scheduled().With("query", "SigninLogs\n| where User != 'x\u202E' // \u2066 y");
+        var turned = Make.Scheduled().With("query", "SigninLogs\n| where User != 'x\u202E' // \u2066 y\n| where A == 'b\u200B\U000E0041' and C == '\U0001F468\u200D\U0001F4BB'");
         var plan = Planner.Build([Original], new LiveRules([Make.Live(turned)], []), null);
 
         foreach (var text in new[] { PlanRenderer.Text(plan), PlanRenderer.Markdown(plan) })
         {
             Assert.Contains("- | where User != 'x[U+202E]' // [U+2066] y", text);
+            Assert.Contains("- | where A == 'b[U+200B][U+E0041]' and C == '\U0001F468\u200D\U0001F4BB'", text);
             Assert.DoesNotContain(text, c => Text.DirectionMarks.Contains(c));
         }
     }

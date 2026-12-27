@@ -50,6 +50,14 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
             yield return $"Only the last {KqlLookback.Describe(range)} were searched, but the query looks back {KqlLookback.Describe(own)}. Use a longer time range to search it all.";
         }
 
+        // All that reading the words of a query reports, apart from errors, is that a text is not what it looks like.
+        var issues = new List<KqlIssue>();
+        KqlLexer.Tokenise(query, issues);
+        if (issues.Where(i => !i.IsError).ToList() is { Count: > 0 } misleading)
+        {
+            yield return $"Line {misleading[0].Line}: {misleading[0].Message}{(misleading.Count == 1 ? "" : $" The query has {misleading.Count - 1:N0} more like this.")}";
+        }
+
         if (engine != KqlEngine.Hunting)
         {
             yield break;

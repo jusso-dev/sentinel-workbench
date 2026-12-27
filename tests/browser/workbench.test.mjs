@@ -272,6 +272,26 @@ test("a folded change still says what it does", async t => {
   assert.deepEqual(page.faults, []);
 });
 
+test("a character that cannot be seen is shown", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/kql");
+  await page.fill(null, "SigninLogs\n| where UserPrincipalName == 'alex@example.com\u200B'");
+  await page.click("Run query");
+  await page.wait("the warning", () => document.querySelector("main .note.warning"));
+  assert.match(await page.text("main .note.warning"), /^Line 2: This text has a character that cannot be seen \(U\+200B\)/);
+
+  await page.run(() => {
+    const real = window.fetch;
+    const field = { path: "query", live: "T | where a == 'x\u200B' and b == '\u{1F468}\u200D\u{1F4BB}'", desired: "T | where a == 'x'" };
+    const changes = [{ change: "modified", source: "sentinel", id: "A", displayName: "A", file: null, note: null, automatedActions: [], consequences: [], fields: [field] }];
+    window.fetch = (address, options) => address === "/api/plan" ? Promise.resolve(new Response(JSON.stringify({ hasChanges: true, summary: { inSync: 0 }, changes, warnings: [] }))) : real(address, options);
+  });
+  await page.go("#/drift");
+  await page.wait("the difference", () => document.querySelector(".diff .del"));
+  assert.equal(await page.text(".diff .del"), "- T | where a == 'x[U+200B]' and b == '\u{1F468}\u200D\u{1F4BB}'");
+  assert.deepEqual(page.faults, []);
+});
+
 test("the keyboard link goes to the content, and a damaged address does no harm", async t => {
   const { page } = await workbench(t);
   await page.go(INCIDENT);

@@ -917,8 +917,9 @@ async function driftView() {
 }
 
 function diff(before, after) {
-  // Characters that turn the direction of text are shown, so a query cannot look different from what runs.
-  const shown = text => text.replace(/[\u202A-\u202E\u2066-\u2069]/g, c => `[U+${c.charCodeAt(0).toString(16).toUpperCase()}]`).split("\n");
+  // Characters that cannot be seen are shown, so a query cannot look different from what runs. As in Text.cs.
+  const shown = text => text.replace(/[\u202A-\u202E\u2066-\u2069\u00AD\u115F\u1160\u180E\u200B\u2060-\u2064\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]|(?<![^\0-\x7F])[\u061C\u200C-\u200F](?![^\0-\x7F])/gu,
+    c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`).split("\n");
   const a = shown(before), b = shown(after);
   if (a.length * b.length > 4e6) return h("p", {}, "The queries are too long to compare here. Use 'gitops plan' instead.");
   const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));

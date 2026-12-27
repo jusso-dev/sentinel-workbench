@@ -628,6 +628,7 @@ public sealed class KqlClientTests
     [InlineData(KqlEngine.Hunting, "DeviceEvents", 30, null)]
     [InlineData(KqlEngine.Hunting, "SigninLogs", 90, null)]
     [InlineData(KqlEngine.Hunting, "DeviceEvents", 90, "Defender normally keeps 30 days of its own data, so older events may be missing.")]
+    [InlineData(KqlEngine.LogAnalytics, "T\n| where a in ('x\u200B', 'y', 'z\u200B')", 1, "Line 2: This text has a character that cannot be seen (U+200B), so it may never match. It often comes along when a value is copied. Delete it, or write \\u200B if it is meant. The query has 1 more like this.")]
     public async Task Search_that_covered_less_than_asked_says_so(KqlEngine engine, string query, int days, string? warning)
     {
         var http = new FakeHttp(_ => Make.Json("""{"tables":[{"columns":[],"rows":[]}],"schema":[],"results":[]}"""));
