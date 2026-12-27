@@ -238,7 +238,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `incidents show <id>` | Show one incident with its alerts, evidence and comments |
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident. `assign <id> --to me` takes it yourself. Asks before it replaces an owner or classification that someone else has set |
 | `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
-| `kql validate <files>` | Check rule and query files. `--live` also asks Microsoft to compile them, and checks that they return every column the rule uses |
+| `kql validate <files or folders>` | Check rule and query files, such as everything in `hunting`. `--live` also asks Microsoft to compile them, and checks that they return every column the rule uses |
 | `kql test <rule file>` | Run a rule's query over the time the rule reads, and say whether it would raise an alert now. `--since 7d` shows how much it would find |
 | `library list`, `library show <name>` | Browse published detections and hunting queries |
 | `library import`, `library update` | Save them to your repository, and keep them up to date |
@@ -266,7 +266,7 @@ It only ever writes files in your repository. A rule reaches a tenant when you c
 - **Imported rules are off.** Review each one, then set `enabled: true` (Sentinel) or `status: enabled` (Defender) in its file. `--enable` turns on the rules that the library marks as production.
 - **Rules go to Sentinel unless you choose.** Use `--target defender` or `--target both`. A rule deployed to both alerts twice.
 - **Your edits are kept.** `library update` shows what changed in the library and updates files you have not touched. It reports edited files and leaves them alone, unless you add `--overwrite`. It never turns a rule on or off.
-- **Hunting queries are for people to run.** They are saved in `hunting/` and are never deployed. Run one with `kql run --engine hunting --file <file>`, or open it from the Library page.
+- **Hunting queries are for people to run.** They are saved in `hunting/` and are never deployed. Run one with `kql run --engine hunting --file <file>`, or open it from the Library page. `kql validate hunting` checks them all, also in a pipeline.
 - **Details stay with the rule.** ISM controls, advisories, references, the version and the exact commit go in a `metadata` block, which is never sent to a tenant and never shown as drift.
 
 Defender has no place for some entities, such as a process command line. The import lists anything it leaves out.

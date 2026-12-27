@@ -80,7 +80,7 @@ internal static class KqlCommands
 
     private static Command Validate(CommandContext context)
     {
-        var files = new Argument<string[]>("files") { Description = "Rule .yaml or .kql files.", Arity = ArgumentArity.OneOrMore };
+        var files = new Argument<string[]>("files") { Description = "Rule .yaml or .kql files, or folders of them.", Arity = ArgumentArity.OneOrMore };
         var live = new Option<bool>("--live") { Description = "Also ask the service to compile each query. No rows are returned." };
         var engine = new Option<string?>("--engine", "-e") { Description = "Service for --live on plain .kql files: logs or hunting. Rule files choose their own." };
         engine.AcceptOnlyFromAmong("logs", "hunting");
@@ -88,22 +88,35 @@ internal static class KqlCommands
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var findings = new List<Finding>();
-            var paths = parse.GetValue(files)!;
+            var given = parse.GetValue(files)!;
+            var queries = new Dictionary<string, string>();
+            var paths = given.SelectMany(p => InFolder(p, context.Host.WorkingDirectory, queries) ?? [p]).Distinct().ToList();
             var compile = parse.GetValue(live);
+            string Full(string path) => Path.GetFullPath(path, context.Host.WorkingDirectory);
+
+            // A query is checked with its rule, which says more than the query alone does. Rules come first, so that is known.
+            var withRule = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var count = 0;
             Workbench? opened = null;
             Workbench Open() => opened ??= context.Open(parse);
-            foreach (var path in paths)
+            foreach (var path in paths.OrderBy(p => p.EndsWith(".kql", StringComparison.OrdinalIgnoreCase)))
             {
                 if (path.EndsWith(".kql", StringComparison.OrdinalIgnoreCase))
                 {
-                    var full = Path.GetFullPath(path, context.Host.WorkingDirectory);
-                    if (!File.Exists(full))
+                    var full = Full(path);
+                    if (withRule.Contains(full) && !given.Contains(path))
+                    {
+                        continue;
+                    }
+
+                    count++;
+                    if (!queries.ContainsKey(path) && !File.Exists(full))
                     {
                         findings.Add(new(true, path, 1, "The file was not found."));
                         continue;
                     }
 
-                    var query = await File.ReadAllTextAsync(full, cancellationToken);
+                    var query = queries.GetValueOrDefault(path) ?? await File.ReadAllTextAsync(full, cancellationToken);
                     var analysis = KqlAnalysis.Run(query);
                     findings.AddRange(analysis.Issues.Select(i => new Finding(i.IsError, path, i.Line, i.Message)));
                     if (compile && !analysis.HasErrors)
@@ -114,9 +127,15 @@ internal static class KqlCommands
                     continue;
                 }
 
+                count++;
                 if (RuleRepository.ReadSingle(path, context.Host.WorkingDirectory, Open().Config, null, findings) is not { } document)
                 {
                     continue;
+                }
+
+                if (document.QueryFile is { } queryFile)
+                {
+                    withRule.Add(Full(queryFile));
                 }
 
                 var issues = RuleValidator.Validate(document);
@@ -132,10 +151,47 @@ internal static class KqlCommands
                 return 1;
             }
 
-            context.Host.Out.WriteLine($"{paths.Length} file(s) checked{(compile ? ", including a live compile" : "")}. No errors.");
+            context.Host.Out.WriteLine($"{count} file(s) checked{(compile ? ", including a live compile" : "")}. No errors.");
             return 0;
         });
         return command;
+    }
+
+    /// <summary>
+    /// The rules and queries in a folder and below it, or null when this is not a folder. Other YAML files, such as pipelines, are
+    /// passed over. Links are not followed, so nothing outside the folder is read.
+    /// </summary>
+    /// <param name="queries">Gets the text of each .kql file, so that it is only opened once.</param>
+    private static List<string>? InFolder(string path, string workingDirectory, Dictionary<string, string> queries)
+    {
+        var folder = Path.GetFullPath(path, workingDirectory);
+        if (!Directory.Exists(folder))
+        {
+            return null;
+        }
+
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint };
+        var found = Directory.EnumerateFiles(folder, "*", options).Where(RuleRepository.IsRuleFile).Order(StringComparer.Ordinal).ToArray();
+        var texts = new string[found.Length];
+
+        // Security software scans each file that is opened, which takes far longer than checking it. So that is done side by side.
+        Parallel.For(0, found.Length, new ParallelOptions { MaxDegreeOfParallelism = 16 }, i => texts[i] = File.ReadAllText(found[i]));
+        var files = new List<string>();
+        for (var i = 0; i < found.Length; i++)
+        {
+            var name = Path.Combine(path, Path.GetRelativePath(folder, found[i])).Replace('\\', '/');
+            if (name.EndsWith(".kql", StringComparison.OrdinalIgnoreCase))
+            {
+                queries[name] = texts[i];
+                files.Add(name);
+            }
+            else if (texts[i].Contains(RuleDocument.ApiVersion, StringComparison.Ordinal))
+            {
+                files.Add(name);
+            }
+        }
+
+        return files.Count > 0 ? files : throw new WorkbenchException($"There are no rules or .kql files in {path}.");
     }
 
     private static Command Test(CommandContext context)

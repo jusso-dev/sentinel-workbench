@@ -470,6 +470,32 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Folder_of_queries_and_rules_can_be_checked()
+    {
+        _repo.WriteRule(Make.Scheduled(), "one");
+        _repo.Write("detections/sentinel/pipeline.yaml", "trigger: none\n");
+        _repo.Write("hunting/a.kql", "DeviceEvents | take 5\n");
+        _repo.Write("hunting/deeper/b.kql", "DeviceEvents\n| takee 5\n");
+        _repo.Write("empty/notes.txt", "");
+
+        // The rule and its query count as one, and the pipeline is none of its business.
+        var rules = await Run("kql", "validate", "detections");
+        Assert.Equal((0, "1 file(s) checked. No errors."), (rules.ExitCode, rules.Out.Trim()));
+
+        var hunting = await Run("kql", "validate", "hunting/");
+        Assert.Equal(1, hunting.ExitCode);
+        Assert.Equal("hunting/deeper/b.kql:2: error: 'takee' is not a KQL operator. Did you mean 'take'?", hunting.Error.Trim());
+        _repo.Write("hunting/deeper/b.kql", "DeviceEvents\n| take 5\n");
+        Assert.Contains("4 file(s) checked. No errors.", (await Run("kql", "validate", "hunting", "detections", "detections/sentinel/one.kql")).Out);
+        Assert.Contains("3 file(s) checked, including a live compile. No errors.", (await Run("kql", "validate", ".", "--live")).Out);
+        Assert.Contains("error: There are no rules or .kql files in empty.", (await Run("kql", "validate", "empty")).Error);
+
+        // A query that is broken is reported once, with its rule.
+        _repo.Write("detections/sentinel/one.kql", "SigninLogs | wher x\n");
+        Assert.Single((await Run("kql", "validate", "detections")).Error.Trim().Split('\n'));
+    }
+
+    [Fact]
     public async Task Rule_can_be_tried_before_it_is_deployed()
     {
         // The mock answers every log query with 3 rows.

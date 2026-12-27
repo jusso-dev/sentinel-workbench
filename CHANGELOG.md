@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.10.0
+
+- `kql validate` takes folders as well as files. `kql validate hunting` checks all of your hunting queries, which `gitops validate` does not cover, on your computer or in a pipeline. A query that belongs to a rule in the folder is checked with that rule.
+
 ## 0.9.2
 
 - `gitops init --force` keeps `sentinel-workbench.yaml`, and only changes the settings that you give it. It is the way to bring your pipelines up to date, but it also replaced your tenant and workspace settings with empty ones.
