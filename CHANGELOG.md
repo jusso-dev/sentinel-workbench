@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.7.4
+
+- `gitops validate`, `kql validate` and the web page now find more mistakes in a query without asking Microsoft: `=` where `==` is meant, a condition or list that ends too soon, `count` without brackets, `in` without brackets, and a missing `;` after `let`. Such a query used to pass review and then fail to deploy.
+
 ## 0.7.3
 
 - A rule that Sentinel or Defender turned off for failing is no longer turned back on while its query still does not work. The service is asked first, and its answer is shown. Before, the rule was reported as enabled, failed again on every run, and was turned off once more. This applies to `rules enable`, `detections enable` and the web page.

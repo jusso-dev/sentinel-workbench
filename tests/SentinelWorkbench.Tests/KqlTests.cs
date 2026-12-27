@@ -16,6 +16,16 @@ public sealed class KqlTests
     [InlineData("T | extend d = a-b, e = todynamic('{\"a\":[1]}')")]
     [InlineData("T\n| top 5 by x\n| join kind=inner (U | where y) on z")]
     [InlineData("union isfuzzy=true A, B | summarize count() by bin(TimeGenerated, 1h)")]
+    [InlineData("T | where a =~ 'x' and b != 1 and c <= 2 and d >= 3 and e !~ 'y' and f in~ ('a') and g !in (1)")]
+    [InlineData("T | where a in ((U | summarize n = count() by a | project a)) and (b == 1 or c == 2)")]
+    [InlineData("T | where isnotempty(a)\n| extend b = iff(a == 1, 'x', 'y'), c = 2")]
+    [InlineData("let f = (x: string) { T | where a == x };\nlet v = 5;\nf('a') | where b > v")]
+    [InlineData("let f = () { let y = 1; T | where a == y }; f()")]
+    [InlineData("T | make-series n = count() on t in range(ago(1d), now(), 1h) by a")]
+    [InlineData("T | summarize n = count(), count() by count, a | sort by count")]
+    [InlineData("T | count")]
+    [InlineData("T | serialize | extend r = row_number()")]
+    [InlineData("let a = 'x'\n  'y';\nT | where b == a")]
     public void Valid_queries_pass(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
     [Theory]
@@ -31,6 +41,18 @@ public sealed class KqlTests
     [InlineData("T\n\n| sumarize count()", 3, "Did you mean 'summarize'?")]
     [InlineData("T | Where x", 1, "Did you mean 'where'?")]
     [InlineData("T | where x == \u201Cy\u201D", 1, "Curly quotes")]
+    [InlineData("T\n| where a = 1", 2, "To compare, use '=='")]
+    [InlineData("T | where b == 2 and (a = 1 or c == 3)", 1, "To compare, use '=='")]
+    [InlineData("T | where a == 1 and\n| take 5", 1, "Nothing follows 'and'")]
+    [InlineData("T | where a == 1 or or b == 2", 1, "'or' is followed by 'or'")]
+    [InlineData("T | where a in 'x'", 1, "'in' needs its values in brackets")]
+    [InlineData("T | summarize count by a", 1, "'count' needs brackets here: count()")]
+    [InlineData("T | summarize n = count() by a,\n| take 5", 1, "Nothing follows this comma")]
+    [InlineData("T | summarize count() by", 1, "Nothing follows 'by'")]
+    [InlineData("T | extend a =", 1, "Nothing follows this '='")]
+    [InlineData("T\n| where\n| take 5", 2, "Nothing follows 'where'")]
+    [InlineData("let a = 5\nT | where b > a", 1, "Put ';' after this value")]
+    [InlineData("let a = ago(1d)\nlet b = 5;\nT | where c > a", 1, "before the next 'let'")]
     public void Broken_queries_are_located(string query, int line, string message) =>
         Assert.Contains(KqlAnalysis.Run(query).Issues, i => i.IsError && i.Line == line && i.Message.Contains(message));
 
