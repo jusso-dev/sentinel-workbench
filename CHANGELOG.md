@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.15.1
+
+- `gitops validate` warns when YAML cuts off the end of a name, a description or an alert text. A `#` after a space starts a comment, so `displayName: Blocked range, ticket #4821` without quotes was deployed as "Blocked range, ticket", and nothing said so. A comment with a space after the `#` gets no warning.
+
 ## 0.15.0
 
 - Rules and queries that read a table Microsoft has replaced are pointed out: `ThreatIntelligenceIndicator`, `AADSignInEventsBeta` and `AADSpnSignInEventsBeta`. Such a query still runs, so nothing else says that it stopped finding things. `rules health`, `detections health` and the Rules page find live rules, `gitops validate`, `kql validate` and `rules import` find files, and `kql run` and the KQL page say it with the results. Nothing is said about a query that reads the new table as well.

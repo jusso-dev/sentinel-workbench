@@ -526,6 +526,50 @@ public sealed class AlertTextTests
     }
 }
 
+public sealed class CutOffTextTests
+{
+    [Theory]
+    [InlineData("displayName", "See ticket #4821", "#4821")]
+    [InlineData("displayName", "See ticket #4821 for C# rules  ", "#4821 for C# rules")]
+    [InlineData("description", "#4821", "#4821")]
+    [InlineData("description", "Two lines\n  and ticket #4821", "#4821")]
+    [InlineData("displayName", "\"See ticket #4821\"", null)]
+    [InlineData("displayName", "'See ticket #4821' #4821", null)]
+    [InlineData("displayName", "Written in C#", null)]
+    [InlineData("displayName", "Reviewed # by the night shift", null)]
+    [InlineData("displayName", "Reviewed ## twice", null)]
+    [InlineData("description", "|\n  See ticket #4821", null)]
+    [InlineData("severity", "Medium #raised", null)]
+    public void Text_that_yaml_cuts_off_is_pointed_out(string key, string value, string? lost)
+    {
+        foreach (var newline in new[] { "\n", "\r\n" })
+        {
+            using var repo = new TempRepo();
+            repo.WriteRule(Make.Scheduled(name: "Caf\u00E9 \U0001F512"));
+            const string File = "detections/sentinel/rule-1.yaml";
+            var lines = repo.Read(File).Split('\n').ToList();
+            var at = lines.FindIndex(l => l.StartsWith(key + ":", StringComparison.Ordinal));
+            lines[at] = $"{key}: {value}";
+            repo.Write(File, string.Join('\n', lines).ReplaceLineEndings(newline));
+
+            var findings = RuleValidator.Validate(RuleRepository.Load(repo.Config));
+            Assert.Equal(lost is null ? 0 : 1, findings.Count);
+            Assert.All(findings, f => Assert.Equal((false, at + 1), (f.IsError, f.Line)));
+            Assert.All(findings, f => Assert.StartsWith($"'{key}' ends before '{lost}', because YAML takes ' #' for the start of a comment.", f.Message));
+        }
+    }
+
+    [Fact]
+    public void Title_of_a_custom_detection_is_checked_too()
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Detection());
+        const string File = "detections/defender/det-1.yaml";
+        repo.Write(File, repo.Read(File).Replace("title: Test detection", "title: Test detection #4821"));
+        Assert.Contains(RuleValidator.Validate(RuleRepository.Load(repo.Config)), f => !f.IsError && f.Message.StartsWith("'title' ends before '#4821'", StringComparison.Ordinal));
+    }
+}
+
 public sealed class CorrelationTagTests
 {
     [Theory]

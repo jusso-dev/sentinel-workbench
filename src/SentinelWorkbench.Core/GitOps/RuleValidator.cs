@@ -51,6 +51,13 @@ public static partial class RuleValidator
         "alertDetailsOverride", "eventGroupingSettings", "suppressionEnabled", "suppressionDuration", "incidentConfiguration", "alertRuleTemplateName", "templateVersion",
     ];
 
+    /// <summary>What people read in alerts and lists, where a "#" is often part of the text, such as in the number of a ticket.</summary>
+    private static readonly string[] Texts =
+    [
+        "displayName", "description", "alertDetailsOverride/alertDisplayNameFormat", "alertDetailsOverride/alertDescriptionFormat",
+        "detectionAction/alertTemplate/title", "detectionAction/alertTemplate/description", "detectionAction/alertTemplate/recommendedActions",
+    ];
+
     private static readonly string[] ScheduleKeys = ["queryFrequency", "queryPeriod", "triggerOperator", "triggerThreshold"];
 
     private static readonly string[] IncidentCreationKeys =
@@ -109,6 +116,14 @@ public static partial class RuleValidator
         else if (rule.DisplayName.StartsWith(AlertRule.AutoDisabledPrefix, StringComparison.OrdinalIgnoreCase))
         {
             context.Error("displayName", "Remove 'AUTO DISABLED' from the name. Sentinel adds it to rules it has turned off.");
+        }
+
+        foreach (var path in Texts)
+        {
+            if (rule.Yaml?.CutOff.GetValueOrDefault(path) is { } lost)
+            {
+                context.Warn(path, $"'{path.Split('/')[^1]}' ends before '{lost}', because YAML takes ' #' for the start of a comment. Put the whole text in quotes if that belongs to it.");
+            }
         }
 
         if (rule.Source == RuleSource.Sentinel)

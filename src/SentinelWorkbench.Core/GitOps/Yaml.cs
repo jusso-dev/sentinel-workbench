@@ -16,6 +16,12 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
 
     public JsonObject Root { get; } = root;
 
+    /// <summary>
+    /// What was cut off from a value without quotes, by its path, such as "#4821" from "See ticket #4821". YAML takes it for a
+    /// comment. One that is written as a comment usually is, with a space after the "#", is not in here.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> CutOff { get; private init; } = new Dictionary<string, string>();
+
     public int LineOf(string path)
     {
         while (path.Length > 0)
@@ -36,6 +42,7 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
     public static YamlDocument Parse(string text, string name)
     {
         var lines = new Dictionary<string, int>();
+        var plain = new Dictionary<string, long>();
         try
         {
             var parser = new Parser(new StringReader(text));
@@ -46,7 +53,7 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
             }
 
             parser.Consume<DocumentStart>();
-            var node = Read(parser, "", lines, 0);
+            var node = Read(parser, "", lines, plain, 0);
             parser.Consume<DocumentEnd>();
             if (!parser.Accept<StreamEnd>(out _))
             {
@@ -60,7 +67,7 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
 
             return node switch
             {
-                JsonObject obj => new YamlDocument(obj, lines),
+                JsonObject obj => new YamlDocument(obj, lines) { CutOff = FindCutOff(text, plain) },
                 null => new YamlDocument([], lines),
                 _ => throw new WorkbenchException($"{name}: expected 'key: value' pairs at the top level."),
             };
@@ -81,7 +88,26 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
     [GeneratedRegex(@"^description:\s+(#(?:INC|DONT)_CORR#)", RegexOptions.IgnoreCase)]
     private static partial Regex LostTag();
 
-    private static JsonNode? Read(Parser parser, string path, Dictionary<string, int> lines, int depth)
+    /// <param name="plain">Where each value without quotes ends.</param>
+    private static Dictionary<string, string> FindCutOff(string text, Dictionary<string, long> plain)
+    {
+        var found = new Dictionary<string, string>();
+        foreach (var (path, end) in plain)
+        {
+            if (CommentWithoutSpace().Match(text, (int)Math.Min(end, text.Length)) is { Success: true } comment)
+            {
+                found[path] = comment.Groups[1].Value.TrimEnd();
+            }
+        }
+
+        return found;
+    }
+
+    [GeneratedRegex(@"\G[ \t]*(#[^\s#][^\r\n]*)")]
+    private static partial Regex CommentWithoutSpace();
+
+    /// <param name="plain">Gets the position after each value that is written without quotes.</param>
+    private static JsonNode? Read(Parser parser, string path, Dictionary<string, int> lines, Dictionary<string, long> plain, int depth)
     {
         var start = parser.Current!.Start;
         if (depth > MaxDepth)
@@ -96,6 +122,11 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
 
         if (parser.TryConsume<Scalar>(out var scalar))
         {
+            if (scalar.Style == ScalarStyle.Plain)
+            {
+                plain[path] = scalar.End.Index;
+            }
+
             return ReadScalar(scalar);
         }
 
@@ -106,7 +137,7 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
             {
                 var itemPath = $"{path}/{array.Count}";
                 lines[itemPath] = (int)parser.Current!.Start.Line;
-                array.Add(Read(parser, itemPath, lines, depth + 1));
+                array.Add(Read(parser, itemPath, lines, plain, depth + 1));
             }
 
             return array;
@@ -124,7 +155,7 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
                 throw new YamlException(key.Start, key.End, $"'{key.Value}' appears twice.");
             }
 
-            result[key.Value] = Read(parser, keyPath, lines, depth + 1);
+            result[key.Value] = Read(parser, keyPath, lines, plain, depth + 1);
         }
 
         return result;
