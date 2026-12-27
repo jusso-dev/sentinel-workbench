@@ -168,16 +168,17 @@ internal static class GitOpsCommands
             var config = workbench.Config;
             var set = RuleRepository.Load(config);
             var findings = RuleValidator.Validate(set).ToList();
-            if (parse.GetValue(live) && !findings.Any(f => f.IsError))
+            (int, WorkbenchException?) asked = default;
+            if (parse.GetValue(live))
             {
-                foreach (var rule in set.Rules.Where(r => r.Query is not null))
-                {
-                    await KqlCommands.DryRun(
-                        workbench, rule.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, rule.Query!, rule.QueryFile ?? rule.File!, rule, findings, cancellationToken);
-                }
+                // Nothing new is learnt about a rule that has an error already.
+                var broken = findings.Where(f => f.IsError).Select(f => f.File).ToHashSet();
+                var questions = set.Rules.Where(r => r.Query is not null && !broken.Contains(r.File!) && !broken.Contains(r.QueryFile ?? "")).Select(r => LiveCheck.Question.Of(r, r.QueryFile ?? r.File!)).ToList();
+                asked = await LiveCheck.AskAsync(workbench, questions, findings, cancellationToken);
+                findings = [.. findings.OrderBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line)];
             }
 
-            var failed = PrintFindings(context, findings);
+            var failed = KqlCommands.Report(context, findings, asked);
             if (config.FilePath is null)
             {
                 context.Host.Out.WriteLine($"warning: no {Config.WorkbenchConfig.FileName} was found, so defaults were used.");

@@ -322,7 +322,7 @@ sentinel-workbench gitops plan       # compare with the tenant
 sentinel-workbench gitops apply      # deploy, after asking you to confirm
 ```
 
-`gitops validate --live` also asks Microsoft to compile each query. It is the only way to check a query that ends without a `project` or `summarize`, because only the service knows which columns a table has.
+`gitops validate --live` also asks Microsoft to compile each query. It is the only way to check a query that ends without a `project` or `summarize`, because only the service knows which columns a table has. It asks about up to four Sentinel queries at a time, and one Defender query. A query that fails or takes too long is reported with its file, and the others are still checked.
 
 `gitops validate` also warns about characters that cannot be seen, such as a zero-width space at the end of a copied domain name. Such a query runs and never matches. The plan shows them as `[U+200B]`, and `kql run` and the KQL page mention them with the results.
 

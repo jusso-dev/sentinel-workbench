@@ -166,16 +166,19 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
         return await PutAsync(rule.Id, rule.Kind, properties, etag ?? rule.Etag, cancellationToken);
     }
 
+    /// <summary>Found once and then kept, because every query needs it.</summary>
+    private string? _workspaceId;
+
     /// <summary>Finds the workspace GUID that the Log Analytics query API needs.</summary>
     public async Task<string> GetWorkspaceIdAsync(CancellationToken cancellationToken)
     {
-        if (workspace.WorkspaceId is { } configured)
+        if ((workspace.WorkspaceId ?? _workspaceId) is { } known)
         {
-            return configured;
+            return known;
         }
 
         var body = await api.SendAsync(Operations.ReadWorkspace, HttpMethod.Get, $"{workspace.ResourcePath}?api-version=2023-09-01", null, cancellationToken);
-        return body.Str("properties", "customerId") ?? throw new WorkbenchException("The workspace response had no customerId. Set workspace.workspaceId.");
+        return _workspaceId = body.Str("properties", "customerId") ?? throw new WorkbenchException("The workspace response had no customerId. Set workspace.workspaceId.");
     }
 
     public static JsonObject Writable(string kind, JsonObject properties)

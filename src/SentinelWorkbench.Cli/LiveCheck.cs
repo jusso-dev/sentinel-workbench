@@ -1,7 +1,9 @@
+using System.Net;
 using SentinelWorkbench.Cli.Commands;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.Defender;
 using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Http;
 using SentinelWorkbench.Kql;
 using SentinelWorkbench.Output;
 using SentinelWorkbench.Sentinel;
@@ -28,7 +30,12 @@ internal static class LiveCheck
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            await KqlCommands.DryRun(workbench, rule.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, query, "", rule, findings, deadline.Token);
+            var question = Question.Of(rule, "");
+            KqlCommands.AddAnswer(question, await workbench.Kql.DryRunAsync(question.Engine, query, deadline.Token), null, findings);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.BadRequest)
+        {
+            return [KqlCommands.Rejected(ex)];
         }
         catch (Exception ex) when (ex is WorkbenchException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
@@ -37,6 +44,68 @@ internal static class LiveCheck
 
         return [.. findings.Where(f => f.IsError).Select(f => f.Message)];
     }
+
+    /// <param name="File">Where the query is, for findings.</param>
+    /// <param name="Rule">The rule it belongs to, or null for a query by itself.</param>
+    public sealed record Question(KqlEngine Engine, string Query, string File, RuleDocument? Rule)
+    {
+        public static Question Of(RuleDocument rule, string file) => new(rule.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, rule.Query!, file, rule);
+    }
+
+    /// <summary>
+    /// Has the service compile many queries, and adds what is wrong to the findings. A query that takes too long, or that only
+    /// this once got no answer, is a finding of its own. When no other could be answered either, the rest is left out.
+    /// </summary>
+    /// <returns>How many queries were not checked, and why. Whoever calls this has to report it, after the findings.</returns>
+    public static async Task<(int Unchecked, WorkbenchException? Reason)> AskAsync(Workbench workbench, IReadOnlyList<Question> questions, List<Finding> findings, CancellationToken cancellationToken)
+    {
+        var answers = new (KqlResult? Result, WorkbenchException? Problem)[questions.Count];
+        await Task.WhenAll(
+            // Log Analytics runs five queries at a time for one person, which leaves one for whoever is waiting for this:
+            // https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits#user-query-throttling.
+            AskEngineAsync(KqlEngine.LogAnalytics, atOnce: 4),
+            // Advanced hunting counts calls and processor time for the whole tenant.
+            AskEngineAsync(KqlEngine.Hunting, atOnce: 1));
+
+        // In order, because an answer can also take back a guess that was made without the service.
+        for (var i = 0; i < questions.Count; i++)
+        {
+            KqlCommands.AddAnswer(questions[i], answers[i].Result, answers[i].Problem is { } problem && !StopsAll(problem) ? problem : null, findings);
+        }
+
+        var missing = answers.Count(a => a.Result is null && (a.Problem is null || StopsAll(a.Problem)));
+        return (missing, answers.Select(a => a.Problem).FirstOrDefault(p => p is not null && StopsAll(p)));
+
+        async Task AskEngineAsync(KqlEngine engine, int atOnce)
+        {
+            var stopped = false;
+            await Parallel.ForEachAsync(Enumerable.Range(0, questions.Count).Where(i => questions[i].Engine == engine),
+                new ParallelOptions { MaxDegreeOfParallelism = atOnce, CancellationToken = cancellationToken }, async (i, token) =>
+                {
+                    if (Volatile.Read(ref stopped))
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        answers[i].Result = await workbench.Kql.DryRunAsync(engine, questions[i].Query, token);
+                    }
+                    catch (WorkbenchException ex)
+                    {
+                        answers[i].Problem = ex;
+                        if (StopsAll(ex))
+                        {
+                            Volatile.Write(ref stopped, true);
+                        }
+                    }
+                });
+        }
+    }
+
+    /// <summary>True for a missing role, a failed sign-in, no connection, or a service that keeps asking to slow down. It is about one query when that was refused or took too long.</summary>
+    private static bool StopsAll(WorkbenchException ex) =>
+        ex is ApiException api ? api.IsAccessDenied || api.Status == HttpStatusCode.TooManyRequests : ex.InnerException is not (ApiException or OperationCanceledException);
 
     public static async Task<AlertRule> SetSentinelAsync(Workbench workbench, string id, bool enabled, CancellationToken cancellationToken)
     {

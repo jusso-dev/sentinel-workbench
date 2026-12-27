@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.14.1
+
+- `gitops validate --live` and `kql validate --live` no longer lose what they found when one query times out. That query is reported with its file, and the others are still checked. If the service cannot be asked at all, such as without the right role, the findings so far are printed with the number of queries that were not checked.
+- Both ask about up to four Sentinel queries at a time instead of one. Log Analytics allows five for each person.
+- `gitops validate --live` also asks about the other queries when one file has an error. Before, a single error anywhere meant that none was asked, and nothing said so.
+- Without `workspace.workspaceId` in the config, the ID was looked up again for every query. Now it is kept.
+
 ## 0.14.0
 
 - The Incidents page has a search box for the name or the ID. It looks through the incidents in the list, because Microsoft Graph cannot search names. An incident that is not in the list can be opened by its number, such as one from a ticket. The Enter key opens it, and the `/` key goes to the box.

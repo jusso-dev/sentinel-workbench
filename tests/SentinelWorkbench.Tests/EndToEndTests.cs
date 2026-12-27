@@ -487,6 +487,119 @@ public sealed class CliTests : IAsyncLifetime
         Assert.DoesNotContain("not finished", _repo.Read(Query));
     }
 
+    /// <summary>Answers query calls itself, and passes everything else on to the mock tenant.</summary>
+    private sealed class QueryHandler(Func<string, HttpResponseMessage?> answer) : DelegatingHandler(new SocketsHttpHandler())
+    {
+        private int _now;
+        private int _nowHunting;
+
+        public int Most { get; private set; }
+
+        public int MostHunting { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var hunting = request.RequestUri!.AbsolutePath.EndsWith("runHuntingQuery", StringComparison.Ordinal);
+            if (!hunting && !request.RequestUri.AbsolutePath.EndsWith("/query", StringComparison.Ordinal))
+            {
+                return await base.SendAsync(request, cancellationToken);
+            }
+
+            lock (this)
+            {
+                Most = Math.Max(Most, hunting ? 0 : ++_now);
+                MostHunting = Math.Max(MostHunting, hunting ? ++_nowHunting : 0);
+            }
+
+            try
+            {
+                await Task.Delay(40, cancellationToken);
+                var response = answer(await request.Content!.ReadAsStringAsync(cancellationToken));
+                return response ?? await base.SendAsync(request, cancellationToken);
+            }
+            finally
+            {
+                lock (this)
+                {
+                    _ = hunting ? --_nowHunting : --_now;
+                }
+            }
+        }
+    }
+
+    private Task<CliResult> RunWith(HttpMessageHandler handler, params string[] args) => Cli.RunAsync(_repo.Root, handler, new()
+    {
+        [Endpoints.TestEndpointVariable] = _tenant.Url,
+        ["AZURE_CLIENT_ID"] = "client",
+        ["AZURE_CLIENT_SECRET"] = "secret",
+    }, args);
+
+    private void WriteManyRules()
+    {
+        for (var i = 0; i < 12; i++)
+        {
+            _repo.WriteRule(Make.Scheduled($"rule-{i:00}", $"Rule {i:00}", query: $"SigninLogs\n| where Number == {i}"));
+        }
+
+        for (var i = 0; i < 3; i++)
+        {
+            var rule = Make.Detection($"det-{i}", $"Detection {i}");
+            _repo.WriteRule(rule);
+        }
+    }
+
+    private static HttpResponseMessage Refuse(System.Net.HttpStatusCode status, string message)
+    {
+        var response = Make.Error(status, "Error", message);
+        response.Headers.RetryAfter = new(TimeSpan.Zero);
+        return response;
+    }
+
+    [Theory]
+    [InlineData("gitops", "validate", "--live")]
+    [InlineData("kql", "validate", "detections", "--live")]
+    public async Task Live_check_asks_several_at_once_and_finishes_when_one_query_fails(params string[] command)
+    {
+        WriteManyRules();
+        _repo.Write("detections/sentinel/rule-05.yaml", _repo.Read("detections/sentinel/rule-05.yaml").Replace("severity: Medium", "severity: Critical"));
+        using var handler = new QueryHandler(body =>
+            body.Contains("Number == 3") ? Refuse(System.Net.HttpStatusCode.GatewayTimeout, "Too slow.")
+            : body.Contains("Number == 9") ? Refuse(System.Net.HttpStatusCode.BadRequest, "No such column 'Number'.")
+            : body.Contains("Number == 5") ? throw new InvalidOperationException("A rule with an error of its own is not worth a call.") : null);
+
+        var result = await RunWith(handler, command);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.InRange(handler.Most, 2, 4);
+        Assert.Equal(1, handler.MostHunting);
+        var errors = result.Error.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToList();
+        Assert.Equal(3, errors.Count);
+        Assert.Contains(errors, e => e.StartsWith("detections/sentinel/rule-03.kql:1: error: This query could not be checked. The query was stopped.", StringComparison.Ordinal));
+        Assert.Contains("detections/sentinel/rule-09.kql:1: error: The service rejected the query: No such column 'Number'.", errors);
+        Assert.Contains(errors, e => e.Contains("rule-05.yaml") && e.Contains("'Critical' is not valid"));
+
+        // The config here does not name the workspace ID. It is looked up, but not for every query.
+        Assert.InRange(_tenant.Calls.Count(c => c.EndsWith("/workspaces/ws", StringComparison.Ordinal)), 1, 4);
+    }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.Forbidden, "Assign the Azure role")]
+    [InlineData(System.Net.HttpStatusCode.TooManyRequests, "HTTP 429")]
+    public async Task Live_check_that_cannot_go_on_still_reports_what_it_found(System.Net.HttpStatusCode status, string reason)
+    {
+        WriteManyRules();
+        _repo.Write("detections/sentinel/rule-05.yaml", _repo.Read("detections/sentinel/rule-05.yaml").Replace("severity: Medium", "severity: Critical"));
+        var asked = 0;
+        using var handler = new QueryHandler(body => !body.Contains("SigninLogs") ? null : Interlocked.Increment(ref asked) is var n && n > 6 ? Refuse(status, "No.") : null);
+
+        var result = await RunWith(handler, "gitops", "validate", "--live");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("'Critical' is not valid", result.Error);
+        Assert.Contains("5 queries were not checked by the service.", result.Error);
+        Assert.Contains(reason, result.Error);
+    }
+
     [Fact]
     public async Task Live_check_covers_every_column_a_rule_uses()
     {

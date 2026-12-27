@@ -98,6 +98,7 @@ internal static class KqlCommands
             var withRule = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var count = 0;
             Workbench? opened = null;
+            var questions = new List<LiveCheck.Question>();
             Workbench Open() => opened ??= context.Open(parse);
             foreach (var path in paths.OrderBy(p => p.EndsWith(".kql", StringComparison.OrdinalIgnoreCase)))
             {
@@ -121,7 +122,7 @@ internal static class KqlCommands
                     findings.AddRange(analysis.Issues.Select(i => new Finding(i.IsError, path, i.Line, i.Message)));
                     if (compile && !analysis.HasErrors)
                     {
-                        await DryRun(Open(), ParseEngine(parse.GetValue(engine) ?? "logs"), query, path, null, findings, cancellationToken);
+                        questions.Add(new(ParseEngine(parse.GetValue(engine) ?? "logs"), query, path, null));
                     }
 
                     continue;
@@ -140,13 +141,14 @@ internal static class KqlCommands
 
                 var issues = RuleValidator.Validate(document);
                 findings.AddRange(issues);
-                if (compile && document.Query is { } ruleQuery && !issues.Any(i => i.IsError))
+                if (compile && document.Query is not null && !issues.Any(i => i.IsError))
                 {
-                    await DryRun(Open(), document.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, ruleQuery, document.QueryFile ?? path, document, findings, cancellationToken);
+                    questions.Add(LiveCheck.Question.Of(document, document.QueryFile ?? path));
                 }
             }
 
-            if (GitOpsCommands.PrintFindings(context, findings))
+            var asked = questions.Count == 0 ? default : await LiveCheck.AskAsync(Open(), questions, findings, cancellationToken);
+            if (Report(context, findings, asked))
             {
                 return 1;
             }
@@ -255,24 +257,33 @@ internal static class KqlCommands
         return command;
     }
 
-    /// <summary>The service returns the real column list, so the columns a rule uses can be checked for any query.</summary>
-    public static async Task DryRun(Workbench workbench, KqlEngine engine, string query, string file, RuleDocument? document, List<Finding> findings, CancellationToken cancellationToken)
+    /// <summary>Adds what the service said about a query. It returns the real column list, so the columns a rule uses can be checked for any query.</summary>
+    public static void AddAnswer(LiveCheck.Question question, KqlResult? result, WorkbenchException? problem, List<Finding> findings)
     {
-        KqlResult result;
-        try
+        if (problem is not null)
         {
-            result = await workbench.Kql.DryRunAsync(engine, query, cancellationToken);
+            findings.Add(new(true, question.File, 1, problem is ApiException { Status: System.Net.HttpStatusCode.BadRequest } refused ? Rejected(refused) : $"This query could not be checked. {problem.Message}"));
         }
-        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.BadRequest)
+        else if (result is not null && question.Rule is { } rule)
         {
-            findings.Add(new(true, file, 1, $"The service rejected the query: {ex.ApiMessage}"));
-            return;
+            CheckColumns(rule, result, findings);
+        }
+    }
+
+    public static string Rejected(ApiException ex) => $"The service rejected the query: {ex.ApiMessage}";
+
+    /// <summary>Prints the findings, and then why some queries were not checked, which ends the command.</summary>
+    /// <returns>True if there is an error.</returns>
+    public static bool Report(CommandContext context, IReadOnlyList<Finding> findings, (int Unchecked, WorkbenchException? Reason) live)
+    {
+        var failed = GitOpsCommands.PrintFindings(context, findings);
+        if (live.Reason is null)
+        {
+            return failed;
         }
 
-        if (document is not null)
-        {
-            CheckColumns(document, result, findings);
-        }
+        context.Host.Error.WriteLine($"{live.Unchecked:N0} {(live.Unchecked == 1 ? "query was" : "queries were")} not checked by the service.");
+        throw live.Reason;
     }
 
     /// <summary>Replaces what was worked out from the query alone, which is not always possible or certain.</summary>
