@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SENTINEL_WORKBENCH_VERSION: v0.13.1
+  SENTINEL_WORKBENCH_VERSION: v0.14.0
 
 jobs:
   validate:

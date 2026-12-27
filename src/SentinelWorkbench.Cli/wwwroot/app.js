@@ -419,7 +419,7 @@ const fact = (name, value) => h("div", {}, h("dt", {}, name), h("dd", {}, value)
 
 /* ---------- incidents ---------- */
 
-const incidentDefaults = { status: "open", severity: "", owner: "", since: "7d", limit: "100" };
+const incidentDefaults = { q: "", status: "open", severity: "", owner: "", since: "7d", limit: "100" };
 // How many more to load at a time, and the most the server returns.
 const INCIDENT_STEP = 100, INCIDENT_MOST = 1000;
 const classifications = [["", "Not set"], ["truePositive", "True positive"], ["falsePositive", "False positive"], ["informationalExpectedActivity", "Informational, expected activity"]];
@@ -441,11 +441,17 @@ async function incidentsView() {
   const pick = (key, options) => filterSelect(filters, key, options, search);
   const periods = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"], ["any", "Any time"]];
   const since = pick("since", periods);
+  // Microsoft Graph cannot search names, so this looks through the list that is shown. A number can also be opened directly.
+  const find = h("input", { type: "search", value: filters.q, title: "Press / to search", "data-search": true, oninput: () => { filters.q = find.value; draw(); },
+    onkeydown: e => { if (e.key === "Enter" && only) location.hash = only; } });
+  // Where the Enter key goes: to the one incident that the search leaves, or to the number when it is not in the list.
+  let only = null;
   const owner = h("input", { value: filters.owner, placeholder: "Anyone", list: "owners", onchange: () => { filters.owner = owner.value.trim(); search(); } });
 
   render(main,
     h("div", { class: "head" }, h("h1", {}, "Incidents"), count, h("span", { class: "grow" }), refresh),
-    h("div", { class: "tools" },
+    h("div", { class: "tools four" },
+      field("Search this list by name or ID", find, "search"),
       field("Status", pick("status", [["open", "Open"], ["active", "Active"], ["inProgress", "In progress"], ["awaitingAction", "Awaiting action"], ["resolved", "Resolved"], ["redirected", "Redirected"], ["any", "Any"]])),
       field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
       field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "me" }, "Assigned to me"), h("option", { value: "none" }, "Unassigned")),
@@ -461,37 +467,52 @@ async function incidentsView() {
     filters.limit = String(limit);
     writeFilters("incidents", filters, incidentDefaults);
     if (body.querySelector("table")) body.setAttribute("aria-busy", "true"); else render(body, ghost("incidents"));
-    const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v && v !== "any"));
+    const query = new URLSearchParams(Object.entries(filters).filter(([k, v]) => k !== "q" && v && v !== "any"));
     try {
       const { incidents, warning } = await api("/incidents?" + query);
       if (mine !== turn) return;
-      shown = { query, ids: new Set(incidents.map(i => i.id)), newest: Math.max(0, ...incidents.map(i => Date.parse(i.createdDateTime))) };
+      shown = { query, incidents, warning, limit, ids: new Set(incidents.map(i => i.id)), newest: Math.max(0, ...incidents.map(i => Date.parse(i.createdDateTime))) };
       render(arrived);
       if (page === visit) title("Incidents");
-      const full = incidents.length === limit;
-      count.textContent = full ? `First ${limit}` : `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
-      const next = h("button", { type: "button", class: "show-more", onclick: () => { filters.limit = String(limit + INCIDENT_STEP); next.disabled = true; load(true); } }, `Show ${INCIDENT_STEP} more`);
-      // Something that has been open for longer is easily forgotten, so the list says where it ends.
-      const older = filters.since !== "any" && !full && h("div", { class: "after" }, h("p", {}, `Only incidents created in the ${since.selectedOptions[0].textContent.toLowerCase()} are shown.`),
-        h("button", { type: "button", onclick: () => { filters.since = since.value = "any"; search(); } }, "Show older ones"));
-      render(body, warning && h("div", { class: "note warning" }, h("p", {}, warning)), incidents.length === 0
-        ? h("p", { class: "empty" }, "No incidents match these filters.")
-        : h("div", { class: "table list" }, h("table", {},
-            h("thead", {}, h("tr", {}, ["ID", "Severity", "Status", "Name", "Owner", "Classification", `Created (${zone})`, ""].map((t, i) => h("th", { class: i === 0 ? "num" : i > 3 && t && "more" }, t)))),
-            h("tbody", {}, incidents.map(i => {
-              const href = `#/incidents/${encodeURIComponent(i.id)}`;
-              return openRow(href,
-                h("td", { class: "tight num" }, i.id), h("td", { class: "tight" }, severity(i.severity)), h("td", { class: "tight" }, state(i.status)),
-                h("td", { class: "name" }, h("a", { href }, i.displayName || `Incident ${i.id}`)),
-                h("td", { class: "more" }, i.assignedTo || h("span", { class: "none" }, "Unassigned")),
-                h("td", { class: "more" }, i.classification && i.classification !== "unknown" ? words(i.classification) : ""),
-                h("td", { class: "more" }, when(i.createdDateTime)));
-            })))),
-        full && (limit < INCIDENT_MOST ? next : h("p", { class: "after" }, `These are the newest ${INCIDENT_MOST.toLocaleString()}. Use the filters to find older ones.`)), older);
+      draw();
       // Carry on from the first new row, because the button that had the focus is gone.
-      if (more) body.querySelectorAll("tbody a")[limit - INCIDENT_STEP]?.focus({ preventScroll: true });
-    } catch (error) { if (mine === turn) render(body, problem(error)); }
+      if (more && !filters.q.trim()) body.querySelectorAll("tbody a")[limit - INCIDENT_STEP]?.focus({ preventScroll: true });
+    } catch (error) { if (mine === turn) { shown = null; render(body, problem(error)); } }
     finally { if (mine === turn) body.removeAttribute("aria-busy"); }
+  }
+
+  function draw() {
+    if (!body.isConnected) return;
+    writeFilters("incidents", filters, incidentDefaults);
+    if (!shown) return;
+    const { incidents, warning, limit } = shown;
+    const text = filters.q.trim().toLowerCase();
+    const found = incidents.filter(i => !text || [i.id, i.displayName].some(v => v && v.toLowerCase().includes(text)));
+    const full = incidents.length === limit;
+    const all = `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
+    count.textContent = text ? `${found.length} of ${full ? "the first " : ""}${all}` : full ? `First ${limit}` : all;
+    const unlisted = found.length === 0 && /^\d+$/.test(text);
+    const exact = found.find(i => i.id === text) || (text && found.length === 1 && found[0]);
+    only = exact || unlisted ? `#/incidents/${encodeURIComponent(exact ? exact.id : text)}` : null;
+    const next = h("button", { type: "button", class: "show-more", onclick: () => { filters.limit = String(limit + INCIDENT_STEP); next.disabled = true; load(true); } }, `Show ${INCIDENT_STEP} more`);
+    // Something that has been open for longer is easily forgotten, so the list says where it ends.
+    const older = filters.since !== "any" && !full && !unlisted && h("div", { class: "after" }, h("p", {}, `Only incidents created in the ${since.selectedOptions[0].textContent.toLowerCase()} are shown.`),
+      h("button", { type: "button", onclick: () => { filters.since = since.value = "any"; search(); } }, "Show older ones"));
+    render(body, warning && h("div", { class: "note warning" }, h("p", {}, warning)), found.length === 0
+      ? h("div", { class: "empty" }, h("p", {}, unlisted ? `Incident ${text} is not in this list. The filters may be hiding it.` : incidents.length === 0 ? "No incidents match these filters." : "No incident in this list has that in its name. The filters may be hiding it."),
+          unlisted && h("a", { class: "button", href: only }, `Open incident ${text}`))
+      : h("div", { class: "table list" }, h("table", {},
+          h("thead", {}, h("tr", {}, ["ID", "Severity", "Status", "Name", "Owner", "Classification", `Created (${zone})`, ""].map((t, i) => h("th", { class: i === 0 ? "num" : i > 3 && t && "more" }, t)))),
+          h("tbody", {}, found.map(i => {
+            const href = `#/incidents/${encodeURIComponent(i.id)}`;
+            return openRow(href,
+              h("td", { class: "tight num" }, i.id), h("td", { class: "tight" }, severity(i.severity)), h("td", { class: "tight" }, state(i.status)),
+              h("td", { class: "name" }, h("a", { href }, i.displayName || `Incident ${i.id}`)),
+              h("td", { class: "more" }, i.assignedTo || h("span", { class: "none" }, "Unassigned")),
+              h("td", { class: "more" }, i.classification && i.classification !== "unknown" ? words(i.classification) : ""),
+              h("td", { class: "more" }, when(i.createdDateTime)));
+          })))),
+      full && (limit < INCIDENT_MOST ? next : h("p", { class: "after" }, `These are the newest ${INCIDENT_MOST.toLocaleString()}. Use the filters to find older ones.`)), older);
   }
 
   // A queue stays open all day. New incidents are counted, and only added when asked for, so the list does not move under the

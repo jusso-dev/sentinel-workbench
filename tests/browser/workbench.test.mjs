@@ -195,6 +195,43 @@ test("a list of incidents says where it ends", async t => {
   assert.deepEqual([await page.value("Created"), await page.text("main .after"), await page.run(() => location.hash)], ["any", null, "#/incidents?status=any&since=any"]);
 });
 
+test("an incident is found by its name or number", async t => {
+  const { page } = await workbench(t);
+  const rows = () => page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash.split("/").pop()));
+  await page.go("#/incidents?status=any&since=any");
+  const all = await rows();
+  await page.fill("Search this list by name or ID", "SPRAY");
+  assert.deepEqual(await rows(), ["4821"]);
+  assert.equal(await page.text("main .count"), `1 of ${all.length} incidents`);
+
+  // The list comes back as it was left.
+  await page.go(INCIDENT);
+  await page.run(() => document.querySelector(".back a").click());
+  await page.wait("the list", () => document.querySelectorAll("tbody tr").length === 1);
+  assert.equal(await page.value("Search this list by name or ID"), "SPRAY");
+
+  await page.fill("Search this list by name or ID", "no such name");
+  assert.match(await page.text("main .empty"), /^No incident in this list/);
+  assert.equal(await page.run(() => document.querySelector("main .empty a")), null);
+  await page.run(() => document.querySelector("[data-search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  assert.match(await page.run(() => location.hash), /^#\/incidents\?/);
+
+  // Half a number is not taken for the number of another incident.
+  await page.fill("Search this list by name or ID", "48");
+  assert.equal(await page.run(() => document.querySelector("main .empty")), null);
+  await page.run(() => document.querySelector("[data-search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  assert.match(await page.run(() => location.hash), /^#\/incidents\?/);
+
+  // One that the filters leave out can still be opened by its number.
+  await page.go("#/incidents?status=resolved&since=any");
+  assert.ok(!(await rows()).includes("4821"));
+  await page.fill("Search this list by name or ID", " 4821 ");
+  assert.equal(await page.text("main .empty"), "Incident 4821 is not in this list. The filters may be hiding it.\n\nOpen incident 4821");
+  await page.run(() => document.querySelector("[data-search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await page.wait("the incident", () => document.querySelector("h1")?.textContent.startsWith("Password spray followed by"));
+  assert.deepEqual(page.faults, []);
+});
+
 test("an app is not offered incidents of its own", async t => {
   const { page } = await workbench(t);
   await page.go(INCIDENT);

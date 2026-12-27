@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.14.0
+
+- The Incidents page has a search box for the name or the ID. It looks through the incidents in the list, because Microsoft Graph cannot search names. An incident that is not in the list can be opened by its number, such as one from a ticket. The Enter key opens it, and the `/` key goes to the box.
+
 ## 0.13.1
 
 - The GitHub plan workflow runs on every pull request, and only skips the plan when no detection has changed. Before, the whole workflow was skipped then. The setup guide says to make its checks required, and GitHub waits for ever for the checks of a workflow that never starts, so such a pull request could not be merged. **To fix an existing repository, run `gitops init --provider github --force` with this version** and look at the difference in Git before you commit. Raising `SENTINEL_WORKBENCH_VERSION` alone does not change this.
