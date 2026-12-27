@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.9
+
+- `gitops validate`, `kql validate` and the web page now deal with characters that come along when a query is copied from a web page, a chat or a document:
+  - A zero-width space is read as a space, as Kusto does. Before, a query with one after a pipe was reported as an error, although it works, and that blocked the plan.
+  - A long dash in place of the one in `project-away`, and a hidden character that Kusto does not accept are errors, with the place they are at. Before, such a query passed review and then failed to deploy.
+- A plan now shows characters that change the direction of text, as `[U+202E]`. They can make a query look different from what runs, to whoever reviews a pull request. `gitops validate` warns about them too.
+
 ## 0.8.8
 
 - A half-written comment, closing note or classification on an incident is kept when you leave the page, such as to look something up, and is still there when you come back. The browser asks before it closes the tab with one that is not sent.

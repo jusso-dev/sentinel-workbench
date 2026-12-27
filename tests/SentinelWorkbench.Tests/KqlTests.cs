@@ -26,6 +26,9 @@ public sealed class KqlTests
     [InlineData("T | count")]
     [InlineData("T | serialize | extend r = row_number()")]
     [InlineData("let a = 'x'\n  'y';\nT | where b == a")]
+    // Spaces that Kusto accepts, and other characters where any are fine.
+    [InlineData("\uFEFFT\n|\u200B where a\u200B == 1\n|\u00A0project a,\u200Bb\u200B")]
+    [InlineData("T | where a == 'Contoso \u2013 \u00FCber' // caf\u00E9 \u2014 \U0001F600\n| extend ['caf\u00E9'] = 1")]
     public void Valid_queries_pass(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
     [Theory]
@@ -41,6 +44,11 @@ public sealed class KqlTests
     [InlineData("T\n\n| sumarize count()", 3, "Did you mean 'summarize'?")]
     [InlineData("T | Where x", 1, "Did you mean 'where'?")]
     [InlineData("T | where x == \u201Cy\u201D", 1, "Curly quotes")]
+    [InlineData("T\n| project\u2013away x", 2, "A long dash is not valid in KQL. Replace it with '-'.")]
+    [InlineData("T\n| extend a = b \u2212 c", 2, "A long dash")]
+    [InlineData("T\n| \u2060where x", 2, "There is a hidden character here (U+2060).")]
+    [InlineData("T\n| where x\u202E", 2, "There is a hidden character here (U+202E).")]
+    [InlineData("T\n| where x \U0001F600", 2, "'\U0001F600' is not valid in KQL, except in quotes.")]
     [InlineData("T\n| where a = 1", 2, "To compare, use '=='")]
     [InlineData("T | where b == 2 and (a = 1 or c == 3)", 1, "To compare, use '=='")]
     [InlineData("T | where a == 1 and\n| take 5", 1, "Nothing follows 'and'")]
@@ -57,6 +65,23 @@ public sealed class KqlTests
         Assert.Contains(KqlAnalysis.Run(query).Issues, i => i.IsError && i.Line == line && i.Message.Contains(message));
 
     [Theory]
+    // Nothing follows the pipe only because the character before "where" cannot be seen.
+    [InlineData("T | \u2060where x", true, "hidden character here (U+2060)")]
+    [InlineData("T | project\u2013away x", true, "long dash")]
+    // These run, but a person who reads them sees something else.
+    [InlineData("T | where a == 'x\u202E'", false, "(U+202E) that changes the direction of text")]
+    [InlineData("T // \u2066 x", false, "(U+2066) that changes the direction of text")]
+    // Only the service can say for certain that it does not take another alphabet.
+    [InlineData("T | where caf\u00E9 == 1", false, "brackets and quotes, such as ['name']")]
+    public void Characters_that_mislead_are_reported_once(string query, bool isError, string message)
+    {
+        var issue = Assert.Single(KqlAnalysis.Run(query).Issues);
+        Assert.Equal(isError, issue.IsError);
+        Assert.Contains(message, issue.Message);
+    }
+
+    [Theory]
+    [InlineData("T | project A,\u200BB", "A,B", true)]
     [InlineData("T | project A, B = tostring(C), D", "A,B,D", true)]
     [InlineData("T | project A | extend E = 1", "A,E", true)]
     [InlineData("T | summarize N = count(), arg_max(TimeGenerated, X) by User, bin(Hour, 1h)", "Hour,N,TimeGenerated,User,X", true)]

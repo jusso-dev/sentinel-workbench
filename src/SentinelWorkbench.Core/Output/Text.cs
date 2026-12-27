@@ -4,6 +4,13 @@ namespace SentinelWorkbench.Output;
 
 public static class Text
 {
+    /// <summary>Characters that cannot be seen, and that make a line show in another order than it is in.</summary>
+    public const string DirectionMarks = "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069";
+
+    /// <summary>Shows direction marks as text such as [U+202E], so that whoever reviews a query sees what runs.</summary>
+    public static string Reveal(string value) =>
+        value.AsSpan().ContainsAny(DirectionMarks) ? string.Concat(value.Select(c => DirectionMarks.Contains(c) ? $"[U+{(int)c:X4}]" : c.ToString())) : value;
+
     /// <summary>
     /// Removes control characters before printing. Incident titles and log values can be chosen by an attacker,
     /// and escape sequences could otherwise rewrite what the analyst sees in the terminal.
@@ -26,7 +33,7 @@ public static class Text
             {
                 output.Append(' ');
             }
-            else if (!char.IsControl(c) && c is not (>= '\u202A' and <= '\u202E') and not (>= '\u2066' and <= '\u2069'))
+            else if (!char.IsControl(c) && !DirectionMarks.Contains(c))
             {
                 output.Append(c);
             }

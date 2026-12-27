@@ -68,7 +68,7 @@ public static partial class PlanRenderer
             output.AppendLine("    query:");
             foreach (var line in LineDiff.Between(field.Live ?? "", field.Desired ?? ""))
             {
-                output.AppendLine("      " + Output.Text.Printable(line));
+                output.AppendLine("      " + Output.Text.Printable(Output.Text.Reveal(line)));
             }
         }
 
@@ -203,7 +203,7 @@ public static partial class PlanRenderer
 
         foreach (var field in item.Fields.Where(IsQuery))
         {
-            var diff = string.Join('\n', LineDiff.Between(field.Live ?? "", field.Desired ?? ""));
+            var diff = string.Join('\n', LineDiff.Between(field.Live ?? "", field.Desired ?? "").Select(l => Output.Text.Printable(Output.Text.Reveal(l))));
             var fence = "```";
             while (diff.Contains(fence, StringComparison.Ordinal))
             {

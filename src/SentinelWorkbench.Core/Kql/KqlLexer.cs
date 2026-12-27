@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace SentinelWorkbench.Kql;
 
 public enum KqlTokenKind
@@ -24,6 +26,13 @@ public sealed record KqlIssue(bool IsError, int Line, int Column, string Message
 public static class KqlLexer
 {
     private const string SmartQuotes = "\u2018\u2019\u201C\u201D";
+    private const string LongDashes = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212";
+
+    /// <summary>
+    /// Kusto reads these as spaces, but .NET does not. A zero-width space often comes along when a query is copied from a web
+    /// page. From TextFacts.cs in https://github.com/microsoft/Kusto-Query-Language.
+    /// </summary>
+    private const string MoreSpaces = "\u200B\u180E\uFEFF";
 
     public static List<KqlToken> Tokenise(string text, List<KqlIssue> issues)
     {
@@ -40,7 +49,7 @@ public static class KqlLexer
                 continue;
             }
 
-            if (char.IsWhiteSpace(c) || c == '\uFEFF')
+            if (char.IsWhiteSpace(c) || MoreSpaces.Contains(c))
             {
                 i++;
                 continue;
@@ -51,6 +60,7 @@ public static class KqlLexer
                 var end = text.IndexOf('\n', i);
                 end = end < 0 ? text.Length : end;
                 tokens.Add(new(KqlTokenKind.Comment, text[i..end].TrimEnd(), line, column, i));
+                CheckDirection(tokens[^1]);
                 i = end;
                 continue;
             }
@@ -62,6 +72,7 @@ public static class KqlLexer
                 i += prefix;
                 var closed = ReadString(prefix > 0 && text[(start)..(start + prefix)].Contains('@'));
                 tokens.Add(new(KqlTokenKind.String, text[start..i], startLine, column, start));
+                CheckDirection(tokens[^1]);
                 if (!closed)
                 {
                     issues.Add(new(true, startLine, column, "This string is never closed."));
@@ -95,16 +106,32 @@ public static class KqlLexer
                 continue;
             }
 
-            if (SmartQuotes.Contains(c))
+            var width = char.IsSurrogatePair(text, i) ? 2 : 1;
+            if (c > '\u007E' || char.IsControl(c))
             {
-                issues.Add(new(true, line, column, "Curly quotes are not valid in KQL. Replace them with straight quotes."));
+                var hidden = char.IsControl(c) || char.GetUnicodeCategory(text, i) == UnicodeCategory.Format;
+                issues.Add(new(!char.IsLetter(text, i), line, column, Unexpected(text.Substring(i, width), hidden)));
+                if (hidden)
+                {
+                    // What is around it is judged as it looks.
+                    i += width;
+                    continue;
+                }
             }
 
-            tokens.Add(new(KqlTokenKind.Symbol, c.ToString(), line, column, i));
-            i++;
+            tokens.Add(new(KqlTokenKind.Symbol, text.Substring(i, width), line, column, i));
+            i += width;
         }
 
         return tokens;
+
+        void CheckDirection(KqlToken token)
+        {
+            if (token.Text.AsSpan().IndexOfAny(Output.Text.DirectionMarks) is >= 0 and var at)
+            {
+                issues.Add(new(false, token.Line, token.Column, $"There is a hidden character here (U+{(int)token.Text[at]:X4}) that changes the direction of text, so this can look different from what runs."));
+            }
+        }
 
         char Peek(int offset) => i + offset < text.Length ? text[i + offset] : '\0';
 
@@ -170,6 +197,17 @@ public static class KqlLexer
             return false;
         }
     }
+
+    /// <summary>
+    /// Kusto only has plain letters, digits and ASCII symbols outside of strings and comments. None of the queries that Microsoft
+    /// publishes has anything else there.
+    /// </summary>
+    private static string Unexpected(string character, bool hidden) =>
+        hidden ? $"There is a hidden character here (U+{char.ConvertToUtf32(character, 0):X4}). It often comes along when a query is copied from a page or a chat. Delete it."
+        : SmartQuotes.Contains(character, StringComparison.Ordinal) ? "Curly quotes are not valid in KQL. Replace them with straight quotes."
+        : LongDashes.Contains(character, StringComparison.Ordinal) ? "A long dash is not valid in KQL. Replace it with '-'."
+        : char.IsLetter(character, 0) ? $"'{character}' is not a plain letter. A name that has one needs brackets and quotes, such as ['name']."
+        : $"'{character}' is not valid in KQL, except in quotes.";
 
     /// <summary>Operators such as mv-expand contain a hyphen, while a-b elsewhere is subtraction.</summary>
     private static bool IsHyphenatedOperator(string text, int start, int hyphen) =>

@@ -870,7 +870,9 @@ async function driftView() {
 }
 
 function diff(before, after) {
-  const a = before.split("\n"), b = after.split("\n");
+  // Characters that turn the direction of text are shown, so a query cannot look different from what runs.
+  const shown = text => text.replace(/[\u202A-\u202E\u2066-\u2069]/g, c => `[U+${c.charCodeAt(0).toString(16).toUpperCase()}]`).split("\n");
+  const a = shown(before), b = shown(after);
   if (a.length * b.length > 4e6) return h("p", {}, "The queries are too long to compare here. Use 'gitops plan' instead.");
   const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) common[i][j] = a[i] === b[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);

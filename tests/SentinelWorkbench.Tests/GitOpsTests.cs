@@ -754,6 +754,19 @@ public sealed class PlannerTests
         Assert.Contains("+ SigninLogs", markdown);
     }
 
+    [Fact]
+    public void Plan_shows_characters_that_would_change_how_a_query_reads()
+    {
+        var turned = Make.Scheduled().With("query", "SigninLogs\n| where User != 'x\u202E' // \u2066 y");
+        var plan = Planner.Build([Original], new LiveRules([Make.Live(turned)], []), null);
+
+        foreach (var text in new[] { PlanRenderer.Text(plan), PlanRenderer.Markdown(plan) })
+        {
+            Assert.Contains("- | where User != 'x[U+202E]' // [U+2066] y", text);
+            Assert.DoesNotContain(text, c => Text.DirectionMarks.Contains(c));
+        }
+    }
+
     [Theory]
     [InlineData("Sign in at https://evil.example/login", "Sign in at https:\u200B//evil.example/login")]
     [InlineData("See WWW.evil.example", "See WWW\u200B.evil.example")]
