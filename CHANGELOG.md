@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.2
+
+- In a busy tenant, a list of incidents or alerts no longer shows some of them twice. This happened when new ones arrived while the list was being read.
+- `gitops plan`, `apply` and `pull` no longer stop with an unexpected fault when someone adds a rule while the rules are being read.
+
 ## 0.8.1
 
 - `detections migrate` only asks for changes to an entity mapping when the user, device or file would be missing from the alert. Many rules map a full name next to the name and domain it is made of, and Defender still identifies those without it. The report said "needs changes" for all of them.

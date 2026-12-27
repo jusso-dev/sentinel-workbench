@@ -89,6 +89,37 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task List_that_grows_while_it_is_read_has_nothing_twice()
+    {
+        // Two items on each page, and one more at the top after the first page was read.
+        var items = new List<string> { "a", "b", "c", "d", "e" };
+        var http = new FakeHttp(r =>
+        {
+            var skip = r.Url.Query.Contains("skip=") ? int.Parse(r.Url.Query.Split("skip=")[1]) : 0;
+            var page = new JsonObject { ["value"] = new JsonArray([.. items.Skip(skip).Take(2).Select(i => (JsonNode)new JsonObject { ["id"] = i })]) };
+            if (skip + 2 < items.Count)
+            {
+                page["@odata.nextLink"] = $"https://graph.microsoft.com/x?skip={skip + 2}";
+            }
+
+            if (skip == 0)
+            {
+                items.Insert(0, "new");
+            }
+
+            return Make.Json(page.ToText());
+        });
+
+        var read = new List<string?>();
+        await foreach (var item in Make.Api(http).ListAsync(Operations.ReadIncidents, "/x", default))
+        {
+            read.Add(item.Str("id"));
+        }
+
+        Assert.Equal(["a", "b", "c", "d", "e"], read);
+    }
+
+    [Fact]
     public async Task Paging_never_sends_the_token_to_another_host()
     {
         var http = new FakeHttp(_ => Make.Json("""{"value":[{}],"@odata.nextLink":"https://evil.example/next"}"""));

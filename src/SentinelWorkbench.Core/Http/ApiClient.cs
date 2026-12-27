@@ -105,10 +105,15 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
         return await http.SendAsync(request, limit.Token);
     }
 
-    /// <summary>Follows nextLink (ARM) and @odata.nextLink (Graph), and refuses to leave the original host.</summary>
+    /// <summary>
+    /// Follows nextLink (ARM) and @odata.nextLink (Graph), and refuses to leave the original host. When something is added to a
+    /// list while it is being read, the rest moves down and the next page starts with items that were already returned. Those
+    /// are left out.
+    /// </summary>
     public async IAsyncEnumerable<JsonObject> ListAsync(ApiOperation operation, string path, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         string? next = path;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var page = 0; next is not null; page++)
         {
             if (page == MaxPages)
@@ -119,7 +124,7 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             var body = await SendAsync(operation, HttpMethod.Get, next, null, cancellationToken);
             foreach (var item in body.Arr("value") ?? [])
             {
-                if (item is JsonObject obj)
+                if (item is JsonObject obj && (obj.Str("id") is not { } id || seen.Add(id)))
                 {
                     yield return obj;
                 }
