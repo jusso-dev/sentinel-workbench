@@ -501,6 +501,65 @@ public sealed class RepositoryTests
     }
 }
 
+public sealed class AlertTextTests
+{
+    [Theory]
+    [InlineData("alertDisplayNameFormat", "{{A}} {{B}} {{C}} {{ A }}", null)]
+    [InlineData("alertDisplayNameFormat", "{{A}} {{B}} {{C}} {{D}}", "'alertDisplayNameFormat' uses 4 columns. Sentinel allows 3.")]
+    [InlineData("alertDescriptionFormat", "{{A}} {{B}} {{C}} {{D}}", "'alertDescriptionFormat' uses 4 columns. Sentinel allows 3.")]
+    public void Sentinel_alert_text_can_name_three_columns(string key, string text, string? message)
+    {
+        var findings = RuleValidator.Validate(Make.Live(Make.Scheduled(query: "T | project A, B, C, D").With("alertDetailsOverride", new JsonObject { [key] = text })).Document);
+        Assert.Equal(message is null ? [] : [(true, message)], findings.Select(f => (f.IsError, f.Message)));
+    }
+
+    [Theory]
+    [InlineData("alertDisplayNameFormat", 256)]
+    [InlineData("alertDescriptionFormat", 5000)]
+    public void Long_alert_text_is_pointed_out(string key, int limit)
+    {
+        IReadOnlyList<Finding> Check(int length) => RuleValidator.Validate(Make.Live(Make.Scheduled().With("alertDetailsOverride", new JsonObject { [key] = new string('x', length) })).Document);
+        Assert.Empty(Check(limit));
+        var finding = Assert.Single(Check(limit + 1));
+        Assert.False(finding.IsError);
+        Assert.Contains($"Microsoft documents {limit:N0} at most.", finding.Message);
+    }
+}
+
+public sealed class DefenderTableTests
+{
+    private static IReadOnlyList<Finding> Check(string query, string frequency)
+    {
+        var rule = Make.Detection();
+        rule["queryCondition"]!["queryText"] = query;
+        rule["schedule"]!["frequency"] = frequency;
+        return RuleValidator.Validate(Make.Live(rule).Document);
+    }
+
+    [Theory]
+    [InlineData("EntraIdSignInEvents")]
+    [InlineData("MessageEvents")]
+    [InlineData("IdentityEvents")]
+    [InlineData("GraphAPIAuditEvents")]
+    [InlineData("GraphApiAuditEvents")]
+    [InlineData("DeviceTvmSoftwareVulnerabilities")]
+    public void Newer_defender_tables_have_the_same_schedule(string table)
+    {
+        Assert.Contains(Check($"{table} | project Timestamp, ReportId, DeviceId", "PT6H"), f => f.IsError && f.Message.Contains("every 1, 3, 12 or 24 hours"));
+        Assert.Empty(Check($"{table} | project Timestamp, ReportId, DeviceId", "PT3H"));
+        Assert.Contains(Check($"{table} | where Timestamp > ago(7d) | summarize Timestamp = max(Timestamp), ReportId = max(ReportId), DeviceId = max(DeviceId) by X", "PT1H"),
+            f => !f.IsError && f.Message.Contains("only gives it the last 4 hours"));
+    }
+
+    [Theory]
+    [InlineData("EntraIdSignInEvents", "ReportId")]
+    [InlineData("DeviceEvents", "ReportId or DeviceId")]
+    [InlineData("DeviceTvmSoftwareVulnerabilitiesKB", null)]
+    [InlineData("SigninLogs", null)]
+    public void Event_columns_are_only_asked_for_where_the_table_has_them(string table, string? missing) =>
+        Assert.Equal(missing is null ? [] : [$"Query line 1: The query does not return {missing}."], Check($"{table} | project Timestamp, X", "PT1H").Select(f => f.Message.Split(" Microsoft recommends")[0]));
+}
+
 public sealed class DetectionValidationTests
 {
     private const string Query = "DeviceProcessEvents | project Timestamp, ReportId, DeviceId, AccountSid, SHA1";

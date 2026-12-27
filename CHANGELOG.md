@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.14.2
+
+- All of the tables that Defender has today are known, such as `EntraIdSignInEvents`, `MessageEvents`, `IdentityEvents` and the vulnerability tables. Before, a custom detection on one of the newer tables was taken for one on Sentinel data. So `gitops validate` accepted a schedule that Microsoft only offers for Sentinel data, and did not warn when the query looks back further than Defender reads.
+- A Sentinel rule whose alert name or description uses more than three columns is an error, because Sentinel allows three in each. A text longer than Microsoft documents is a warning.
+
 ## 0.14.1
 
 - `gitops validate --live` and `kql validate --live` no longer lose what they found when one query times out. That query is reported with its file, and the others are still checked. If the service cannot be asked at all, such as without the right role, the findings so far are printed with the number of queries that were not checked.

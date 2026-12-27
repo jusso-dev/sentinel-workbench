@@ -13,6 +13,9 @@ public static partial class RuleValidator
     private const int MaxSentinelQueryLength = 10_000;
     private const int MaxCustomDetails = 20;
 
+    /// <summary>Different columns in the name or description of an alert. Both services document the same limit.</summary>
+    private const int MaxTextColumns = 3;
+
     /// <summary>For Defender, from https://learn.microsoft.com/defender-xdr/custom-detection-rules.</summary>
     private const int MaxIdentifiers = 4;
 
@@ -379,11 +382,24 @@ public static partial class RuleValidator
         }
 
         var details = c.Body.Obj("alertDetailsOverride");
-        foreach (var key in new[] { "alertDisplayNameFormat", "alertDescriptionFormat" })
+        // From https://learn.microsoft.com/azure/sentinel/customize-alert-details and the guide for partners that publish rules.
+        foreach (var (key, length) in new[] { ("alertDisplayNameFormat", 256), ("alertDescriptionFormat", 5000) })
         {
-            foreach (Match match in Placeholder().Matches(details.Str(key) ?? ""))
+            var text = details.Str(key) ?? "";
+            var columns = ColumnsIn(text);
+            if (columns.Count > MaxTextColumns)
             {
-                c.Column($"alertDetailsOverride/{key}", match.Groups[1].Value.Trim(), $"'{key}'", analysis);
+                c.Error($"alertDetailsOverride/{key}", $"'{key}' uses {columns.Count} columns. Sentinel allows {MaxTextColumns}.");
+            }
+
+            if (text.Length > length)
+            {
+                c.Warn($"alertDetailsOverride/{key}", $"'{key}' is {text.Length:N0} characters. Microsoft documents {length:N0} at most.");
+            }
+
+            foreach (var column in columns)
+            {
+                c.Column($"alertDetailsOverride/{key}", column, $"'{key}'", analysis);
             }
         }
 
@@ -522,10 +538,10 @@ public static partial class RuleValidator
         foreach (var key in new[] { "title", "description" })
         {
             var path = $"detectionAction/alertTemplate/{key}";
-            var columns = Placeholder().Matches(template.Str(key) ?? "").Select(m => m.Groups[1].Value.Trim()).Distinct().ToList();
-            if (columns.Count > 3)
+            var columns = ColumnsIn(template.Str(key) ?? "");
+            if (columns.Count > MaxTextColumns)
             {
-                c.Error(path, $"The alert {key} uses {columns.Count} columns. Defender allows 3.");
+                c.Error(path, $"The alert {key} uses {columns.Count} columns. Defender allows {MaxTextColumns}.");
             }
 
             foreach (var column in columns)
@@ -546,6 +562,9 @@ public static partial class RuleValidator
         }
     }
 
+    /// <summary>The columns that a text names in double curly brackets, each once.</summary>
+    private static List<string> ColumnsIn(string text) => [.. Placeholder().Matches(text).Select(m => m.Groups[1].Value.Trim()).Distinct()];
+
     /// <summary>Without these an alert still fires, but Defender cannot tie it to the event, so these are warnings.</summary>
     private static void EventColumns(Context c, KqlAnalysis? analysis)
     {
@@ -560,12 +579,12 @@ public static partial class RuleValidator
             missing.Add("Timestamp");
         }
 
-        if (analysis.Words.Overlaps(KqlTables.Defender.Except(KqlTables.WithoutReportId)) && !columns.Names.Contains("ReportId"))
+        if (analysis.Words.Overlaps(KqlTables.WithReportId) && !columns.Names.Contains("ReportId"))
         {
             missing.Add("ReportId");
         }
 
-        if (analysis.Words.Any(w => w.StartsWith("Device", StringComparison.Ordinal) && KqlTables.Defender.Contains(w)) && !columns.Names.Contains("DeviceId"))
+        if (analysis.Words.Any(w => w.StartsWith("Device", StringComparison.Ordinal) && KqlTables.WithReportId.Contains(w)) && !columns.Names.Contains("DeviceId"))
         {
             missing.Add("DeviceId");
         }

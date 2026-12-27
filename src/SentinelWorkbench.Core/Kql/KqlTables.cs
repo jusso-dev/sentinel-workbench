@@ -3,18 +3,35 @@ namespace SentinelWorkbench.Kql;
 /// <summary>Table lists from Microsoft's custom detection documentation, used for frequency and migration checks.</summary>
 public static class KqlTables
 {
-    /// <summary>Tables that hold Defender XDR data. Rules using them are limited to fixed frequencies.</summary>
+    /// <summary>
+    /// Tables that hold Defender XDR data. Rules using them are limited to fixed frequencies. All of
+    /// https://learn.microsoft.com/defender-xdr/advanced-hunting-schema-tables, as of December 2026. Microsoft spells
+    /// GraphAPIAuditEvents in two ways.
+    /// </summary>
     public static readonly HashSet<string> Defender =
     [
-        "AlertEvidence", "AlertInfo", "BehaviorEntities", "BehaviorInfo", "CloudAppEvents", "CloudAuditEvents", "CloudProcessEvents",
-        "DeviceEvents", "DeviceFileCertificateInfo", "DeviceFileEvents", "DeviceImageLoadEvents", "DeviceInfo", "DeviceLogonEvents",
-        "DeviceNetworkEvents", "DeviceNetworkInfo", "DeviceProcessEvents", "DeviceRegistryEvents", "EmailAttachmentInfo", "EmailEvents",
-        "EmailPostDeliveryEvents", "EmailUrlInfo", "ExposureGraphEdges", "ExposureGraphNodes", "IdentityDirectoryEvents", "IdentityInfo",
-        "IdentityLogonEvents", "IdentityQueryEvents", "UrlClickEvents",
+        "AADSignInEventsBeta", "AADSpnSignInEventsBeta", "AgentsInfo", "AlertEvidence", "AlertInfo", "BehaviorEntities", "BehaviorInfo", "CallActivityEvents", "CampaignInfo",
+        "CloudAppEvents", "CloudAuditEvents", "CloudDnsEvents", "CloudKeyVaultEvents", "CloudPolicyEnforcementEvents", "CloudProcessEvents", "CloudStorageAggregatedEvents",
+        "DataSecurityBehaviors", "DataSecurityEvents", "DeviceBaselineComplianceAssessment", "DeviceBaselineComplianceAssessmentKB", "DeviceBaselineComplianceProfiles",
+        "DeviceEvents", "DeviceFileCertificateInfo", "DeviceFileEvents", "DeviceImageLoadEvents", "DeviceInfo", "DeviceLogonEvents", "DeviceNetworkEvents", "DeviceNetworkInfo",
+        "DeviceProcessEvents", "DeviceRegistryEvents", "DeviceTvmBrowserExtensions", "DeviceTvmBrowserExtensionsKB", "DeviceTvmCertificateInfo", "DeviceTvmHardwareFirmware",
+        "DeviceTvmInfoGathering", "DeviceTvmInfoGatheringKB", "DeviceTvmSecureConfigurationAssessment", "DeviceTvmSecureConfigurationAssessmentKB", "DeviceTvmSoftwareEvidenceBeta",
+        "DeviceTvmSoftwareInventory", "DeviceTvmSoftwareVulnerabilities", "DeviceTvmSoftwareVulnerabilitiesKB", "DisruptionAndResponseEvents", "EmailAttachmentInfo", "EmailEvents",
+        "EmailPostDeliveryEvents", "EmailUrlInfo", "EntraIdSignInEvents", "EntraIdSpnSignInEvents", "ExposureGraphEdges", "ExposureGraphNodes", "FileMaliciousContentInfo",
+        "GraphAPIAuditEvents", "GraphApiAuditEvents", "IdentityAccountInfo", "IdentityDirectoryEvents", "IdentityEvents", "IdentityInfo", "IdentityLogonEvents", "IdentityQueryEvents",
+        "MessageContents", "MessageEvents", "MessagePostDeliveryEvents", "MessageUrlInfo", "OAuthAppInfo", "SOCHealth", "UrlClickEvents",
     ];
 
-    /// <summary>Defender tables that describe alerts, behaviours or assets instead of single events, so they have no ReportId.</summary>
-    public static readonly HashSet<string> WithoutReportId = ["AlertEvidence", "AlertInfo", "BehaviorEntities", "BehaviorInfo", "ExposureGraphEdges", "ExposureGraphNodes"];
+    /// <summary>
+    /// Defender tables known to have a ReportId, which ties an alert to its event. Many others describe alerts, assets or known
+    /// vulnerabilities instead of single events, so nothing is said about a table that is not here.
+    /// </summary>
+    public static readonly HashSet<string> WithReportId =
+    [
+        "CloudAppEvents", "CloudAuditEvents", "CloudProcessEvents", "DeviceEvents", "DeviceFileCertificateInfo", "DeviceFileEvents", "DeviceImageLoadEvents", "DeviceInfo",
+        "DeviceLogonEvents", "DeviceNetworkEvents", "DeviceNetworkInfo", "DeviceProcessEvents", "DeviceRegistryEvents", "EmailAttachmentInfo", "EmailEvents", "EmailPostDeliveryEvents",
+        "EmailUrlInfo", "EntraIdSignInEvents", "IdentityDirectoryEvents", "IdentityInfo", "IdentityLogonEvents", "IdentityQueryEvents", "UrlClickEvents",
+    ];
 
     /// <summary>Columns of EmailEvents that a continuous detection cannot use.</summary>
     public static readonly string[] NotContinuousColumns = ["LatestDeliveryAction", "LatestDeliveryLocation"];
