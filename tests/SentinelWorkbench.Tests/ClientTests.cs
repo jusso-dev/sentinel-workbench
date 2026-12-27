@@ -188,6 +188,37 @@ public sealed class MigrationTests
         Assert.Equal(["Alert threshold", "Alerts without incidents", "Suppression", "Entity mapping"], titles);
     }
 
+    /// <param name="fields">Pairs of an identifier and a column.</param>
+    /// <param name="mapped">What the converted detection maps, or null when the entity is lost.</param>
+    [Theory]
+    [InlineData("Account", "FullName=User,Name=UserName,UPNSuffix=Domain", """{"accounts":[{"nameColumn":"UserName","upnSuffixColumn":"Domain"}]}""", "Defender has no place for Account FullName (User). The entity is still identified by Name (UserName) and UPNSuffix (Domain).")]
+    [InlineData("Account", "FullName=UserPrincipalName", """{"accounts":[{"upnColumn":"UserPrincipalName"}]}""", null)]
+    [InlineData("Account", "FullName=User", null, "The Account entity is left out, because Defender has no place for FullName (User). Map the user's name")]
+    [InlineData("Account", "FullName=User,UPNSuffix=Domain", null, "The Account entity is left out")]
+    [InlineData("Host", "FullName=DeviceName", """{"hosts":[{"nameColumn":"DeviceName"}]}""", null)]
+    [InlineData("Host", "FullName=DeviceName,HostName=Short", """{"hosts":[{"nameColumn":"Short"}]}""", null)]
+    [InlineData("FileHash", "Algorithm=Kind,Value=FileSHA256", """{"files":[{"sha256Column":"FileSHA256"}]}""", null)]
+    [InlineData("FileHash", "Algorithm=Kind,Value=MD5", null, "It takes SHA-1 and SHA-256 hashes")]
+    [InlineData("Process", "CommandLine=Cmd", null, "It identifies a process by the hash of its file.")]
+    public void Entity_only_needs_work_when_it_would_be_lost(string type, string fields, string? mapped, string? gap)
+    {
+        var rule = Make.Scheduled(query: "T | where x").With("entityMappings", new JsonArray(new JsonObject
+        {
+            ["entityType"] = type,
+            ["fieldMappings"] = new JsonArray([.. fields.Split(',').Select(f => (JsonNode)new JsonObject { ["identifier"] = f.Split('=')[0], ["columnName"] = f.Split('=')[1] })]),
+        }));
+
+        var result = Assess(rule);
+        Assert.Equal(mapped is null ? "needs changes" : "ready", result.Verdict);
+        var reported = result.Gaps.Where(g => g.Title.StartsWith("Entity", StringComparison.Ordinal)).ToList();
+        Assert.Equal(gap is null ? 0 : 1, reported.Count);
+        Assert.All(reported, g => Assert.Contains(gap!, g.Detail));
+
+        var document = Migration.Scaffold(new AlertRule(rule));
+        Assert.Equal(mapped, document.Body.Obj("detectionAction", "alertTemplate", "entityMappings") is { } entities ? entities.ToText() : null);
+        Assert.DoesNotContain(RuleValidator.Validate(document), f => f.IsError);
+    }
+
     [Theory]
     [InlineData("DeviceEvents", "PT1H", "P14D", "needs changes", "Defender gives it 4 hours, which cannot be changed for Defender XDR tables. This query counts or compares events over time, so its result would change. Every 24 hours it gets 30 days.")]
     [InlineData("DeviceEvents", "PT1H", "P1D", "needs changes", "Every 12 hours it gets 2 days.")]

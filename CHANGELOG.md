@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.1
+
+- `detections migrate` only asks for changes to an entity mapping when the user, device or file would be missing from the alert. Many rules map a full name next to the name and domain it is made of, and Defender still identifies those without it. The report said "needs changes" for all of them.
+- Three more mappings are converted: a full name that is a user principal name, a device's `DeviceName`, and SHA-1 and SHA-256 file hashes. When an entity is lost, the report says what to map instead.
+
 ## 0.8.0
 
 - New command `rules import <file or folder>`. It converts rules from Microsoft's [Azure-Sentinel](https://github.com/Azure/Azure-Sentinel) repository to files in yours, so that community rules can be reviewed and deployed like your own. It works offline, imported rules are off, and a rule that would not work is skipped with the reason.

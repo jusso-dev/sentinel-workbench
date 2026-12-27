@@ -129,8 +129,8 @@ public static class LibraryConverter
         }
 
         var dropped = (item.Raw.Arr("entity_mappings") ?? [])
-            .SelectMany(m => (m.Arr("field_mappings") ?? []).Select(f => (Type: m.Str("entity_type") ?? "", Identifier: f.Str("identifier") ?? "")))
-            .Where(p => !EntityTypes.Conversions.ContainsKey(p))
+            .SelectMany(m => (m.Arr("field_mappings") ?? []).Select(f => (Type: m.Str("entity_type") ?? "", Identifier: f.Str("identifier") ?? "", Column: f.Str("column_name"))))
+            .Where(p => EntityTypes.Convert(p.Type, p.Identifier, p.Column) is null)
             .Select(p => $"{p.Type} {p.Identifier}").Distinct().ToList();
         return (document, dropped);
     }

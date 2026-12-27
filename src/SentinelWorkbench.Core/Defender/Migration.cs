@@ -116,13 +116,7 @@ public static class Migration
 
         foreach (var mapping in properties.Arr("entityMappings") ?? [])
         {
-            foreach (var field in mapping.Arr("fieldMappings") ?? [])
-            {
-                if (!EntityTypes.Conversions.ContainsKey((mapping.Str("entityType") ?? "", field.Str("identifier") ?? "")))
-                {
-                    Add(GapLevel.Manual, "Entity mapping", $"{mapping.Str("entityType")}.{field.Str("identifier")} ({field.Str("columnName")}) has no direct Defender equivalent and is dropped.");
-                }
-            }
+            EntityGap(mapping, Add);
         }
 
         var tactics = properties.Strings("tactics");
@@ -295,27 +289,48 @@ public static class Migration
     private static List<string> Techniques(JsonObject properties) =>
         [.. properties.Strings("techniques").Concat(properties.Strings("subTechniques")).Distinct()];
 
+    /// <summary>
+    /// Says what a mapping loses. Many rules map a full name next to the name and domain it is made of, and then the entity is
+    /// still identified and nothing has to change. It only does when the entity itself would be missing from the alert.
+    /// </summary>
+    private static void EntityGap(JsonNode? mapping, Action<GapLevel, string, string> add)
+    {
+        var type = mapping.Str("entityType") ?? "";
+        var fields = (mapping.Arr("fieldMappings") ?? []).Select(f => (Identifier: f.Str("identifier") ?? "", Column: f.Str("columnName") ?? "")).ToList();
+        var dropped = fields.Where(f => EntityTypes.Convert(type, f.Identifier, f.Column) is null).ToList();
+        if (dropped.Count == 0)
+        {
+            return;
+        }
+
+        string List(IEnumerable<(string Identifier, string Column)> items) => string.Join(" and ", items.Select(f => $"{f.Identifier} ({f.Column})"));
+        if (Entities(mapping).Count > 0)
+        {
+            // The column a hash goes to already says which algorithm it is.
+            if (dropped.Where(f => f.Identifier != "Algorithm").ToList() is { Count: > 0 } extra)
+            {
+                add(GapLevel.Info, "Entity details", $"Defender has no place for {type} {List(extra)}. The entity is still identified by {List(fields.Except(dropped))}.");
+            }
+
+            return;
+        }
+
+        add(GapLevel.Manual, "Entity mapping", $"The {type} entity is left out, because Defender has no place for {List(dropped)}. {type switch
+        {
+            "Account" => "Map the user's name, principal name, SID or object ID instead.",
+            "Host" => "Map the host name without its domain, or DeviceId, instead.",
+            "FileHash" => "It takes SHA-1 and SHA-256 hashes, from a column with SHA1 or SHA256 in its name.",
+            "Process" => "It identifies a process by the hash of its file.",
+            _ => "",
+        }}".TrimEnd());
+    }
+
     private static JsonObject Entities(JsonObject properties)
     {
         var groups = new JsonObject();
         foreach (var mapping in properties.Arr("entityMappings") ?? [])
         {
-            var converted = new Dictionary<string, JsonObject>();
-            foreach (var field in mapping.Arr("fieldMappings") ?? [])
-            {
-                if (field.Str("columnName") is { } column
-                    && EntityTypes.Conversions.TryGetValue((mapping.Str("entityType") ?? "", field.Str("identifier") ?? ""), out var target))
-                {
-                    if (!converted.TryGetValue(target.Group, out var entry))
-                    {
-                        converted[target.Group] = entry = [];
-                    }
-
-                    entry[target.Column] = column;
-                }
-            }
-
-            foreach (var (group, entry) in converted)
+            foreach (var (group, entry) in Entities(mapping))
             {
                 if (groups[group] is not JsonArray list)
                 {
@@ -327,5 +342,27 @@ public static class Migration
         }
 
         return groups;
+    }
+
+    /// <summary>One Sentinel mapping as Defender has it. Empty when what is left would not identify anything.</summary>
+    private static Dictionary<string, JsonObject> Entities(JsonNode? mapping)
+    {
+        var converted = new Dictionary<string, JsonObject>();
+
+        // A full name comes last, so that it never takes the place of the exact one beside it.
+        foreach (var field in (mapping.Arr("fieldMappings") ?? []).OrderBy(f => f.Str("identifier") == "FullName"))
+        {
+            if (field.Str("columnName") is { } column && EntityTypes.Convert(mapping.Str("entityType"), field.Str("identifier"), column) is { } target)
+            {
+                if (!converted.TryGetValue(target.Group, out var entry))
+                {
+                    converted[target.Group] = entry = [];
+                }
+
+                entry[target.Column] ??= column;
+            }
+        }
+
+        return converted.Where(p => EntityTypes.Identifies(p.Value)).ToDictionary();
     }
 }

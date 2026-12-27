@@ -73,10 +73,10 @@ public static class EntityTypes
     };
 
     /// <summary>
-    /// Sentinel identifiers with a direct Defender equivalent. FullName is left out on purpose: it holds a combined
-    /// value such as DOMAIN\user, which no single Defender column accepts.
+    /// Sentinel identifiers with a direct Defender equivalent. FullName is left out on purpose: it often holds a combined
+    /// value such as DOMAIN\user, which no single Defender column accepts. See <see cref="Convert"/> for when it does not.
     /// </summary>
-    public static readonly IReadOnlyDictionary<(string Type, string Identifier), (string Group, string Column)> Conversions =
+    private static readonly IReadOnlyDictionary<(string Type, string Identifier), (string Group, string Column)> Conversions =
         new Dictionary<(string, string), (string, string)>
         {
             [("Account", "Name")] = ("accounts", "nameColumn"),
@@ -110,4 +110,31 @@ public static class EntityTypes
             [("MailCluster", "Query")] = ("mailClusters", "queryColumn"),
             [("MailCluster", "Source")] = ("mailClusters", "sourceColumn"),
         };
+
+    /// <summary>These narrow an entity down, but do not say which one it is.</summary>
+    private static readonly string[] NotEnough = ["upnSuffixColumn", "ntDomainColumn", "dnsDomainColumn", "scopeColumn", "sourceColumn"];
+
+    /// <summary>Where Defender keeps a Sentinel identifier, or null when it has no place for it.</summary>
+    /// <param name="column">The query column. Some names say what the value is, such as UserPrincipalName or SHA256.</param>
+    public static (string Group, string Column)? Convert(string? type, string? identifier, string? column)
+    {
+        if (Conversions.TryGetValue((type ?? "", identifier ?? ""), out var direct))
+        {
+            return direct;
+        }
+
+        bool Ends(string text) => column?.EndsWith(text, StringComparison.OrdinalIgnoreCase) == true;
+        bool Has(string text) => column?.Contains(text, StringComparison.OrdinalIgnoreCase) == true;
+        return (type, identifier) switch
+        {
+            ("Account", "FullName") when Ends("UserPrincipalName") || Ends("Upn") => ("accounts", "upnColumn"),
+            ("Host", "FullName") when "DeviceName".Equals(column, StringComparison.OrdinalIgnoreCase) => ("hosts", "nameColumn"),
+            ("FileHash", "Value") when Has("SHA256") => ("files", "sha256Column"),
+            ("FileHash", "Value") when Has("SHA1") => ("files", "sha1Column"),
+            _ => null,
+        };
+    }
+
+    /// <summary>True when a Defender mapping has something that tells one entity from another.</summary>
+    public static bool Identifies(JsonObject mapping) => mapping.Any(p => !NotEnough.Contains(p.Key));
 }
