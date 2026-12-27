@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.15.4
+
+- `detections migrate` now covers everything on [Microsoft's list of what stops a migration](https://learn.microsoft.com/azure/sentinel/transition-custom-detections-migration-blockers) that can be told from the rule. New are an NRT rule that uses a watchlist or another function, which cannot run continuously, an NRT rule that puts all results into one alert, and entities taken from a ready-made `Entities` column. Such rules were called ready.
+- `gitops validate` refuses the continuous frequency `PT0S` for a query with a watchlist or a saved function.
+- For a saved function, the advice is now to save it again in advanced hunting.
+
 ## 0.15.3
 
 - `detections migrate` finds rules that depend on Sentinel's copy of a Defender table. Some columns are different in Defender itself: `AdditionalFields` is text and has to be parsed first, ports in the identity tables are numbers, and a few columns have another name or are gone. Such a rule was called ready, and its query would fail or find nothing. The report names each column and what to use, from [Microsoft's list](https://learn.microsoft.com/azure/sentinel/transition-advanced-hunting-tables).

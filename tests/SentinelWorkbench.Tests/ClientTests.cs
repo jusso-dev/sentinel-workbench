@@ -364,6 +364,46 @@ public sealed class MigrationTests
         Assert.DoesNotContain(Assess(Make.Scheduled(query: "DeviceEvents | where TimeGenerated > ago(1h)")).Gaps, g => g.Title == "Table differences");
     }
 
+    [Theory]
+    [InlineData("SigninLogs | where User in (_GetWatchlist('vip') | project SearchKey)", "PT1H", "the query uses _GetWatchlist, and no watchlist")]
+    [InlineData("SigninLogs | where User in (MyPeople() | project Name)", "PT1H", "the query uses MyPeople, and no watchlist")]
+    [InlineData("SigninLogs | where _ResourceId has 'x'", "PT0S", null)]
+    [InlineData("let _clean = (s:string) { trim(' ', s) }; SigninLogs | extend A = _clean(User)", "PT0S", null)]
+    public void Continuous_rule_with_a_watchlist_runs_hourly(string query, string frequency, string? reason)
+    {
+        var rule = Make.Scheduled(query: query).With("eventGroupingSettings", new JsonObject { ["aggregationKind"] = "AlertPerResult" });
+        rule["kind"] = "NRT";
+        var document = Migration.Scaffold(new AlertRule(rule));
+        Assert.Equal(frequency, document.Body.Str("schedule", "frequency"));
+        Assert.Equal(reason is null ? "ready" : "needs changes", Assess(rule).Verdict);
+        if (reason is not null)
+        {
+            Assert.Contains(reason, Assert.Single(Assess(rule).Gaps, g => g.Title == "Not eligible for continuous detection").Detail);
+            document.Body["schedule"]!["frequency"] = "PT0S";
+            Assert.Contains(RuleValidator.Validate(document), f => f.IsError && f.Message.Contains(reason));
+        }
+    }
+
+    [Theory]
+    [InlineData("NRT", null, true)]
+    [InlineData("NRT", "SingleAlert", true)]
+    [InlineData("NRT", "AlertPerResult", false)]
+    [InlineData("Scheduled", "SingleAlert", false)]
+    public void Continuous_rule_that_makes_one_alert_needs_changes(string kind, string? grouping, bool reported)
+    {
+        var rule = Make.Scheduled().With("eventGroupingSettings", grouping is null ? null : new JsonObject { ["aggregationKind"] = grouping });
+        rule["kind"] = kind;
+        Assert.Equal(reported, Assess(rule).Gaps.Any(g => g is { Title: "One alert for all results", Level: GapLevel.Manual }));
+    }
+
+    [Fact]
+    public void Ready_made_entities_are_not_lost_in_silence()
+    {
+        var result = Assess(Make.Scheduled().With("sentinelEntitiesMappings", new JsonArray(new JsonObject { ["columnName"] = "Entities" })));
+        Assert.Equal("needs changes", result.Verdict);
+        Assert.Contains("from the column Entities,", Assert.Single(result.Gaps, g => g.Title == "Ready-made entities").Detail);
+    }
+
     [Fact]
     public void Kinds_without_a_query_are_not_eligible()
     {

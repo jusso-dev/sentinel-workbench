@@ -410,7 +410,7 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001", (await Run("rules", "get", "AUTO DISABLED Rare process on domain controllers")).Out);
         Assert.Contains("kind: NRT", (await Run("rules", "get", "Break glass account used")).Out);
         Assert.Contains("1 rules exported.", (await Run("rules", "export", "--id", "Break glass account used")).Out);
-        Assert.Contains("(NRT): ready", (await Run("detections", "migrate", "--rule", "Break glass account used")).Out);
+        Assert.Contains("(NRT): needs changes", (await Run("detections", "migrate", "--rule", "Break glass account used")).Out);
         Assert.Contains("id: lsass-memory-read", (await Run("detections", "get", "LSASS memory read by unsigned process")).Out);
         Assert.Contains("Deleted.", (await Run("detections", "delete", "LSASS memory read by unsigned process", "--yes")).Out);
         Assert.False(_tenant.Detections.ContainsKey("lsass-memory-read"));

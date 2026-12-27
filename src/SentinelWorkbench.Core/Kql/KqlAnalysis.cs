@@ -21,6 +21,9 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
     /// </summary>
     public IReadOnlyList<string> SavedFunctions { get; private init; } = [];
 
+    /// <summary>Functions that come with Sentinel, such as _GetWatchlist and the parser _Im_Dns. They start with an underscore, as some columns do.</summary>
+    public IReadOnlyList<string> BuiltInFunctions { get; private init; } = [];
+
     /// <summary>Says that the query reads a table which Microsoft has replaced, or null. Also one of the <see cref="Issues"/>.</summary>
     public KqlIssue? Replaced { get; private init; }
 
@@ -67,6 +70,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             EveryTable = FindEveryTable(tokens),
             Replaced = replaced,
             SavedFunctions = FindSavedFunctions(tokens),
+            BuiltInFunctions = [.. Enumerable.Range(0, tokens.Count).Where(i => IsBuiltInFunction(tokens, i)).Select(i => tokens[i].Text).Distinct()],
         };
     }
 
@@ -86,6 +90,11 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
 
         return null;
     }
+
+    private static bool IsBuiltInFunction(List<KqlToken> tokens, int i) =>
+        tokens[i].Kind == KqlTokenKind.Word && tokens[i].Text.StartsWith('_') && !(i > 0 && tokens[i - 1].Is("let"))
+        && (tokens[i].Text.StartsWith("_Im_", StringComparison.Ordinal) || tokens[i].Text.StartsWith("_ASim_", StringComparison.Ordinal)
+            || (i + 1 < tokens.Count && tokens[i + 1].Is("(") && !tokens.Where((t, j) => j > 0 && tokens[j - 1].Is("let") && t.Text == tokens[i].Text).Any()));
 
     private static List<string> FindSavedFunctions(List<KqlToken> tokens)
     {

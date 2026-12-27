@@ -29,8 +29,9 @@ public sealed record MigrationAssessment(string RuleId, string DisplayName, stri
 }
 
 /// <summary>
-/// Compares a Sentinel analytics rule with what custom detections support. The gaps come from Microsoft's own
-/// comparison page: https://learn.microsoft.com/azure/sentinel/compare-analytics-rules-custom-detections
+/// Compares a Sentinel analytics rule with what custom detections support. The gaps come from Microsoft's own pages:
+/// https://learn.microsoft.com/azure/sentinel/compare-analytics-rules-custom-detections and
+/// https://learn.microsoft.com/azure/sentinel/transition-custom-detections-migration-blockers
 /// </summary>
 public static class Migration
 {
@@ -92,6 +93,10 @@ public static class Migration
         {
             Add(GapLevel.Manual, "Not eligible for continuous detection", $"The converted rule runs hourly because {string.Join(" Also, ", blockers)}");
         }
+        else if (properties.Str("eventGroupingSettings", "aggregationKind") != "AlertPerResult")
+        {
+            Add(GapLevel.Manual, "One alert for all results", "This rule puts everything a run finds into one alert. A continuous detection cannot, so expect an alert for each different event. If they have to stay together, run it on a schedule and summarize in the query.");
+        }
 
         if (properties.Bool("incidentConfiguration", "createIncident") == false)
         {
@@ -116,7 +121,7 @@ public static class Migration
         if (analysis.SavedFunctions is { Count: > 0 } functions)
         {
             // From https://learn.microsoft.com/defender-xdr/advanced-hunting-microsoft-defender#known-issues.
-            Add(GapLevel.Manual, "Saved functions", $"The query uses {string.Join(", ", functions)}, saved in the Sentinel workspace. Custom detections do not support such functions. Put the function's own query in its place, or, for an ASIM parser, use the one that comes with Sentinel, such as _Im_Authentication.");
+            Add(GapLevel.Manual, "Saved functions", $"The query uses {string.Join(", ", functions)}, saved in the Sentinel workspace. Custom detections cannot use functions from there. Save each one again as a shared function in advanced hunting, where a function cannot call another, or put its query in this one. For an ASIM parser, use the one that comes with Sentinel, such as _Im_Authentication.");
         }
 
         var overrides = properties.Obj("alertDetailsOverride");
@@ -128,6 +133,11 @@ public static class Migration
         foreach (var mapping in properties.Arr("entityMappings") ?? [])
         {
             EntityGap(mapping, Add);
+        }
+
+        if (properties.Arr("sentinelEntitiesMappings") is { Count: > 0 } prebuilt)
+        {
+            Add(GapLevel.Manual, "Ready-made entities", $"The rule takes entities from the column {string.Join(", ", prebuilt.Select(p => p.Str("columnName")))}, as another alert lists them. Custom detections do not support that, so they are left out. Map each entity to a column of its own.");
         }
 
         var tactics = properties.Strings("tactics");

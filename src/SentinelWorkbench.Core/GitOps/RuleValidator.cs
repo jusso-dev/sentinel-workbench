@@ -759,6 +759,12 @@ public static partial class RuleValidator
             reasons.Add($"the query reads more than one table ({string.Join(", ", tables)}).");
         }
 
+        // https://learn.microsoft.com/azure/sentinel/transition-custom-detections-migration-blockers#nrt-rule-uses-a-watchlist.
+        if (analysis.BuiltInFunctions.Concat(analysis.SavedFunctions).ToList() is { Count: > 0 } functions)
+        {
+            reasons.Add($"the query uses {string.Join(", ", functions)}, and no watchlist or other saved function can be used at this frequency.");
+        }
+
         if (analysis.Words.Contains("EmailEvents") && analysis.Words.Overlaps(KqlTables.NotContinuousColumns))
         {
             reasons.Add($"the query uses {string.Join(" or ", KqlTables.NotContinuousColumns)}, which EmailEvents does not have at this frequency.");
