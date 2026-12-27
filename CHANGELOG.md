@@ -4,6 +4,7 @@ Each release on GitHub uses the matching section below as its notes.
 
 ## 0.10.0
 
+- The Incidents page says when there are new incidents, and so does the name of its tab. Before, the list stayed as it was until you pressed Refresh. The page looks once a minute while you can see it, and when you come back to it. New incidents are only added to the list when you ask for them, so it does not move while you work in it.
 - The Incidents page starts with all open incidents: active, in progress, and awaiting action. Before, it only showed the active ones. An incident that a colleague had marked as in progress was not in the list, nor was one where Microsoft's Defender Experts were waiting for an answer from you. You can still choose a single status.
 - `incidents list --status open` does the same on the command line.
 - When Git does not answer within 30 seconds, `gitops plan` and `apply` and the Drift page say so. Before, they went on without it, and reported your own changes in Git as changes that someone had made in the portal.

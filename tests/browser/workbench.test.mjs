@@ -148,6 +148,41 @@ test("the list starts with every incident that is still open", async t => {
   assert.equal(await page.value("Status"), "open");
 });
 
+test("the list says when there are new incidents, and waits to be asked", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/incidents?since=any");
+  // The mock tenant makes no incidents, so the answers get two more: a new one, and an old one that only now fits the search.
+  await page.run(() => {
+    const real = window.fetch;
+    window.asked = 0;
+    window.fetch = async (address, options) => {
+      const answer = await real(address, options);
+      if (!address.startsWith("/api/incidents?")) return answer;
+      window.asked++;
+      const body = await answer.json();
+      const extra = (id, createdDateTime) => ({ id, displayName: `Extra ${id}`, status: "active", severity: "high", createdDateTime });
+      body.incidents = [extra("9001", new Date().toISOString()), ...body.incidents, extra("1", "2020-01-01T00:00:00Z")];
+      return new Response(JSON.stringify(body));
+    };
+  });
+  const comeBack = () => page.run(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  const rows = () => page.run(() => document.querySelectorAll("tbody tr").length);
+  await comeBack();
+  await page.wait("the message", () => document.querySelector("main [role=status]")?.textContent.startsWith("There is 1 new incident."));
+  assert.deepEqual([await rows(), await page.run(() => document.title)], [3, "(1) Incidents - Sentinel Workbench"]);
+
+  await page.click("Show it");
+  await page.wait("the new incident", () => document.querySelector("tbody a")?.textContent === "Extra 9001");
+  assert.deepEqual([await rows(), await page.text("main [role=status]"), await page.run(() => document.title)], [5, "", "Incidents - Sentinel Workbench"]);
+
+  // Another page does not go on asking.
+  await page.go(INCIDENT);
+  const asked = await page.run(() => window.asked);
+  await comeBack();
+  await page.go("#/kql");
+  assert.equal(await page.run(() => window.asked), asked);
+});
+
 test("a list of incidents says where it ends", async t => {
   const { page } = await workbench(t);
   const rows = () => page.run(() => document.querySelectorAll("tbody tr").length);

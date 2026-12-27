@@ -430,7 +430,9 @@ const determinations = {
 };
 
 async function incidentsView() {
+  const page = visit;
   const filters = readFilters(incidentDefaults);
+  const arrived = h("div", { role: "status" });
   const body = h("div");
   const count = h("span", { class: "count" });
   const refresh = h("button", { type: "button", onclick: () => load() }, "Refresh");
@@ -448,9 +450,11 @@ async function incidentsView() {
       field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
       field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "me" }, "Assigned to me"), h("option", { value: "none" }, "Unassigned")),
       field("Created", since)),
-    body);
+    arrived, body);
 
   let turn = 0;
+  // What the list shows: its search, its incidents, and when the newest of them was created.
+  let shown = null;
   async function load(more) {
     const mine = ++turn;
     const limit = Math.min(INCIDENT_MOST, Math.max(INCIDENT_STEP, Math.ceil(Number(filters.limit) / INCIDENT_STEP) * INCIDENT_STEP || 0));
@@ -461,6 +465,9 @@ async function incidentsView() {
     try {
       const { incidents, warning } = await api("/incidents?" + query);
       if (mine !== turn) return;
+      shown = { query, ids: new Set(incidents.map(i => i.id)), newest: Math.max(0, ...incidents.map(i => Date.parse(i.createdDateTime))) };
+      render(arrived);
+      if (page === visit) title("Incidents");
       const full = incidents.length === limit;
       count.textContent = full ? `First ${limit}` : `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
       const next = h("button", { type: "button", class: "show-more", onclick: () => { filters.limit = String(limit + INCIDENT_STEP); next.disabled = true; load(true); } }, `Show ${INCIDENT_STEP} more`);
@@ -486,6 +493,24 @@ async function incidentsView() {
     } catch (error) { if (mine === turn) render(body, problem(error)); }
     finally { if (mine === turn) body.removeAttribute("aria-busy"); }
   }
+
+  // A queue stays open all day. New incidents are counted, and only added when asked for, so the list does not move under the
+  // pointer. Nothing is asked for while the tab is in the background, and it looks again when it comes back.
+  async function look() {
+    if (page !== visit) { clearInterval(timer); document.removeEventListener("visibilitychange", look); return; }
+    if (document.hidden || !shown) return;
+    const before = shown;
+    const { incidents } = await api("/incidents?" + before.query).catch(() => ({ incidents: [] }));
+    if (page !== visit || shown !== before) return;
+    // An older one can also turn up, when another left the list. That is not news.
+    const count = incidents.filter(i => !before.ids.has(i.id) && Date.parse(i.createdDateTime) > before.newest).length;
+    if (!count) return;
+    title(`(${count}) Incidents`);
+    render(arrived, h("div", { class: "note row" }, h("strong", { class: "grow" }, count === 1 ? "There is 1 new incident." : `There are ${count} new incidents.`),
+      h("button", { type: "button", onclick: () => load() }, count === 1 ? "Show it" : "Show them")));
+  }
+  const timer = setInterval(look, 60_000);
+  document.addEventListener("visibilitychange", look);
 
   await load();
 }
