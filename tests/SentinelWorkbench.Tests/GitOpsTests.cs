@@ -725,7 +725,7 @@ public sealed class PlannerTests
 
         Assert.Equal(ChangeKind.AutoDisabled, item.Change);
         Assert.Equal(["enabled"], item.Fields.Select(f => f.Path));
-        Assert.Contains("query has not changed", item.Note);
+        Assert.Contains("neither its query nor its schedule has changed", item.Note);
 
         // If Git has accepted that the rule is off, there is nothing to report.
         var off = Make.Live(Make.Scheduled(enabled: false)).Document;
@@ -944,7 +944,7 @@ public sealed class ApplierTests
     }
 
     [Fact]
-    public async Task Auto_disabled_rules_come_back_only_with_a_new_query_or_the_flag()
+    public async Task Auto_disabled_rules_come_back_only_with_a_repair_or_the_flag()
     {
         var broken = Make.Scheduled(name: "AUTO DISABLED Test rule", enabled: false);
         Assert.Equal(ApplyOutcome.Skipped, Assert.Single((await Apply([Sentinel], [broken], new())).Results).Outcome);
@@ -953,6 +953,16 @@ public sealed class ApplierTests
         var (results, http) = await Apply([Make.Live(Make.Scheduled(query: "SigninLogs | project IPAddress")).Document], [broken], new());
         Assert.Equal(ApplyOutcome.Updated, Assert.Single(results).Outcome);
         Assert.Equal("Test rule", http.Requests[0].Json.Str("properties", "displayName"));
+
+        // A rule that used too much is repaired by reading less or running less often, and not by a new name.
+        foreach (var (setting, value, outcome) in new[] { ("queryPeriod", "PT2H", ApplyOutcome.Updated), ("queryFrequency", "PT30M", ApplyOutcome.Updated), ("severity", "Low", ApplyOutcome.Skipped) })
+        {
+            Assert.Equal(outcome, Assert.Single((await Apply([Make.Live(Make.Scheduled().With(setting, value)).Document], [broken], new())).Results).Outcome);
+        }
+
+        var detection = Make.Detection();
+        detection["schedule"]!["frequency"] = "PT24H";
+        Assert.Equal(ApplyOutcome.Updated, Assert.Single((await Apply([Make.Live(detection).Document], [Make.Detection(status: "autoDisabled")], new(), _ => Make.Json(Make.Detection(status: "autoDisabled").ToText()))).Results).Outcome);
     }
 
     [Fact]

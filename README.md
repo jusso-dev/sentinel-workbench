@@ -330,7 +330,7 @@ sentinel-workbench gitops apply      # deploy, after asking you to confirm
 | added | In Git, not in the tenant | Creates it |
 | modified | Changed in Git | Updates it |
 | drifted | Changed in the tenant, outside Git | Overwrites it with the Git version |
-| AUTO DISABLED | Turned off by Microsoft after repeated failures | Updates it if the query in Git has changed. Otherwise skips it |
+| AUTO DISABLED | Turned off by Microsoft after repeated failures | Updates it if the query or the schedule in Git has changed, and the query works. Otherwise skips it |
 | deleted | Removed from Git | Keeps it, unless you add `--prune` |
 | unmanaged | In the tenant, never in Git | Keeps it, unless you add `--prune` |
 
@@ -342,7 +342,8 @@ Safety checks in `apply`:
 - `--prune` is off by default. It stops if more than 10 rules would be deleted (`--max-prune`), or if Git has no rules for that source. It never deletes Fusion, ML or Threat Intelligence rules.
 - If someone changes a rule while `apply` is running, that rule is reported as failed and their change is kept. Azure checks this for Sentinel. For Defender, which has no such check, the tool reads the detection again just before writing it.
 - If either API cannot be read, the plan fails. It never treats a permission error as an empty tenant. NRT, ML and Threat Intelligence rules are read separately, so if only they cannot be read, the plan fails when Git has any of them and shows a warning when it does not.
-- `--reenable-auto-disabled` turns failing rules back on. Fix the cause first.
+- A rule that Microsoft turned off is only turned back on when its query works. Log Analytics or Defender is asked first. For an identity that may not run queries, this check is left out.
+- `--reenable-auto-disabled` turns such rules back on even if nothing in Git has changed. Fix the cause first.
 
 ### GitHub Actions
 

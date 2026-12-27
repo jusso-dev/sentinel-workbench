@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.10
+
+- `gitops apply` now accepts a new `queryPeriod` or frequency as the repair of a rule that Microsoft turned off. Using too much is one of the reasons for turning a rule off, and reading less or running less often is how to fix that. Before, only a new query counted. The change was merged, and the rule was skipped with "the query has not changed".
+- `gitops apply`, `rules apply` and `detections update` now ask Log Analytics or Defender whether the query works before they turn such a rule back on, as `rules enable` and the web page do. If it does not, the rule is reported as failed and stays as it is. Before, it was turned on, failed again on every run, and was turned off once more. `gitops apply --dry-run` checks this too.
+
 ## 0.8.9
 
 - `gitops validate`, `kql validate` and the web page now deal with characters that come along when a query is copied from a web page, a chat or a document:

@@ -190,7 +190,7 @@ internal static class GitOpsCommands
         var dryRun = new Option<bool>("--dry-run") { Description = "Show what would happen without changing anything." };
         var prune = new Option<bool>("--prune") { Description = "Delete rules that are in the tenant but not in Git. Off by default." };
         var maxPrune = new Option<int>("--max-prune") { Description = "Stop if --prune would delete more rules than this.", DefaultValueFactory = _ => 10 };
-        var reenable = new Option<bool>("--reenable-auto-disabled") { Description = "Turn AUTO DISABLED rules back on even if their query has not changed." };
+        var reenable = new Option<bool>("--reenable-auto-disabled") { Description = "Turn AUTO DISABLED rules back on even if their query and schedule have not changed." };
         var yes = CommandContext.Yes();
         var command = new Command("apply", "Make the tenant match Git.") { source, baseRef, dryRun, prune, maxPrune, reenable, yes };
         context.Handle(command, async (parse, cancellationToken) =>
@@ -235,7 +235,7 @@ internal static class GitOpsCommands
     {
         var output = context.Host.Out;
         output.WriteLine(options.DryRun ? "\nDry run, nothing was changed:" : "\nApplying:");
-        var results = await new Applier(workbench.Sentinel, workbench.Defender).RunAsync(plan, options, result =>
+        var results = await new Applier(workbench.Sentinel, workbench.Defender, (rule, token) => LiveCheck.RequireWorkingAsync(workbench, rule, token)).RunAsync(plan, options, result =>
             output.WriteLine($"  {result.Outcome.ToString().ToLowerInvariant(),-8} {result.Item.Source.Key(),-9} {Text.Printable(result.Item.DisplayName)}{(result.Detail is null ? "" : ": " + Text.Printable(result.Detail))}"), cancellationToken);
         output.WriteLine(string.Join(", ", Enum.GetValues<ApplyOutcome>().Select(o => $"{results.Count(r => r.Outcome == o)} {o.ToString().ToLowerInvariant()}")) + ".");
         return results.Any(r => r.Outcome == ApplyOutcome.Failed) ? 1 : 0;

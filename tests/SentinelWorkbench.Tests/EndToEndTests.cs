@@ -149,6 +149,33 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Apply_only_turns_a_failed_rule_back_on_when_its_query_works()
+    {
+        const string Id = "0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001";
+        const string File = "detections/sentinel/rare-process-on-domain-controllers";
+        _tenant.AlertRules[Id]["properties"]!["query"] = "NoSuchTable | take 1";
+        await Run("rules", "export", "--id", Id, "--dir", "detections/sentinel");
+        _repo.Write(File + ".yaml", _repo.Read(File + ".yaml").Replace("enabled: false", "enabled: true"));
+        bool? Enabled() => _tenant.AlertRules[Id].Bool("properties", "enabled");
+
+        var unchanged = await Run("gitops", "apply", "--source", "sentinel", "--yes");
+        Assert.Contains("skipped  sentinel  Rare process on domain controllers: Microsoft turned this rule off, and neither its query nor its schedule has changed.", unchanged.Out);
+
+        // The flag and another query are both a reason to turn it on, but not while Sentinel cannot run it.
+        _repo.Write(File + ".kql", "NoSuchTable | take 2\n");
+        foreach (var options in new string[][] { ["--yes"], ["--yes", "--reenable-auto-disabled"], ["--dry-run"] })
+        {
+            var refused = await Run(["gitops", "apply", "--source", "sentinel", .. options]);
+            Assert.Equal((1, false), (refused.ExitCode, Enabled()));
+            Assert.Contains("failed   sentinel  Rare process on domain controllers: 'Rare process on domain controllers' was not turned on. Sentinel turned it off because it kept failing, and its query still does not work.", refused.Out);
+        }
+
+        _repo.Write(File + ".kql", "SigninLogs | take 2\n");
+        Assert.Equal((0, true), ((await Run("gitops", "apply", "--source", "sentinel", "--yes")).ExitCode, Enabled()));
+        Assert.Equal("Rare process on domain controllers", (string)_tenant.AlertRules[Id]["properties"]!["displayName"]!);
+    }
+
+    [Fact]
     public async Task Detection_is_scaffolded_from_a_sentinel_rule_and_created()
     {
         Assert.Contains("not eligible", (await Run("detections", "migrate")).Out);

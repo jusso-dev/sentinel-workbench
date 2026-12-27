@@ -41,6 +41,13 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
     public IReadOnlyList<string> AutomatedActions { get; init; } = [];
 
     public bool QueryChanged => Fields.Any(f => f.Path is "query" or "queryCondition.queryText");
+
+    /// <summary>
+    /// True when the change can be the repair of a rule that Microsoft turned off. Apart from a broken query, one that uses too
+    /// much is a reason, and then it helps to read less or to run less often:
+    /// https://learn.microsoft.com/azure/sentinel/troubleshoot-analytics-rules.
+    /// </summary>
+    public bool CanBeRepair => QueryChanged || Fields.Any(f => f.Path is "queryPeriod" or "queryFrequency" or "schedule.frequency");
 }
 
 public sealed record Plan(IReadOnlyList<PlanItem> Items, IReadOnlyList<string> Warnings)
@@ -156,9 +163,9 @@ public static class Planner
             var item = Item(ChangeKind.AutoDisabled, desired, live) with { Fields = fields, AutomatedActions = actions };
             return item with
             {
-                Note = item.QueryChanged
-                    ? "Microsoft turned this rule off. The query in Git is different, so apply will update it" + (desired.IsEnabled ? " and turn it back on." : ". It stays off, as in Git.")
-                    : "Microsoft turned this rule off and the query has not changed. Fix the cause first. Apply skips it unless --reenable-auto-disabled is used.",
+                Note = item.CanBeRepair
+                    ? $"Microsoft turned this rule off. The {(item.QueryChanged ? "query" : "schedule")} in Git is different, so apply will update it" + (desired.IsEnabled ? " and turn it back on." : ". It stays off, as in Git.")
+                    : "Microsoft turned this rule off, and neither its query nor its schedule has changed. Fix the cause first. Apply skips it unless --reenable-auto-disabled is used.",
             };
         }
 

@@ -42,7 +42,7 @@ internal static class LiveCheck
     {
         if (enabled && await workbench.Sentinel.GetAsync(id, cancellationToken) is { IsAutoDisabled: true } rule)
         {
-            await RequireWorkingAsync(workbench, RuleDocument.From(rule), "Sentinel", cancellationToken);
+            await RequireWorkingAsync(workbench, RuleDocument.From(rule), cancellationToken);
         }
 
         return await workbench.Sentinel.SetEnabledAsync(id, enabled, cancellationToken);
@@ -52,18 +52,18 @@ internal static class LiveCheck
     {
         if (enabled && await workbench.Defender.GetAsync(id, cancellationToken) is { IsAutoDisabled: true } rule)
         {
-            await RequireWorkingAsync(workbench, RuleDocument.From(rule), "Defender", cancellationToken);
+            await RequireWorkingAsync(workbench, RuleDocument.From(rule), cancellationToken);
         }
 
         return await workbench.Defender.SetEnabledAsync(id, enabled, cancellationToken);
     }
 
     /// <summary>A rule that was turned off for failing would only fail again, while its status says that it is detecting.</summary>
-    private static async Task RequireWorkingAsync(Workbench workbench, RuleDocument rule, string owner, CancellationToken cancellationToken)
+    public static async Task RequireWorkingAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
     {
         if (await ProblemsAsync(workbench, WithoutAlertText(rule), cancellationToken) is { Count: > 0 } problems)
         {
-            throw new WorkbenchException($"'{Text.Printable(rule.DisplayName)}' was not turned on. {owner} turned it off because it kept failing, and its query still does not work. {string.Join(' ', problems)}",
+            throw new WorkbenchException($"'{Text.Printable(rule.DisplayName)}' was not turned on. {(rule.Source == RuleSource.Sentinel ? "Sentinel" : "Defender")} turned it off because it kept failing, and its query still does not work. {string.Join(' ', problems)}",
                 fix: "Correct the query first, on the rule's page or in its file.");
         }
     }

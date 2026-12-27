@@ -191,11 +191,23 @@ public sealed class MockServer : IAsyncDisposable
             return result;
         });
         _app.MapDelete("/v1.0/security/rules/detectionRules/{id}", (string id) => Detections.Remove(id) ? Results.NoContent() : Error(404, "NotFound", "Rule not found."));
-        _app.MapPost("/v1.0/security/runHuntingQuery", () => Allowed("ThreatHunting") ?? Json(new JsonObject
+        _app.MapPost("/v1.0/security/runHuntingQuery", async (HttpRequest request) =>
         {
-            ["schema"] = new JsonArray(Column("Timestamp", "DateTime"), Column("DeviceName", "String"), Column("FileName", "String")),
-            ["results"] = new JsonArray(new JsonObject { ["timestamp"] = "2026-12-26T01:15:00Z", ["deviceName"] = "ws-042", ["fileName"] = "powershell.exe" }),
-        }));
+            if (Allowed("ThreatHunting") is { } refused)
+            {
+                return refused;
+            }
+
+            // A query that ends in "project" says itself which columns it returns. Otherwise it is what the rules here use.
+            var query = (string)(await JsonNode.ParseAsync(request.Body))!["Query"]!;
+            var projected = query.Split('|').Select(p => p.Trim()).LastOrDefault(p => p.StartsWith("project ", StringComparison.Ordinal));
+            var columns = projected?["project ".Length..].Split(',').Select(c => c.Split('=')[0].Trim()) ?? ["Timestamp", "ReportId", "DeviceId", "DeviceName", "FileName", "AccountObjectId"];
+            return Json(new JsonObject
+            {
+                ["schema"] = new JsonArray([.. columns.Select(c => (JsonNode)Column(c, c == "Timestamp" ? "DateTime" : "String"))]),
+                ["results"] = new JsonArray(new JsonObject { ["timestamp"] = "2026-12-26T01:15:00Z", ["deviceName"] = "ws-042", ["fileName"] = "powershell.exe" }),
+            });
+        });
 
         _app.MapGet("/jusso-dev/sentinel-detections-au/tar.gz/{**reference}", (string reference) =>
             reference is "main" or "v1.0.0" ? Results.Bytes(LibraryArchive.Pack(Library), "application/x-gzip") : Results.Text("404: Not Found", statusCode: 404));
