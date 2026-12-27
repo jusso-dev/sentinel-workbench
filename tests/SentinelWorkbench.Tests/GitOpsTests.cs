@@ -150,6 +150,37 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void Many_files_are_read_together_and_none_is_mixed_up()
+    {
+        using var repo = new TempRepo();
+        for (var i = 0; i < 300; i++)
+        {
+            repo.WriteRule(Make.Scheduled($"rule-{i}", $"Rule {i}", query: $"Table{i} | take 1"), $"folder-{i % 7}/rule-{i}");
+            repo.Write($"detections/sentinel/folder-{i % 7}/rule-{i}.yaml", repo.Read($"detections/sentinel/folder-{i % 7}/rule-{i}.yaml").Replace($"folder-{i % 7}/", ""));
+        }
+
+        var set = RuleRepository.Load(repo.Config);
+        Assert.Empty(set.Findings);
+        Assert.Equal(300, set.Rules.Count);
+        Assert.All(set.Rules, r => Assert.Equal((r.Id.Replace("rule-", "Table") + " | take 1", $"/{r.Id}.yaml"), (r.Query, r.File![r.File!.LastIndexOf('/')..])));
+    }
+
+    [Fact]
+    public void File_that_cannot_be_read_gives_its_own_error()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "one");
+        var file = Path.Combine(repo.Root, "detections/sentinel/one.kql");
+        File.SetUnixFileMode(file, UnixFileMode.None);
+        Assert.Contains("one.kql", Assert.Throws<UnauthorizedAccessException>(() => RuleRepository.Load(repo.Config)).Message);
+    }
+
+    [Fact]
     public void Yaml_errors_give_the_line_once()
     {
         using var repo = new TempRepo();

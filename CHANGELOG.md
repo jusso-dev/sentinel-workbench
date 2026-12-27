@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.7.5
+
+- Commands that read your detection folder, and the Drift and Library pages, are much faster on a computer with security software that scans each file as it is opened. Files are now read 16 at a time instead of one by one.
+
 ## 0.7.4
 
 - `gitops validate`, `kql validate` and the web page now find more mistakes in a query without asking Microsoft: `=` where `==` is meant, a condition or list that ends too soon, `count` without brackets, `in` without brackets, and a missing `;` after `let`. Such a query used to pass review and then fail to deploy.

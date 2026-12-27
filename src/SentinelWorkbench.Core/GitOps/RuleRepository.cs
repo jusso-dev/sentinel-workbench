@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -20,6 +21,7 @@ public sealed record RuleSet(IReadOnlyList<RuleDocument> Rules, IReadOnlyList<Fi
 public static partial class RuleRepository
 {
     private const long MaxFileBytes = 1024 * 1024;
+    private const int FilesAtOnce = 16;
 
     public static Dictionary<string, string> ReadFiles(WorkbenchConfig config, List<Finding> findings)
     {
@@ -32,21 +34,33 @@ public static partial class RuleRepository
                 continue;
             }
 
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }))
-            {
-                if (!IsRuleFile(file.Name))
-                {
-                    continue;
-                }
+            var found = new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Where(f => IsRuleFile(f.Name)).ToList();
+            var read = new (string? Text, string? Refused, ExceptionDispatchInfo? Error)[found.Count];
 
-                var path = Path.GetRelativePath(config.RootDirectory, file.FullName).Replace('\\', '/');
-                if (Refusal(file, folder) is { } reason)
+            // Security software scans each file as it is opened, which can take longer than all the other work together.
+            Parallel.For(0, found.Count, new ParallelOptions { MaxDegreeOfParallelism = FilesAtOnce }, i =>
+            {
+                try
                 {
-                    findings.Add(new(true, path, 1, reason));
+                    read[i] = Refusal(found[i], folder) is { } reason ? (null, reason, null) : (File.ReadAllText(found[i].FullName), null, null);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    read[i].Error = ExceptionDispatchInfo.Capture(ex);
+                }
+            });
+
+            for (var i = 0; i < found.Count; i++)
+            {
+                read[i].Error?.Throw();
+                var path = Path.GetRelativePath(config.RootDirectory, found[i].FullName).Replace('\\', '/');
+                if (read[i].Text is { } text)
+                {
+                    files[path] = text;
                 }
                 else
                 {
-                    files[path] = File.ReadAllText(file.FullName);
+                    findings.Add(new(true, path, 1, read[i].Refused!));
                 }
             }
         }
