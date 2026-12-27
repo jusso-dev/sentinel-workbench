@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.7.2
+
+- Before saving a query on a rule's page, the tool now asks Log Analytics or Defender to compile it, without fetching any rows. A query on a table or column that does not exist is not saved. Before, it was, and the rule then failed on every run until Sentinel turned it off. If you are not allowed to run queries, the edit is saved without this check.
+
 ## 0.7.1
 
 - Saving a query on a rule's page now checks it against the whole rule. A query that no longer returns a column which an entity, a custom detail, the alert's title or a response action needs is not saved, and the page says which. Before, only the query itself was checked, so an edit could leave a live rule with alerts that name no user or device.

@@ -94,13 +94,13 @@ internal static class WebApi
             Json(Row(await workbench.Defender.SetEnabledAsync(id, body.Enabled, cancellationToken))));
         api.MapPut("/rules/sentinel/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
         {
-            Check(RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)), body.Query);
+            await CheckAsync(workbench, RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
             return Json(Row(await workbench.Sentinel.SetQueryAsync(id, body.Query, body.Etag, cancellationToken)));
         });
         api.MapPut("/rules/defender/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
         {
             var original = body.Original ?? throw new WorkbenchException("The request did not say which query was edited.");
-            Check(RuleDocument.From(await workbench.Defender.GetAsync(id, cancellationToken)), body.Query);
+            await CheckAsync(workbench, RuleDocument.From(await workbench.Defender.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
             return Json(Row(await workbench.Defender.SetQueryAsync(id, body.Query, original, cancellationToken)));
         });
 
@@ -339,7 +339,7 @@ internal static class WebApi
     /// Stops a query from being saved to a live rule when it is broken, or when it breaks the rule around it, such as an entity
     /// that is mapped to a column the query no longer returns. What was already wrong with the rule does not stand in the way.
     /// </summary>
-    private static void Check(RuleDocument rule, string query)
+    private static async Task CheckAsync(Workbench workbench, RuleDocument rule, string query, CancellationToken cancellationToken)
     {
         if (KqlAnalysis.Run(query).Issues.FirstOrDefault(i => i.IsError) is { } issue)
         {
@@ -347,10 +347,43 @@ internal static class WebApi
         }
 
         static IEnumerable<string> Errors(RuleDocument document) => RuleValidator.Validate(document).Where(f => f.IsError).Select(f => f.Message);
-        if (Errors(rule.WithQuery(query)).Except(Errors(rule)).ToList() is { Count: > 0 } broken)
+        var updated = rule.WithQuery(query);
+        var broken = Errors(updated).Except(Errors(rule)).ToList();
+        if (broken.Count == 0 && await CompileAsync(workbench, updated, cancellationToken) is { Count: > 0 } refused)
+        {
+            broken = [.. refused.Except(await CompileAsync(workbench, rule, cancellationToken))];
+        }
+
+        if (broken.Count > 0)
         {
             throw new WorkbenchException($"The query was not saved, because the rule would no longer work. {string.Join(' ', broken)}");
         }
+    }
+
+    /// <summary>
+    /// Asks the service itself, which knows its tables and what they return. Nothing is found when it cannot be asked, such as
+    /// for someone who may change rules but not run queries, because that says nothing about the query.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> CompileAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
+    {
+        if (rule.Query is not { } query)
+        {
+            return [];
+        }
+
+        var findings = new List<Finding>();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            await KqlCommands.DryRun(workbench, rule.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, query, "", rule, findings, deadline.Token);
+        }
+        catch (Exception ex) when (ex is WorkbenchException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return [];
+        }
+
+        return [.. findings.Where(f => f.IsError).Select(f => f.Message)];
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

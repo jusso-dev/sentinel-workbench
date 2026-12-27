@@ -703,8 +703,26 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Contains(message, body.Str("error"));
         Assert.Equal(before.Str("query"), (await Send(HttpMethod.Get, "/api/rules/" + rule)).Body.Str("query"));
 
-        // The columns of a bare table are only known to the service, so nothing is claimed about them.
+        // The columns of a bare table are only known to the service, which says that it returns what the rule needs.
         Assert.Equal(HttpStatusCode.OK, (await Save("SigninLogs | where x == 1")).Status);
+    }
+
+    [Fact]
+    public async Task Service_is_asked_whether_an_edited_query_works()
+    {
+        const string Path = "/api/rules/sentinel/73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        var before = (await Send(HttpMethod.Get, Path)).Body;
+        var (status, body) = await Send(HttpMethod.Put, Path + "/query", new JsonObject { ["query"] = "NoSuchTable | where IPAddress != ''", ["etag"] = before.Str("etag") }.ToText());
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("the rule would no longer work. The service rejected the query:", body.Str("error"));
+        Assert.Equal(before.Str("query"), (await Send(HttpMethod.Get, Path)).Body.Str("query"));
+
+        // Someone who may change detections but not hunt can still save, because then there is nobody to ask.
+        const string Detection = "/api/rules/defender/office-encoded-powershell";
+        var original = (await Send(HttpMethod.Get, Detection)).Body.Str("query");
+        _tenant.GraphRoles.RemoveAll(r => r.StartsWith("ThreatHunting", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, Detection + "/query", new JsonObject { ["query"] = "DeviceEvents | where x == 1", ["original"] = original }.ToText())).Status);
     }
 
     [Fact]
