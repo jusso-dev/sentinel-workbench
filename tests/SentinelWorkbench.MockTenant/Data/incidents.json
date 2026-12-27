@@ -12,7 +12,9 @@
     "incidentWebUrl": "https://security.microsoft.com/incident2/4821/overview",
     "redirectIncidentId": null,
     "description": "An address that sprayed 63 accounts later signed in as one of them.",
-    "customTags": [],
+    "customTags": [
+      "VIP"
+    ],
     "comments": [],
     "alerts": [
       {
@@ -110,7 +112,12 @@
           }
         ]
       }
-    ]
+    ],
+    "systemTags": [
+      "Attack disruption"
+    ],
+    "priorityScore": 92,
+    "summary": "One address failed to sign in to 63 accounts within an hour, then signed in as alex@example.com.\n\nThe account was contained automatically. Its sessions are still open on one device."
   },
   {
     "id": "4820",
@@ -198,7 +205,9 @@
           }
         ]
       }
-    ]
+    ],
+    "systemTags": [],
+    "priorityScore": 71
   },
   {
     "id": "4817",
@@ -213,7 +222,9 @@
     "incidentWebUrl": "https://security.microsoft.com/incident2/4817/overview",
     "redirectIncidentId": null,
     "description": null,
-    "customTags": [],
+    "customTags": [
+      "<img src=x onerror=alert(1)>"
+    ],
     "comments": [],
     "alerts": [
       {
@@ -253,7 +264,9 @@
           }
         ]
       }
-    ]
+    ],
+    "systemTags": [],
+    "priorityScore": null
   },
   {
     "id": "4809",
@@ -270,6 +283,8 @@
     "description": null,
     "customTags": [],
     "comments": [],
-    "alerts": []
+    "alerts": [],
+    "priorityScore": 8,
+    "resolvingComment": "Alex was moving the project files to the new site. Confirmed with the owner by phone."
   }
 ]

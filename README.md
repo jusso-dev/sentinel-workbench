@@ -205,7 +205,7 @@ sentinel-workbench serve --open
 | Page | What it does |
 | --- | --- |
 | **Rules** | Search and filter all rules, turn them on or off, and view or edit the query. Rules that are on but may miss events or hide alerts are counted at the top, and each one says why |
-| **Incidents** | A full-width queue, which says when there are new incidents. Search the list by name, or type a number and press Enter to open any incident. Each incident opens as a full page with its alerts and the users, devices and files involved, where you can take it, assign it, classify, comment and close. If a colleague changed the incident after you opened it, nothing is overwritten and you see what they did |
+| **Incidents** | A full-width queue, which says when there are new incidents. Search the list by name or tag, or type a number and press Enter to open any incident. Each incident opens as a full page with its tags, priority, attack summary and alerts, and the users, devices and files involved, where you can take it, assign it, classify, comment and close. If a colleague changed the incident after you opened it, nothing is overwritten and you see what they did |
 | **KQL** | Run queries against Log Analytics or advanced hunting, with history and CSV or JSON export |
 | **Library** | Published detections and hunting queries to try, or save to your Git folder |
 | **Drift** | The differences between your Git folder and the tenant |
@@ -237,7 +237,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections migrate` | Check which Sentinel rules can become custom detections, and what each one needs first |
 | `detections migrate --rule <rule> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
 | `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since`. `--owner me` shows your own, and `--status open` those that are not finished |
-| `incidents show <id>` | Show one incident with its alerts, evidence and comments |
+| `incidents show <id>` | Show one incident with its tags, priority, alerts, evidence and comments |
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident. `assign <id> --to me` takes it yourself. Asks before it replaces an owner or classification that someone else has set |
 | `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
 | `kql validate <files or folders>` | Check rule and query files, such as everything in `hunting`. `--live` also asks Microsoft to compile them, and checks that they return every column the rule uses |

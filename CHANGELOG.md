@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.16.0
+
+- An incident shows its tags, both Microsoft's own, such as "Attack disruption", and the ones your team has set. It also shows Microsoft's priority score, the attack summary, and the note that someone wrote when they closed it. Before, these were only in the Defender portal.
+- The list of incidents shows the tags under each name, and the search box finds them.
+- `incidents show` prints the same.
+
 ## 0.15.5
 
 - When Defender refuses to save a custom detection or to run a hunting query, the explanation says that a query over Sentinel tables needs an Azure role as well: Microsoft Sentinel Contributor to save, and Microsoft Sentinel Reader to hunt. Before, it said that Azure roles do not help, which was wrong for such a query. The table of roles in the README has it too.

@@ -429,6 +429,11 @@ const determinations = {
   informationalExpectedActivity: ["securityTesting", "confirmedActivity", "lineOfBusinessApplication", "other"],
 };
 
+// Microsoft's own tags come first, such as "Attack disruption", and then the ones the team has set.
+const tagsOf = incident => [...new Set([...(incident.systemTags || []), ...(incident.customTags || [])])];
+// The bounds are from https://learn.microsoft.com/graph/api/resources/security-incident.
+const priority = score => `${score > 85 ? "Top" : score < 15 ? "Low" : "Medium"} (${score}/100)`;
+
 async function incidentsView() {
   const page = visit;
   const filters = readFilters(incidentDefaults);
@@ -451,7 +456,7 @@ async function incidentsView() {
   render(main,
     h("div", { class: "head" }, h("h1", {}, "Incidents"), count, h("span", { class: "grow" }), refresh),
     h("div", { class: "tools four" },
-      field("Search this list by name or ID", find, "search"),
+      field("Search this list by name, tag or ID", find, "search"),
       field("Status", pick("status", [["open", "Open"], ["active", "Active"], ["inProgress", "In progress"], ["awaitingAction", "Awaiting action"], ["resolved", "Resolved"], ["redirected", "Redirected"], ["any", "Any"]])),
       field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
       field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "me" }, "Assigned to me"), h("option", { value: "none" }, "Unassigned")),
@@ -487,7 +492,7 @@ async function incidentsView() {
     if (!shown) return;
     const { incidents, warning, limit } = shown;
     const text = filters.q.trim().toLowerCase();
-    const found = incidents.filter(i => !text || [i.id, i.displayName].some(v => v && v.toLowerCase().includes(text)));
+    const found = incidents.filter(i => !text || [i.id, i.displayName, ...tagsOf(i)].some(v => v && v.toLowerCase().includes(text)));
     const full = incidents.length === limit;
     const all = `${incidents.length} ${incidents.length === 1 ? "incident" : "incidents"}`;
     count.textContent = text ? `${found.length} of ${full ? "the first " : ""}${all}` : full ? `First ${limit}` : all;
@@ -499,7 +504,7 @@ async function incidentsView() {
     const older = filters.since !== "any" && !full && !unlisted && h("div", { class: "after" }, h("p", {}, `Only incidents created in the ${since.selectedOptions[0].textContent.toLowerCase()} are shown.`),
       h("button", { type: "button", onclick: () => { filters.since = since.value = "any"; search(); } }, "Show older ones"));
     render(body, warning && h("div", { class: "note warning" }, h("p", {}, warning)), found.length === 0
-      ? h("div", { class: "empty" }, h("p", {}, unlisted ? `Incident ${text} is not in this list. The filters may be hiding it.` : incidents.length === 0 ? "No incidents match these filters." : "No incident in this list has that in its name. The filters may be hiding it."),
+      ? h("div", { class: "empty" }, h("p", {}, unlisted ? `Incident ${text} is not in this list. The filters may be hiding it.` : incidents.length === 0 ? "No incidents match these filters." : "No incident in this list has that in its name or tags. The filters may be hiding it."),
           unlisted && h("a", { class: "button", href: only }, `Open incident ${text}`))
       : h("div", { class: "table list" }, h("table", {},
           h("thead", {}, h("tr", {}, ["ID", "Severity", "Status", "Name", "Owner", "Classification", `Created (${zone})`, ""].map((t, i) => h("th", { class: i === 0 ? "num" : i > 3 && t && "more" }, t)))),
@@ -507,7 +512,7 @@ async function incidentsView() {
             const href = `#/incidents/${encodeURIComponent(i.id)}`;
             return openRow(href,
               h("td", { class: "tight num" }, i.id), h("td", { class: "tight" }, severity(i.severity)), h("td", { class: "tight" }, state(i.status)),
-              h("td", { class: "name" }, h("a", { href }, i.displayName || `Incident ${i.id}`)),
+              h("td", { class: "name" }, h("a", { href }, i.displayName || `Incident ${i.id}`), tagsOf(i).length > 0 && h("small", {}, "Tags: " + tagsOf(i).join(", "))),
               h("td", { class: "more" }, i.assignedTo || h("span", { class: "none" }, "Unassigned")),
               h("td", { class: "more" }, i.classification && i.classification !== "unknown" ? words(i.classification) : ""),
               h("td", { class: "more" }, when(i.createdDateTime)));
@@ -586,6 +591,7 @@ async function incidentView(id) {
     take.addEventListener("click", () => update(take, { assignedTo: me }, "Incident assigned to you."));
 
     const closed = incident.status === "resolved";
+    reason.placeholder = incident.resolvingComment ? "Leave blank to keep the current note" : "";
     const known = value => value && value !== "unknown" ? value : "";
     const value = draft || { classification: known(incident.classification), determination: known(incident.determination) };
     const outcome = h("select");
@@ -612,7 +618,7 @@ async function incidentView(id) {
     classify.addEventListener("click", () => { const c = chosen(); if (c) update(classify, c, "Classification saved.", () => { draft = null; }); });
     const send = h("button", { type: "submit" }, "Add comment");
     const link = safeLink(incident.incidentWebUrl);
-    const alerts = incident.alerts || [];
+    const alerts = incident.alerts || [], tags = tagsOf(incident);
     const reopen = h("button", { type: "button" }, "Reopen");
     reopen.addEventListener("click", () => update(reopen, { status: "active" }, "Incident reopened."));
 
@@ -623,13 +629,17 @@ async function incidentView(id) {
         link && h("a", { class: "button", href: link, target: "_blank", rel: "noopener noreferrer" }, "Open in Defender")),
       // What is saved. The form beside it can hold choices that are not saved yet, so both are shown.
       h("dl", { class: "facts" },
-        fact("Status", state(incident.status)), fact("Severity", severity(incident.severity)), fact("Owner", incident.assignedTo || "Unassigned"),
+        fact("Status", state(incident.status)), fact("Severity", severity(incident.severity)), typeof incident.priorityScore === "number" && fact("Priority", priority(incident.priorityScore)), fact("Owner", incident.assignedTo || "Unassigned"),
         fact("Classification", words(incident.classification)), known(incident.determination) && fact("Determination", words(incident.determination)),
+        tags.length > 0 && fact("Tags", tags.join(", ")),
         fact(`Created (${zone})`, when(incident.createdDateTime)), fact(`Updated (${zone})`, when(incident.lastUpdateDateTime)), fact("ID", incident.id)),
       incident.description && h("p", { class: "text" }, incident.description),
+      incident.resolvingComment && h("p", { class: "text" }, h("strong", {}, "Closing note: "), incident.resolvingComment),
       incident.redirectIncidentId && h("div", { class: "note warning" }, h("p", {}, "This incident was merged into ", h("a", { href: `#/incidents/${encodeURIComponent(incident.redirectIncidentId)}` }, `incident ${incident.redirectIncidentId}`), ".")),
       h("div", { class: "split wide" },
         h("div", {},
+          // Beside the form, because it can be long, and what an analyst does next should stay in sight.
+          incident.summary && [h("h2", {}, "Attack summary"), h("p", { class: "text" }, incident.summary)],
           h("h2", {}, "Alerts"),
           alerts.length === 0 ? h("p", {}, "This incident has no alerts you can see.") : capped(alerts, 20, part => h("div", { class: "table" }, h("table", {},
             h("thead", {}, h("tr", {}, ["Severity", "Status", "Title", "Product", "Techniques", `Created (${zone})`].map(t => h("th", { class: (t === "Status" || t === "Product") && "more" }, t)))),

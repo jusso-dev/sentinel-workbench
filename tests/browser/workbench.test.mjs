@@ -200,24 +200,29 @@ test("an incident is found by its name or number", async t => {
   const rows = () => page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash.split("/").pop()));
   await page.go("#/incidents?status=any&since=any");
   const all = await rows();
-  await page.fill("Search this list by name or ID", "SPRAY");
+  await page.fill("Search this list by name, tag or ID", "SPRAY");
   assert.deepEqual(await rows(), ["4821"]);
   assert.equal(await page.text("main .count"), `1 of ${all.length} incidents`);
+
+  await page.fill("Search this list by name, tag or ID", "disruption");
+  assert.deepEqual(await rows(), ["4821"]);
+  assert.equal(await page.text("tbody small"), "Tags: Attack disruption, VIP");
+  await page.fill("Search this list by name, tag or ID", "SPRAY");
 
   // The list comes back as it was left.
   await page.go(INCIDENT);
   await page.run(() => document.querySelector(".back a").click());
   await page.wait("the list", () => document.querySelectorAll("tbody tr").length === 1);
-  assert.equal(await page.value("Search this list by name or ID"), "SPRAY");
+  assert.equal(await page.value("Search this list by name, tag or ID"), "SPRAY");
 
-  await page.fill("Search this list by name or ID", "no such name");
+  await page.fill("Search this list by name, tag or ID", "no such name");
   assert.match(await page.text("main .empty"), /^No incident in this list/);
   assert.equal(await page.run(() => document.querySelector("main .empty a")), null);
   await page.run(() => document.querySelector("[data-search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   assert.match(await page.run(() => location.hash), /^#\/incidents\?/);
 
   // Half a number is not taken for the number of another incident.
-  await page.fill("Search this list by name or ID", "48");
+  await page.fill("Search this list by name, tag or ID", "48");
   assert.equal(await page.run(() => document.querySelector("main .empty")), null);
   await page.run(() => document.querySelector("[data-search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   assert.match(await page.run(() => location.hash), /^#\/incidents\?/);
@@ -225,10 +230,34 @@ test("an incident is found by its name or number", async t => {
   // One that the filters leave out can still be opened by its number.
   await page.go("#/incidents?status=resolved&since=any");
   assert.ok(!(await rows()).includes("4821"));
-  await page.fill("Search this list by name or ID", " 4821 ");
+  await page.fill("Search this list by name, tag or ID", " 4821 ");
   assert.equal(await page.text("main .empty"), "Incident 4821 is not in this list. The filters may be hiding it.\n\nOpen incident 4821");
   await page.run(() => document.querySelector("[data-search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   await page.wait("the incident", () => document.querySelector("h1")?.textContent.startsWith("Password spray followed by"));
+  assert.deepEqual(page.faults, []);
+});
+
+test("an incident shows its tags, its priority and what others wrote", async t => {
+  const { page } = await workbench(t);
+  const facts = () => page.run(() => Object.fromEntries([...document.querySelectorAll(".facts > div")].map(d => [d.querySelector("dt").textContent, d.querySelector("dd").textContent])));
+  await page.go(INCIDENT);
+  const spray = await facts();
+  assert.deepEqual([spray.Tags, spray.Priority], ["Attack disruption, VIP", "Top (92/100)"]);
+  assert.match(await page.text("main"), /Attack summary\s+One address failed to sign in to 63 accounts/);
+
+  // Microsoft gives no score to some incidents, and that is not a score of zero.
+  await page.go("#/incidents/4817");
+  assert.equal((await facts()).Priority, undefined);
+  assert.equal((await facts()).Tags, "<img src=x onerror=alert(1)>");
+  await page.go("#/incidents/4809");
+  assert.equal((await facts()).Priority, "Low (8/100)");
+  assert.match(await page.text("main"), /Closing note: Alex was moving the project files/);
+
+  // An empty note in the form does not remove the one that is there.
+  assert.equal(await page.run(() => [...document.querySelectorAll(".panel input")].at(-1).placeholder), "Leave blank to keep the current note");
+  await page.click("Update outcome");
+  await page.wait("the answer", () => document.body.textContent.includes("Outcome updated."));
+  assert.match(await page.text("main"), /Closing note: Alex was moving the project files/);
   assert.deepEqual(page.faults, []);
 });
 

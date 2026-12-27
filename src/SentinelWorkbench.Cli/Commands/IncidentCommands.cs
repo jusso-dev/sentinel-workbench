@@ -81,7 +81,7 @@ internal static class IncidentCommands
 
             var output = context.Host.Out;
             output.WriteLine($"{incident.Str("id")}  {Text.Printable(incident.Str("displayName"))}");
-            foreach (var key in new[] { "status", "severity", "assignedTo", "classification", "determination", "createdDateTime", "lastUpdateDateTime", "incidentWebUrl", "redirectIncidentId" })
+            foreach (var key in new[] { "status", "severity", "assignedTo", "classification", "determination", "createdDateTime", "lastUpdateDateTime", "incidentWebUrl", "redirectIncidentId", "resolvingComment" })
             {
                 if (incident.Str(key) is { Length: > 0 } value)
                 {
@@ -89,10 +89,26 @@ internal static class IncidentCommands
                 }
             }
 
+            if (incident.Int("priorityScore") is { } score)
+            {
+                output.WriteLine($"  {"priorityScore:",-21}{score} of 100");
+            }
+
+            // Microsoft's own come first, such as "Attack disruption".
+            if (incident.Strings("systemTags").Concat(incident.Strings("customTags")).Distinct().ToList() is { Count: > 0 } tags)
+            {
+                output.WriteLine($"  {"tags:",-21}{Text.Printable(string.Join(", ", tags))}");
+            }
+
             if (incident.Str("description") is { Length: > 0 } description)
             {
                 output.WriteLine();
                 output.WriteLine(Text.Printable(description, keepLines: true));
+            }
+
+            if (incident.Str("summary") is { Length: > 0 } summary)
+            {
+                output.WriteLine($"\nAttack summary\n{Text.Printable(summary, keepLines: true)}");
             }
 
             var alerts = incident.Arr("alerts") ?? [];
