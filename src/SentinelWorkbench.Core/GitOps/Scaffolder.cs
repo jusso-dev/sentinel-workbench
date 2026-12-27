@@ -7,7 +7,10 @@ public sealed record ScaffoldFile(string Path, string Content);
 
 public sealed record ScaffoldResult(string Path, bool Written);
 
-/// <summary>Lays out a new detection repository with its pipelines. Existing files are kept unless forced.</summary>
+/// <summary>
+/// Lays out a new detection repository with its pipelines. Existing files are kept unless forced, and the settings are kept even
+/// then, because forcing is how the pipelines are brought up to date.
+/// </summary>
 public static class Scaffolder
 {
     public static readonly string[] Providers = ["github", "azdo", "both"];
@@ -77,7 +80,7 @@ public static class Scaffolder
         foreach (var file in files)
         {
             var path = Path.Combine(directory, file.Path);
-            var write = force || !File.Exists(path);
+            var write = !File.Exists(path) || (force && file.Path != WorkbenchConfig.FileName);
             if (write)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);

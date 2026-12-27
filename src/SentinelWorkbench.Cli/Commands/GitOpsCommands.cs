@@ -63,7 +63,7 @@ internal static class GitOpsCommands
         var provider = new Option<string>("--provider") { Description = "github, azdo or both.", DefaultValueFactory = _ => "both" };
         provider.AcceptOnlyFromAmong(Scaffolder.Providers);
         var directory = new Option<string>("--dir", "-d") { Description = "Repository folder.", DefaultValueFactory = _ => "." };
-        var force = new Option<bool>("--force") { Description = "Overwrite files that already exist." };
+        var force = new Option<bool>("--force") { Description = "Replace pipeline files that already exist, to bring them up to date. In sentinel-workbench.yaml, only the settings you give here are changed." };
         var tenant = new Option<string?>("--tenant-id") { Description = "Entra tenant ID." };
         var subscription = new Option<string?>("--subscription-id") { Description = "Azure subscription ID." };
         var resourceGroup = new Option<string?>("--resource-group") { Description = "Resource group of the workspace." };
@@ -76,15 +76,54 @@ internal static class GitOpsCommands
             var config = Scaffolder.ConfigTemplate(
                 parse.GetValue(tenant), parse.GetValue(subscription), parse.GetValue(resourceGroup), parse.GetValue(workspace), parse.GetValue(workspaceId), parse.GetValue(clientId));
             var root = Path.GetFullPath(parse.GetValue(directory)!, context.Host.WorkingDirectory);
-            foreach (var result in Scaffolder.Write(root, Scaffolder.Files(parse.GetValue(provider)!, config, EmbeddedFiles.Template), parse.GetValue(force)))
+            var results = Scaffolder.Write(root, Scaffolder.Files(parse.GetValue(provider)!, config, EmbeddedFiles.Template), parse.GetValue(force));
+            foreach (var result in results)
             {
                 context.Host.Out.WriteLine($"{(result.Written ? "wrote  " : "kept   ")} {result.Path}");
             }
 
-            context.Host.Out.WriteLine("\nNext: fill in sentinel-workbench.yaml, run 'sentinel-workbench auth doctor', then 'sentinel-workbench gitops pull'.");
+            if (results.Any(r => r is { Written: true, Path: Config.WorkbenchConfig.FileName }))
+            {
+                context.Host.Out.WriteLine("\nNext: fill in sentinel-workbench.yaml, run 'sentinel-workbench auth doctor', then 'sentinel-workbench gitops pull'.");
+            }
+            else
+            {
+                KeepSettings(context.Host, Path.Combine(root, Config.WorkbenchConfig.FileName), parse.GetValue(force),
+                [
+                    (null, "tenantId", parse.GetValue(tenant)), ("workspace", "subscriptionId", parse.GetValue(subscription)), ("workspace", "resourceGroup", parse.GetValue(resourceGroup)),
+                    ("workspace", "name", parse.GetValue(workspace)), ("workspace", "workspaceId", parse.GetValue(workspaceId)), ("auth", "clientId", parse.GetValue(clientId)),
+                ]);
+            }
+
             return Task.FromResult(0);
         });
         return command;
+    }
+
+    /// <summary>The config file is already there. With --force, the settings that were given are changed in it, and nothing else is.</summary>
+    private static void KeepSettings(CliHost host, string path, bool force, (string? Section, string Key, string? Value)[] settings)
+    {
+        var given = settings.Where(s => s.Value is not null).ToList();
+        if (given.Count == 0)
+        {
+            return;
+        }
+
+        var text = force ? File.ReadAllText(path) : null;
+        foreach (var (section, key, value) in given)
+        {
+            text = text is null ? null : Config.ConfigEditor.Set(text, section, key, value!);
+        }
+
+        var names = string.Join(", ", given.Select(s => s.Section is null ? s.Key : $"{s.Section}.{s.Key}"));
+        if (text is not null)
+        {
+            File.WriteAllText(path, text);
+            host.Out.WriteLine($"changed  {names} in {Config.WorkbenchConfig.FileName}");
+            return;
+        }
+
+        host.Error.WriteLine($"warning: {Config.WorkbenchConfig.FileName} is already here, so {names} was not changed. {(force ? "Its layout is not one this command can change safely, so edit the file." : "Edit the file, or add --force.")}");
     }
 
     private static Command Pull(CommandContext context)
@@ -146,6 +185,11 @@ internal static class GitOpsCommands
             else if (config.HasPlaceholders)
             {
                 context.Host.Out.WriteLine($"{Path.GetFileName(config.FilePath)}:1: warning: Replace the all-zero IDs with your own before running plan or apply.");
+            }
+
+            foreach (var (file, version) in PipelineVersions.OlderThan(config.RootDirectory, CliHost.Version))
+            {
+                context.Host.Out.WriteLine($"note: {file} uses version {version} of this program, and this is {CliHost.Version}. To update it, set SENTINEL_WORKBENCH_VERSION to v{CliHost.Version} there.");
             }
 
             context.Host.Out.WriteLine($"{set.Rules.Count} rules checked. {findings.Count(f => f.IsError)} errors, {findings.Count(f => !f.IsError)} warnings.");

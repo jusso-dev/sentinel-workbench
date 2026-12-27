@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.9.2
+
+- `gitops init --force` keeps `sentinel-workbench.yaml`, and only changes the settings that you give it. It is the way to bring your pipelines up to date, but it also replaced your tenant and workspace settings with empty ones.
+- `gitops validate` says when your pipelines use an older version of this program than you do. They name a fixed version, so a fix such as the one for security in 0.8.7 is not in use there until you change it.
+- `gitops init` warns when you give it settings that it does not save, because the file is already there.
+
 ## 0.9.1
 
 - The Incidents page can show incidents of any age, and says so when it leaves out older ones, with a button to show them. Before, it started with the last 7 days and could go back 90 at most. An incident that had been open for longer was not in the list, and nothing pointed that out.

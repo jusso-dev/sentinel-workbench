@@ -65,7 +65,8 @@ Commit the result and open a pull request. The plan appears as a comment.
 ## Good to know
 
 - **Forks:** GitHub gives fork pull requests no OIDC token, so the plan job is skipped for them. Validation still runs.
-- **Pinned version:** set `SENTINEL_WORKBENCH_VERSION` in both files. Each download is checked against the release's SHA-256 list.
+- **Pinned version:** set `SENTINEL_WORKBENCH_VERSION` in both files. Each download is checked against the release's SHA-256 list. When you run `gitops validate` on your own computer, it says if the pipelines use an older version than you do.
+- **Updating the pipelines themselves:** `gitops init --provider github --force` replaces both files with the current ones. It keeps `sentinel-workbench.yaml`. If you have changed the pipelines, look at the difference in Git before you commit.
 - **Defender only or Sentinel only:** remove the other source from `gitops.sources` in `sentinel-workbench.yaml`. You can then skip its permissions.
 - **Scheduled drift check:** run `gitops plan --detailed-exitcode` on a schedule. It exits with 2 when something has changed.
 - **Deleting rules:** the templates never delete. Add `--prune` to the apply step when you are ready.

@@ -701,6 +701,55 @@ public sealed class ScaffolderTests
         Assert.NotEqual("mine", repo.Read(".github/workflows/sentinel-plan.yml"));
     }
 
+    [Fact]
+    public async Task Bringing_the_pipelines_up_to_date_keeps_the_settings()
+    {
+        const string Settings = "# Ours\ntenantId: contoso.example\nworkspace:\n  subscriptionId: sub\n  resourceGroup: soc # the shared one\n  name: ws\n";
+        using var repo = new TempRepo(Settings);
+        Task<CliResult> Init(params string[] options) => Cli.RunAsync(repo.Root, new FakeHttp(_ => Make.Json("{}")), null, ["gitops", "init", .. options]);
+        repo.Write(".github/workflows/sentinel-plan.yml", "old");
+
+        var refreshed = await Init("--force");
+        Assert.Equal((0, "", Settings), (refreshed.ExitCode, refreshed.Error, repo.Read("sentinel-workbench.yaml")));
+        Assert.Contains("kept    sentinel-workbench.yaml", refreshed.Out);
+        Assert.NotEqual("old", repo.Read(".github/workflows/sentinel-plan.yml"));
+
+        // Settings that are given are not dropped without a word, and do not cost the others.
+        var ignored = await Init("--workspace", "new");
+        Assert.Equal(Settings, repo.Read("sentinel-workbench.yaml"));
+        Assert.StartsWith("warning: sentinel-workbench.yaml is already here, so workspace.name was not changed. Edit the file, or add --force.", ignored.Error);
+        Assert.Contains("changed  workspace.name in sentinel-workbench.yaml", (await Init("--workspace", "new", "--force")).Out);
+        Assert.Equal(Settings.Replace("name: ws", "name: \"new\""), repo.Read("sentinel-workbench.yaml"));
+    }
+
+    [Fact]
+    public async Task Pipelines_that_use_an_older_version_are_pointed_out()
+    {
+        using var repo = new TempRepo();
+        var http = new FakeHttp(_ => throw new InvalidOperationException("validate must work offline"));
+        await Cli.RunAsync(repo.Root, http, null, "gitops", "init", "--provider", "both");
+        Assert.DoesNotContain("note:", (await Cli.RunAsync(repo.Root, http, null, "gitops", "validate")).Out);
+
+        foreach (var file in new[] { ".github/workflows/sentinel-plan.yml", ".azure-pipelines/sentinel-apply.yml" })
+        {
+            repo.Write(file, repo.Read(file).Replace("v" + CliHost.Version, "v0.8.3"));
+        }
+
+        var validate = await Cli.RunAsync(repo.Root, http, null, "gitops", "validate");
+        Assert.Equal(0, validate.ExitCode);
+        Assert.Equal([".azure-pipelines/sentinel-apply.yml", ".github/workflows/sentinel-plan.yml"], validate.Out.Split('\n').Where(l => l.StartsWith("note: ", StringComparison.Ordinal)).Select(l => l.Split(' ')[1]));
+        Assert.Contains($"uses version 0.8.3 of this program, and this is {CliHost.Version}. To update it, set SENTINEL_WORKBENCH_VERSION to v{CliHost.Version} there.", validate.Out);
+        // It is not a finding about a rule.
+        Assert.Contains("0 errors, 0 warnings.", validate.Out);
+
+        // The config file can sit below the top of the repository. Without one, nothing above it is looked at.
+        var folder = Directory.CreateDirectory(Path.Combine(repo.Root, "soc")).FullName;
+        Assert.Empty(PipelineVersions.OlderThan(folder, "0.9.0"));
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".git"));
+        Assert.Equal(["../.azure-pipelines/sentinel-apply.yml", "../.github/workflows/sentinel-plan.yml"], PipelineVersions.OlderThan(folder, "0.9.0").Select(p => p.File));
+        Assert.Empty(PipelineVersions.OlderThan(folder, "0.8.3"));
+    }
+
     [Theory]
     [InlineData("github-actions/sentinel-plan.yml", "id-token: write", "gitops plan", "--comment-file", "pull-requests: write", "sha256sum --check")]
     [InlineData("github-actions/sentinel-apply.yml", "id-token: write", "gitops apply --yes", "environment: sentinel-production", "cancel-in-progress: false", "sha256sum --check")]

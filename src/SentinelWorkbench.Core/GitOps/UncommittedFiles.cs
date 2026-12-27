@@ -13,7 +13,7 @@ public sealed record UncommittedFiles(IReadOnlySet<string> Files, string? Proble
     /// <summary>Finds changed, staged and new files. There are none to protect when the folder is not in a Git repository.</summary>
     public static async Task<UncommittedFiles> FindAsync(IProcessRunner processes, WorkbenchConfig config, CancellationToken cancellationToken)
     {
-        if (!IsRepository(config.RootDirectory))
+        if (RepositoryOf(config.RootDirectory) is null)
         {
             return None;
         }
@@ -41,18 +41,17 @@ public sealed record UncommittedFiles(IReadOnlySet<string> Files, string? Proble
         : Files.Contains(rule.File!) || (rule.QueryFile is { } query && Files.Contains(query)) ? "It has changes that are not committed. Commit them first, or use --force to replace them."
         : null;
 
-    private static bool IsRepository(string directory)
+    /// <summary>The top folder of the Git repository that a folder is in, or null when it is not in one.</summary>
+    internal static DirectoryInfo? RepositoryOf(string directory)
     {
-        for (var folder = new DirectoryInfo(directory); folder is not null; folder = folder.Parent)
+        var folder = new DirectoryInfo(directory);
+
+        // In a worktree or submodule it is a file.
+        while (folder is not null && !Path.Exists(Path.Combine(folder.FullName, ".git")))
         {
-            // A file in a worktree or submodule.
-            var git = Path.Combine(folder.FullName, ".git");
-            if (Directory.Exists(git) || File.Exists(git))
-            {
-                return true;
-            }
+            folder = folder.Parent;
         }
 
-        return false;
+        return folder;
     }
 }
