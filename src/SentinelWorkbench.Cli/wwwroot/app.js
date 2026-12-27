@@ -419,7 +419,7 @@ const fact = (name, value) => h("div", {}, h("dt", {}, name), h("dd", {}, value)
 
 /* ---------- incidents ---------- */
 
-const incidentDefaults = { status: "active", severity: "", owner: "", since: "7d", limit: "100" };
+const incidentDefaults = { status: "open", severity: "", owner: "", since: "7d", limit: "100" };
 // How many more to load at a time, and the most the server returns.
 const INCIDENT_STEP = 100, INCIDENT_MOST = 1000;
 const classifications = [["", "Not set"], ["truePositive", "True positive"], ["falsePositive", "False positive"], ["informationalExpectedActivity", "Informational, expected activity"]];
@@ -444,7 +444,7 @@ async function incidentsView() {
   render(main,
     h("div", { class: "head" }, h("h1", {}, "Incidents"), count, h("span", { class: "grow" }), refresh),
     h("div", { class: "tools" },
-      field("Status", pick("status", [["any", "Any"], ["active", "Active"], ["inProgress", "In progress"], ["awaitingAction", "Awaiting action"], ["resolved", "Resolved"], ["redirected", "Redirected"]])),
+      field("Status", pick("status", [["open", "Open"], ["active", "Active"], ["inProgress", "In progress"], ["awaitingAction", "Awaiting action"], ["resolved", "Resolved"], ["redirected", "Redirected"], ["any", "Any"]])),
       field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
       field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "me" }, "Assigned to me"), h("option", { value: "none" }, "Unassigned")),
       field("Created", since)),

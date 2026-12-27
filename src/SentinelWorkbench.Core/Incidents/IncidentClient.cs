@@ -11,6 +11,9 @@ public sealed record IncidentFilter(string? Severity = null, string? Status = nu
 
     /// <summary>Stands for the person who is signed in. It has to be replaced by their name before it gets here.</summary>
     public const string Me = "me";
+
+    /// <summary>Status value that means "someone still has to finish this".</summary>
+    public const string Open = "open";
 }
 
 public sealed record IncidentUpdate(string? AssignedTo = null, bool Unassign = false, string? Status = null, string? Classification = null, string? Determination = null, string? ResolvingComment = null);
@@ -37,6 +40,13 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
 
     public static readonly string[] Severities = ["high", "medium", "low", "informational"];
     public static readonly string[] Statuses = ["active", "inProgress", "resolved", "redirected", "awaitingAction"];
+
+    /// <summary>
+    /// What is left to do. An incident that a colleague works on is easily missed among the active ones, and one that is
+    /// awaitingAction is held up by us: Microsoft's Defender Experts set that when they need something.
+    /// </summary>
+    private static readonly string[] OpenStatuses = ["active", "inProgress", "awaitingAction"];
+    public static readonly string[] StatusFilters = [IncidentFilter.Open, .. Statuses];
     public static readonly string[] SettableStatuses = ["active", "inProgress", "resolved"];
     public static readonly string[] AlertStatuses = ["new", "inProgress", "resolved"];
     public static readonly string[] Classifications = ["truePositive", "falsePositive", "informationalExpectedActivity"];
@@ -48,7 +58,32 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     ];
 
     public Task<IncidentList> ListAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
-        ReadAsync(Operations.ReadIncidents, IncidentsPath, filter, Statuses, 50, cancellationToken);
+        IncidentFilter.Open.Equals(filter.Status, StringComparison.OrdinalIgnoreCase) ? ListOpenAsync(filter, cancellationToken)
+        : ReadAsync(Operations.ReadIncidents, IncidentsPath, filter, StatusFilters, 50, cancellationToken);
+
+    /// <summary>
+    /// Asks for each status by itself, because Microsoft only documents filters for one value. The answers are newest first, so
+    /// the newest of all are among the newest of each.
+    /// </summary>
+    private async Task<IncidentList> ListOpenAsync(IncidentFilter filter, CancellationToken cancellationToken)
+    {
+        var lists = await Task.WhenAll(OpenStatuses.Select(async status =>
+        {
+            try
+            {
+                return await ReadAsync(Operations.ReadIncidents, IncidentsPath, filter with { Status = status }, Statuses, 50, cancellationToken);
+            }
+            catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.BadRequest && status == "awaitingAction")
+            {
+                // The newest of the three. A tenant that does not know it has none, and still has the others.
+                return new IncidentList([], null);
+            }
+        }));
+
+        // An incident that changes status in between can be in two answers.
+        var items = lists.SelectMany(l => l.Items).DistinctBy(i => i.Str("id")).OrderByDescending(i => i.Date("createdDateTime")).Take(filter.Limit);
+        return new([.. items], lists.Max(l => l.CheckedOnly));
+    }
 
     public Task<IncidentList> ListAlertsAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
         ReadAsync(Operations.ReadAlerts, AlertsPath, filter, AlertStatuses, 100, cancellationToken);

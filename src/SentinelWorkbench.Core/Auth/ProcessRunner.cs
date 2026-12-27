@@ -5,6 +5,9 @@ namespace SentinelWorkbench.Auth;
 
 public sealed record ProcessResult(int ExitCode, byte[] Output, string Error)
 {
+    /// <summary>The exit code of a program that was stopped because it took too long. <see cref="Error"/> says so.</summary>
+    public const int TimedOut = -1;
+
     public string OutputText => System.Text.Encoding.UTF8.GetString(Output);
 }
 
@@ -63,7 +66,7 @@ public sealed class ProcessRunner : IProcessRunner
         {
             process.Kill(entireProcessTree: true);
             cancellationToken.ThrowIfCancellationRequested();
-            return new ProcessResult(-1, [], $"{program} did not finish within {timeout.TotalSeconds:0} seconds.");
+            return new ProcessResult(ProcessResult.TimedOut, [], $"{program} did not finish within {timeout.TotalSeconds:0} seconds.");
         }
     }
 

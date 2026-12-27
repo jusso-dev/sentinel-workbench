@@ -1,6 +1,7 @@
 using System.Net;
 using SentinelWorkbench.Defender;
 using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Http;
 using SentinelWorkbench.Incidents;
 using SentinelWorkbench.Kql;
 using SentinelWorkbench.Sentinel;
@@ -357,6 +358,29 @@ public sealed class IncidentClientTests
 
         var query = Uri.UnescapeDataString(http.Requests[0].Url.Query);
         Assert.Equal("?$top=20&$filter=severity eq 'high' and status eq 'inProgress' and createdDateTime ge 2026-12-25T12:00:00Z and assignedTo eq 'o''neil@example.com'", query);
+    }
+
+    [Fact]
+    public async Task Open_incidents_are_put_together_from_each_status()
+    {
+        static string Item(string id, string day) => $$"""{"id":"{{id}}","createdDateTime":"2026-12-{{day}}T00:00:00Z"}""";
+        var http = new FakeHttp(r => Uri.UnescapeDataString(r.Url.Query) switch
+        {
+            var q when q.Contains("'active'") => Make.Json($$"""{"value":[{{Item("a", "25")}},{{Item("moved", "24")}},{{Item("b", "21")}}]}"""),
+            var q when q.Contains("'inProgress'") => Make.Json($$"""{"value":[{{Item("moved", "24")}},{{Item("c", "23")}}]}"""),
+            _ => Make.Json("""{"error":{"code":"BadRequest","message":"Unknown status."}}""", HttpStatusCode.BadRequest),
+        });
+
+        var open = await Client(http).ListAsync(new IncidentFilter(Severity: "high", Status: "Open", Limit: 3), default);
+
+        Assert.Equal(["a", "moved", "c"], open.Items.Select(i => i.Str("id")));
+        Assert.Equal(3, http.Requests.Count);
+        Assert.All(http.Requests, r => Assert.Contains("severity eq 'high' and status eq '", Uri.UnescapeDataString(r.Url.Query)));
+
+        // A fault with the others is not an empty list.
+        var broken = new FakeHttp(_ => Make.Json("""{"error":{"code":"BadRequest","message":"No."}}""", HttpStatusCode.BadRequest));
+        await Assert.ThrowsAsync<ApiException>(() => Client(broken).ListAsync(new IncidentFilter(Status: "open"), default));
+        Assert.Contains("Use one of: open, active,", (await Assert.ThrowsAsync<WorkbenchException>(() => Client(http).ListAsync(new IncidentFilter(Status: "opne"), default))).Message);
     }
 
     [Fact]

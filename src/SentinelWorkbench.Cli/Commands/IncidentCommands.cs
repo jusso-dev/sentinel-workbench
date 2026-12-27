@@ -28,7 +28,7 @@ internal static class IncidentCommands
     {
         var format = CommandContext.Format("table", "json");
         var severity = Choice("--severity", "Only this severity.", IncidentClient.Severities);
-        var status = Choice("--status", "Only this status.", alerts ? IncidentClient.AlertStatuses : IncidentClient.Statuses);
+        var status = Choice("--status", alerts ? "Only this status." : "Only this status, or 'open' for all that are not finished.", alerts ? IncidentClient.AlertStatuses : IncidentClient.StatusFilters);
         var owner = new Option<string?>("--owner") { Description = "Only items assigned to this person. Use 'me' for your own, or 'none' for unassigned." };
         var since = new Option<string?>("--since") { Description = "Only items created in this period, such as 24h or 7d." };
         var limit = new Option<int>("--limit") { Description = "How many to return, up to 1000.", DefaultValueFactory = _ => 50 };

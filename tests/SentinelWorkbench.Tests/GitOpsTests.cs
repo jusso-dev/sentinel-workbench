@@ -1109,6 +1109,17 @@ public sealed class PullAndGitTests
         Assert.All(Puller.Run(config, live, dryRun: false, UncommittedFiles.None).Take(4).Skip(1), r => Assert.Equal(PullOutcome.Updated, r.Outcome));
     }
 
+    [Theory]
+    [InlineData("rev-parse")]
+    [InlineData("archive")]
+    public async Task Plan_is_not_made_when_git_takes_too_long(string slow)
+    {
+        using var repo = new TempRepo();
+        var git = new FakeProcesses((_, arguments) => arguments[0] == slow ? new ProcessResult(ProcessResult.TimedOut, [], "git did not finish within 30 seconds.") : new ProcessResult(0, "abc\n"u8.ToArray(), ""));
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() => GitBase.LoadAsync(git, repo.Config, null, default));
+        Assert.Equal("The earlier version of the rules could not be read, because git did not finish within 30 seconds.", error.Message);
+    }
+
     [Fact]
     public async Task Pull_replaces_nothing_when_git_cannot_be_asked()
     {

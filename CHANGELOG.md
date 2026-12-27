@@ -4,6 +4,9 @@ Each release on GitHub uses the matching section below as its notes.
 
 ## 0.10.0
 
+- The Incidents page starts with all open incidents: active, in progress, and awaiting action. Before, it only showed the active ones. An incident that a colleague had marked as in progress was not in the list, nor was one where Microsoft's Defender Experts were waiting for an answer from you. You can still choose a single status.
+- `incidents list --status open` does the same on the command line.
+- When Git does not answer within 30 seconds, `gitops plan` and `apply` and the Drift page say so. Before, they went on without it, and reported your own changes in Git as changes that someone had made in the portal.
 - `kql validate` takes folders as well as files. `kql validate hunting` checks all of your hunting queries, which `gitops validate` does not cover, on your computer or in a pipeline. A query that belongs to a rule in the folder is checked with that rule.
 
 ## 0.9.2

@@ -140,6 +140,14 @@ test("an incident can be taken with one click, and found again", async t => {
   assert.deepEqual(await page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash)), [INCIDENT, "#/incidents/4809"]);
 });
 
+test("the list starts with every incident that is still open", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/incidents?since=any");
+  const rows = await page.run(() => [...document.querySelectorAll("tbody tr")].map(r => [r.cells[0].textContent, r.cells[2].textContent]));
+  assert.deepEqual(rows, [["4821", "Active"], ["4820", "In progress"], ["4817", "Active"]]);
+  assert.equal(await page.value("Status"), "open");
+});
+
 test("a list of incidents says where it ends", async t => {
   const { page } = await workbench(t);
   const rows = () => page.run(() => document.querySelectorAll("tbody tr").length);

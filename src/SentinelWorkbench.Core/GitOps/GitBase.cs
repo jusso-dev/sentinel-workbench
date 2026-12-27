@@ -19,7 +19,7 @@ public static partial class GitBase
         }
 
         var timeout = TimeSpan.FromSeconds(30);
-        var commit = await processes.RunAsync("git", ["rev-parse", "--verify", "--quiet", reference + "^{commit}"], config.RootDirectory, timeout, cancellationToken);
+        var commit = await RunAsync(["rev-parse", "--verify", "--quiet", reference + "^{commit}"]);
         if (commit is not { ExitCode: 0 })
         {
             // An all-zero SHA is what GitHub sends for the first push to a branch.
@@ -33,7 +33,7 @@ public static partial class GitBase
         {
             // "sha:./" makes the paths relative to the config file, which may sit below the repository root.
             var tree = $"{commit.OutputText.Trim()}:./{config.PathFor(source)}";
-            var archive = await processes.RunAsync("git", ["archive", "--format=tar", tree], config.RootDirectory, timeout, cancellationToken);
+            var archive = await RunAsync(["archive", "--format=tar", tree]);
             if (archive is not { ExitCode: 0 })
             {
                 continue;
@@ -52,6 +52,15 @@ public static partial class GitBase
         }
 
         return RuleRepository.Load(files, config);
+
+        async Task<ProcessResult?> RunAsync(string[] arguments)
+        {
+            // Without an answer, every change in Git would be reported as one that someone made in the portal.
+            var result = await processes.RunAsync("git", arguments, config.RootDirectory, timeout, cancellationToken);
+            return result is { ExitCode: ProcessResult.TimedOut }
+                ? throw new WorkbenchException($"The earlier version of the rules could not be read, because {result.Error.TrimEnd('.')}.", fix: "Try again. If it keeps happening, check whether 'git status' is slow in this folder too.")
+                : result;
+        }
     }
 
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_./~^@{}-]{0,199}\z")]

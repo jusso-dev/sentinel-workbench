@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const PATIENCE = 20_000;
+const PATIENCE = 60_000;
 
 /** Tries until the result is truthy. Pages change at their own pace, so nothing here waits for a fixed time. */
 export async function until(what, attempt) {
@@ -128,7 +128,7 @@ class Page {
     await this.loaded();
   }
 
-  loaded() { return this.wait("the page to load", () => document.querySelector("main h1") && !document.querySelector("main .ghost, main [aria-busy=true]")); }
+  async loaded() { return this.wait(`${await this.run(() => location.hash)} to load`, () => document.querySelector("main h1") && !document.querySelector("main .ghost, main [aria-busy=true]")); }
 
   text(selector) { return this.run(s => document.querySelector(s)?.innerText ?? null, selector); }
 

@@ -234,7 +234,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections enable`, `disable`, `delete` | Change or remove one |
 | `detections migrate` | Check which Sentinel rules can become custom detections |
 | `detections migrate --rule <rule> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
-| `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since`. `--owner me` shows your own |
+| `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since`. `--owner me` shows your own, and `--status open` those that are not finished |
 | `incidents show <id>` | Show one incident with its alerts, evidence and comments |
 | `incidents assign`, `classify`, `comment`, `close` | Triage an incident. `assign <id> --to me` takes it yourself. Asks before it replaces an owner or classification that someone else has set |
 | `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
