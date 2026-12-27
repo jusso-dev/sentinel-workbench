@@ -123,6 +123,28 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("Break glass account used", (await Run("rules", "list", "--kind", "nrt")).Out);
     }
 
+    [Theory]
+    [InlineData("NoSuchTable | take 1", false)]
+    [InlineData("SigninLogs | take 1", true)]
+    public async Task Rule_that_microsoft_turned_off_only_comes_back_when_its_query_works(string query, bool works)
+    {
+        const string Id = "0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001";
+        _tenant.AlertRules[Id]["properties"]!["query"] = query;
+        var enable = await Run("rules", "enable", Id);
+
+        Assert.Equal((works ? 0 : 1, works), (enable.ExitCode, _tenant.AlertRules[Id].Bool("properties", "enabled")));
+        if (!works)
+        {
+            Assert.Contains("'Rare process on domain controllers' was not turned on. Sentinel turned it off because it kept failing, and its query still does not work. The service rejected the query:", enable.Error);
+            Assert.Contains("fix:   Correct the query first", enable.Error);
+        }
+
+        // A rule that a person turned off is theirs to turn on.
+        const string Other = "5f0c9f7e-1c0e-49a5-8a43-0f5a4b1c0002";
+        _tenant.AlertRules[Other]["properties"]!["query"] = query;
+        Assert.Equal(0, (await Run("rules", "enable", Other)).ExitCode);
+    }
+
     [Fact]
     public async Task Detection_is_scaffolded_from_a_sentinel_rule_and_created()
     {

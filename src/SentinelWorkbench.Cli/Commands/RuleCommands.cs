@@ -97,7 +97,7 @@ internal static class RuleCommands
         var command = new Command(verb, enabled ? "Turn a rule on. Also clears an AUTO DISABLED name." : "Turn a rule off.") { id };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var rule = await context.Open(parse).Sentinel.SetEnabledAsync(parse.GetValue(id)!, enabled, cancellationToken);
+            var rule = await LiveCheck.SetSentinelAsync(context.Open(parse), parse.GetValue(id)!, enabled, cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.CleanDisplayName)} is {Status(rule)}.");
             return 0;
         });

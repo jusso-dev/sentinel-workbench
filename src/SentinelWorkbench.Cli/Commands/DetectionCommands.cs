@@ -143,7 +143,7 @@ internal static class DetectionCommands
         var command = new Command(enabled ? "enable" : "disable", enabled ? "Turn a custom detection on." : "Turn a custom detection off.") { id };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var rule = await context.Open(parse).Defender.SetEnabledAsync(parse.GetValue(id)!, enabled, cancellationToken);
+            var rule = await LiveCheck.SetDefenderAsync(context.Open(parse), parse.GetValue(id)!, enabled, cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.DisplayName)} is {Label(rule)}.");
             return 0;
         });

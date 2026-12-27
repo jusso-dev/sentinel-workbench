@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.7.3
+
+- A rule that Sentinel or Defender turned off for failing is no longer turned back on while its query still does not work. The service is asked first, and its answer is shown. Before, the rule was reported as enabled, failed again on every run, and was turned off once more. This applies to `rules enable`, `detections enable` and the web page.
+
 ## 0.7.2
 
 - Before saving a query on a rule's page, the tool now asks Log Analytics or Defender to compile it, without fetching any rows. A query on a table or column that does not exist is not saved. Before, it was, and the rule then failed on every run until Sentinel turned it off. If you are not allowed to run queries, the edit is saved without this check.

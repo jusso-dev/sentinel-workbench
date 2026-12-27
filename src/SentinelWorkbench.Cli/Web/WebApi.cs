@@ -89,9 +89,9 @@ internal static class WebApi
             return Json(Detail(Row(rule), RuleDocument.From(rule)));
         });
         api.MapPost("/rules/sentinel/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
-            Json(Row(await workbench.Sentinel.SetEnabledAsync(id, body.Enabled, cancellationToken))));
+            Json(Row(await LiveCheck.SetSentinelAsync(workbench, id, body.Enabled, cancellationToken))));
         api.MapPost("/rules/defender/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
-            Json(Row(await workbench.Defender.SetEnabledAsync(id, body.Enabled, cancellationToken))));
+            Json(Row(await LiveCheck.SetDefenderAsync(workbench, id, body.Enabled, cancellationToken))));
         api.MapPut("/rules/sentinel/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
         {
             await CheckAsync(workbench, RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
@@ -349,41 +349,15 @@ internal static class WebApi
         static IEnumerable<string> Errors(RuleDocument document) => RuleValidator.Validate(document).Where(f => f.IsError).Select(f => f.Message);
         var updated = rule.WithQuery(query);
         var broken = Errors(updated).Except(Errors(rule)).ToList();
-        if (broken.Count == 0 && await CompileAsync(workbench, updated, cancellationToken) is { Count: > 0 } refused)
+        if (broken.Count == 0 && await LiveCheck.ProblemsAsync(workbench, updated, cancellationToken) is { Count: > 0 } refused)
         {
-            broken = [.. refused.Except(await CompileAsync(workbench, rule, cancellationToken))];
+            broken = [.. refused.Except(await LiveCheck.ProblemsAsync(workbench, rule, cancellationToken))];
         }
 
         if (broken.Count > 0)
         {
             throw new WorkbenchException($"The query was not saved, because the rule would no longer work. {string.Join(' ', broken)}");
         }
-    }
-
-    /// <summary>
-    /// Asks the service itself, which knows its tables and what they return. Nothing is found when it cannot be asked, such as
-    /// for someone who may change rules but not run queries, because that says nothing about the query.
-    /// </summary>
-    private static async Task<IReadOnlyList<string>> CompileAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
-    {
-        if (rule.Query is not { } query)
-        {
-            return [];
-        }
-
-        var findings = new List<Finding>();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        try
-        {
-            await KqlCommands.DryRun(workbench, rule.Source == RuleSource.Sentinel ? KqlEngine.LogAnalytics : KqlEngine.Hunting, query, "", rule, findings, deadline.Token);
-        }
-        catch (Exception ex) when (ex is WorkbenchException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-        {
-            return [];
-        }
-
-        return [.. findings.Where(f => f.IsError).Select(f => f.Message)];
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
