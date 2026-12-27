@@ -762,6 +762,27 @@ public sealed class WebServerTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("sentinel/5f0c9f7e-1c0e-49a5-8a43-0f5a4b1c0002")]
+    [InlineData("defender/office-encoded-powershell")]
+    public async Task Edit_keeps_the_version_it_started_from(string rule)
+    {
+        var path = "/api/rules/" + rule;
+        async Task<(HttpStatusCode Status, JsonObject Body)> Save(string query, JsonObject from) =>
+            await Send(HttpMethod.Put, path + "/query", new JsonObject { ["query"] = query, ["etag"] = from.Str("etag"), ["original"] = from.Str("query") }.ToText());
+
+        // The page goes on from this answer, so it has to hold both.
+        var opened = (await Send(HttpMethod.Get, path)).Body;
+        var (status, saved) = await Save("DeviceEvents | take 1", opened);
+        Assert.Equal((HttpStatusCode.OK, "DeviceEvents | take 1"), (status, saved.Str("query")));
+        Assert.Equal((await Send(HttpMethod.Get, path)).Body.Str("etag"), saved.Str("etag"));
+
+        // Switching the rule in between does not make an edit of the older query acceptable.
+        await Send(HttpMethod.Post, path + "/enabled", """{"enabled":false}""");
+        Assert.Equal(HttpStatusCode.Conflict, (await Save("DeviceEvents | take 2", opened)).Status);
+        Assert.Equal("DeviceEvents | take 1", (await Send(HttpMethod.Get, path)).Body.Str("query"));
+    }
+
+    [Theory]
     [InlineData("sentinel/73e01a99-5cd7-4139-a149-9f2736ff2ab5", "SigninLogs | summarize N = count() by UserPrincipalName", "does not return column 'IPAddress', which the IP entity needs")]
     [InlineData("defender/mailbox-forwarding-external", "CloudAppEvents | project Timestamp, ReportId", "does not return column 'AccountObjectId', which 'accounts.aadUserIdColumn' needs")]
     public async Task Query_that_breaks_the_rule_around_it_is_not_saved(string rule, string query, string message)

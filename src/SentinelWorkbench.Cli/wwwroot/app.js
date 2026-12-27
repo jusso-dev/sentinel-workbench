@@ -294,8 +294,17 @@ async function setEnabled(rule, enabled, after) {
   });
 }
 
+// Queries that were edited and are not saved, by rule. They outlive the page, so trying one in KQL or looking something up
+// does not lose it.
+const drafts = new Map();
+window.addEventListener("beforeunload", e => { if (drafts.size) e.preventDefault(); });
+
+// A text box turns every line ending into \n, so a query has to be compared the same way.
+const sameQuery = (a, b) => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
+
 async function ruleView(source, id) {
   const mine = visit;
+  const key = `${source}/${id}`;
   render(main, back("rules", "Rules"), ghost("the rule", 5));
   let rule;
   try { rule = await api(`/rules/${source}/${encodeURIComponent(id)}`); }
@@ -304,42 +313,79 @@ async function ruleView(source, id) {
 
   const definition = h("pre", { class: "block", tabindex: "0" });
   const modified = h("span");
-  const kql = rule.query === null || rule.query === undefined ? null : editor(rule.query, "Rule query");
-  const messages = h("div");
   const problems = h("div");
   const status = h("span");
   const switcher = h("span");
-  const show = () => {
+  const messages = h("div");
+  const overtaken = h("div");
+  const unsaved = h("span", { class: "count", role: "status" });
+  const save = h("button", { type: "button", class: "primary" }, "Save query to tenant");
+  const revert = h("button", { type: "button" }, "Discard changes");
+  let saving = false;
+
+  // The version an edit started from. It is sent with the edit, so that nothing someone else did since then is replaced.
+  let base = drafts.get(key)?.base || { query: rule.query, etag: rule.etag };
+  const kql = rule.query === null || rule.query === undefined ? null : editor(drafts.get(key)?.text ?? rule.query, "Rule query");
+  const edited = () => !sameQuery(kql.input.value, base.query);
+
+  function show() {
     render(status, state(rule.status));
     render(switcher, toggle(rule, reload, " rule"));
     render(modified, when(rule.modified) || "Not known");
     render(problems, rule.problems.map(p => h("div", { class: "note warning" }, h("p", {}, h("strong", {}, p.title + ". "), p.detail))));
     definition.textContent = rule.yaml;
-  };
+    if (!kql) return;
+
+    // An edit only moves on to the latest version of the rule while the query in it is still the one that was edited.
+    const untouched = !edited() || sameQuery(kql.input.value, rule.query);
+    if (untouched || sameQuery(rule.query, base.query)) base = { query: rule.query, etag: rule.etag };
+    if (untouched) kql.set(rule.query);
+    changed();
+  }
+
+  function changed() {
+    const dirty = edited(), theirs = dirty && !sameQuery(rule.query, base.query);
+    if (dirty) drafts.set(key, { text: kql.input.value, base }); else drafts.delete(key);
+    save.disabled = saving || !dirty || theirs;
+    revert.disabled = saving || !dirty;
+    unsaved.textContent = dirty ? "Not saved" : "";
+    render(overtaken, theirs && h("div", { class: "note warning" }, h("p", {}, h("strong", {}, "Someone else changed this query after you started. "),
+      "Yours cannot be saved over it. Copy what you want to keep, then discard your changes to see theirs.")));
+  }
+
   // Reads the rule back after every change, so the status, definition and version tag always agree.
   async function reload() {
-    Object.assign(rule, await api(`/rules/${source}/${encodeURIComponent(id)}`));
+    const latest = await api(`/rules/${source}/${encodeURIComponent(id)}`);
+    if (mine !== visit) return;
+    Object.assign(rule, latest);
     show();
   }
-  show();
 
-  const save = h("button", { type: "button", class: "primary", disabled: true }, "Save query to tenant");
-  const revert = h("button", { type: "button", disabled: true }, "Discard changes");
+  show();
   if (kql) {
-    const changed = () => { save.disabled = revert.disabled = kql.input.value === rule.query; };
     kql.input.addEventListener("input", changed);
-    revert.addEventListener("click", () => { kql.set(rule.query); render(messages); changed(); });
+    revert.addEventListener("click", () => { base = { query: rule.query, etag: rule.etag }; kql.set(rule.query); render(messages); changed(); });
     save.addEventListener("click", async () => {
-      save.disabled = true;
+      const query = kql.input.value;
+      saving = true;
+      changed();
       try {
-        const query = kql.input.value;
-        await api(`/rules/${source}/${encodeURIComponent(id)}/query`, { method: "PUT", body: { query, etag: rule.etag, original: rule.query } });
-        await reload();
+        const saved = await api(`/rules/${source}/${encodeURIComponent(id)}/query`, { method: "PUT", body: { query, etag: base.etag, original: base.query } });
+        base = { query: saved.query ?? query, etag: saved.etag };
         ruleData = null;
-        kql.set(rule.query);
+        // Anything typed in the meantime stays, as an edit of what was just saved.
+        if (kql.input.value === query) kql.set(base.query);
         render(messages);
+        await reload();
         toast("Query saved. Run 'gitops pull' to bring this change into Git.");
-      } catch (error) { render(messages, problem(error)); }
+      } catch (error) {
+        render(messages, problem(error));
+        if (error.status === 409) {
+          await reload().catch(() => {});
+          render(messages, sameQuery(rule.query, base.query) && problem({ message: "Someone else changed this rule after you opened it, but not its query. Nothing was saved yet. Save again to keep their change and yours." }));
+        }
+      }
+      saving = false;
       changed();
     });
   }
@@ -354,9 +400,9 @@ async function ruleView(source, id) {
     rule.description && h("p", { class: "text" }, rule.description),
     problems,
     kql && [
-      h("h2", {}, "Query"), messages, kql.node,
+      h("h2", {}, "Query"), overtaken, messages, kql.node,
       h("div", { class: "row tools" }, save, revert,
-        h("button", { type: "button", onclick: () => { pending = { query: kql.input.value, engine: source === "sentinel" ? "logs" : "hunting", ...(rule.window && { since: rule.window }) }; location.hash = "#/kql"; } }, "Open in KQL"))],
+        h("button", { type: "button", onclick: () => { pending = { query: kql.input.value, engine: source === "sentinel" ? "logs" : "hunting", ...(rule.window && { since: rule.window }) }; location.hash = "#/kql"; } }, "Open in KQL"), unsaved)],
     h("h2", {}, "Settings"),
     definition);
 }

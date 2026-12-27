@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.8.6
+
+- On a rule's page, saving a query no longer overwrites a colleague's change without a warning. This could happen when they changed the query while you had the page open and you then turned the rule on or off, which also accepted their version as the one you had seen. The page now says that someone else changed the query, and shows theirs when you discard yours.
+- An edited query is kept when you leave a rule's page, such as to try it in KQL, and is still there when you come back. The browser asks before it closes the tab with a query that is not saved.
+- A query that was saved with Windows line endings no longer counts as changed when it is not.
+
 ## 0.8.5
 
 - `gitops pull` no longer replaces a rule or query file that has changes you have not committed to Git. Before, those changes were lost, and the output only said "updated". The file is now listed as kept. Commit the changes first, or use the new `--force` option to replace them.
