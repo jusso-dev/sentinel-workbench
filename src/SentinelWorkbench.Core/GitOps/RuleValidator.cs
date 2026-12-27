@@ -191,9 +191,9 @@ public static partial class RuleValidator
                 c.QueryError($"The query is {query.Length:N0} characters. Sentinel allows {MaxSentinelQueryLength:N0}.");
             }
 
-            if (WildcardSearch().IsMatch(query))
+            if (analysis?.EveryTable is { } every)
             {
-                c.QueryError("Sentinel rejects rules that use 'search *' or 'union *'.");
+                c.QueryIssue(new(true, every.Line, every.Column, "Sentinel rejects rules that use 'search *' or 'union *'."));
             }
         }
 
@@ -744,9 +744,6 @@ public static partial class RuleValidator
 
     [GeneratedRegex(@"^T\d{4}(\.\d{3})?\z")]
     private static partial Regex TechniquePattern();
-
-    [GeneratedRegex(@"\b(search|union)\s+(\w+\s*=\s*\S+\s+)*\*")]
-    private static partial Regex WildcardSearch();
 
     [GeneratedRegex(@"\{\{([^{}]+)\}\}")]
     private static partial Regex Placeholder();

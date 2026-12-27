@@ -52,7 +52,7 @@ Known gaps in Defender custom detections, from [Microsoft's comparison page](htt
 
 Two more limits to know about:
 
-- **NRT, ML and Threat Intelligence rules need a preview API.** Microsoft's stable `2025-09-01` version only documents Scheduled, Fusion and Microsoft incident creation rules. The tool uses `2025-07-01-preview` for the other three. You can change it with `workspace.previewApiVersion`.
+- **NRT, ML and Threat Intelligence rules need a preview API.** Microsoft's stable `2025-09-01` version only documents Scheduled, Fusion and Microsoft incident creation rules. The tool uses `2025-07-01-preview` for the other three, and for a Scheduled or Fusion rule with settings that only that version has: sub-techniques, Sentinel entity mappings, and the source settings and exclusions of Fusion. You can change it with `workspace.previewApiVersion`.
 - **The custom detections API is only in the global cloud.** Microsoft does not offer it for US Government or China.
 
 ## Quick start

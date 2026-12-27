@@ -17,6 +17,17 @@ public static class RuleKinds
     /// <summary>Kinds missing from the stable 2025-09-01 schema. Microsoft only documents them in preview versions.</summary>
     public static bool IsPreviewOnly(string kind) => kind is Nrt or Ml or ThreatIntelligence;
 
+    /// <summary>
+    /// Settings that only the preview versions have, for the kinds that the stable one does document. The stable version leaves
+    /// them out of what it returns, and a write replaces the whole rule.
+    /// </summary>
+    public static IReadOnlyList<string> PreviewSettings(string kind) => kind switch
+    {
+        Scheduled => ["subTechniques", "sentinelEntitiesMappings"],
+        Fusion => ["sourceSettings", "scenarioExclusionPatterns"],
+        _ => [],
+    };
+
     public static bool HasQuery(string kind) => kind is Scheduled or Nrt;
 
     /// <summary>Kinds where Microsoft owns everything except the on/off switch.</summary>

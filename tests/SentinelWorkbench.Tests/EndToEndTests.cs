@@ -73,6 +73,23 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Sub_techniques_reach_sentinel_and_stay_there()
+    {
+        const string Id = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        const string File = "detections/sentinel/password-spray-against-entra-id-accounts.yaml";
+        await Run("gitops", "pull");
+        _repo.Write(File, _repo.Read(File) + "subTechniques:\n  - T1110.003\n");
+        string[] Live() => [.. _tenant.AlertRules[Id]["properties"]!["subTechniques"]?.AsArray().Select(t => (string)t!) ?? []];
+
+        Assert.Equal(0, (await Run("rules", "apply", "--yes", "--file", File)).ExitCode);
+        Assert.Equal(["T1110.003"], Live());
+        Assert.Contains("1 in sync", (await Run("rules", "apply", "--yes", "--file", File)).Out);
+
+        Assert.Equal(0, (await Run("rules", "disable", Id)).ExitCode);
+        Assert.Equal(["T1110.003"], Live());
+    }
+
+    [Fact]
     public async Task Rules_that_could_not_be_read_are_never_planned_as_new()
     {
         await Run("gitops", "pull");
@@ -86,7 +103,7 @@ public sealed class CliTests : IAsyncLifetime
             var result = await Run(command);
             Assert.Equal(1, result.ExitCode);
             Assert.Contains("'Break glass account used' (NRT)", result.Error);
-            Assert.Contains("fix:   NRT, ML and Threat Intelligence rules may be missing", result.Error);
+            Assert.Contains("fix:   NRT, ML and Threat Intelligence rules, and the sub-techniques of other rules, may be missing", result.Error);
         }
 
         Assert.All(_tenant.Calls, c => Assert.DoesNotMatch("^(PUT|PATCH|POST /v1.0/security/rules|DELETE)", c));
@@ -349,7 +366,7 @@ public sealed class CliTests : IAsyncLifetime
         var partial = await Run(command);
         Assert.Equal(0, partial.ExitCode);
         Assert.DoesNotContain("break glass", partial.Out, StringComparison.OrdinalIgnoreCase);
-        Assert.StartsWith("warning: NRT, ML and Threat Intelligence rules may be missing", partial.Error);
+        Assert.StartsWith("warning: NRT, ML and Threat Intelligence rules, and the sub-techniques of other rules, may be missing", partial.Error);
     }
 
     [Fact]

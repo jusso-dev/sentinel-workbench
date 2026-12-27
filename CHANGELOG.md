@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.10.4
+
+- The sub-techniques of a Scheduled rule are kept. Microsoft's stable API does not have them, and the tool only used that version for these rules. So a file with `subTechniques`, such as one from `rules import`, showed as drift after every apply. Editing a rule or turning it on or off wrote it back without them. The same went for `sentinelEntitiesMappings`, and for the source settings and exclusions of a Fusion rule. These are now read from the preview API, and a rule that has them is written with it.
+- **Run `gitops pull` once after you update.** Files from earlier versions do not hold these settings. The plan names a rule where this matters, and apply keeps what the tenant has. To remove a setting on purpose, delete it from a file that had it, or set it to an empty list, such as `subTechniques: []`.
+- `detections migrate` now sees the sub-techniques of a rule in the tenant.
+- A comment or a text that mentions `search *` or `union *` is no longer an error. When a query does use one, the error names its line.
+
 ## 0.10.3
 
 - Eight operators are no longer reported as "not a KQL operator": `graph-to-table`, `graph-shortest-paths`, `graph-mark-components`, `graph-where-nodes`, `graph-where-edges`, `project-by-names`, `macro-expand` and `assert-schema`. The error blocked the plan for a rule that used one of them.

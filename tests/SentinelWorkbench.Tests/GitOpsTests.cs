@@ -244,6 +244,20 @@ public sealed class RepositoryTests
         Assert.Contains(RuleValidator.Validate(Make.Live(Make.Scheduled().With(property, value)).Document), f => f.IsError && f.Message.Contains(message));
 
     [Theory]
+    [InlineData("T\n| union *", 2)]
+    [InlineData("let All = union withsource = Name isfuzzy=true *;\nAll", 1)]
+    [InlineData("search kind=case_sensitive * | where x", 1)]
+    [InlineData("search // every table\n*", 1)]
+    [InlineData("// A rule cannot use union *\nT | where A has 'search *'", null)]
+    [InlineData("union Security*, T", null)]
+    [InlineData("search in (T, U) 'x'", null)]
+    public void Reading_every_table_is_an_error_on_its_own_line(string query, int? line)
+    {
+        var findings = RuleValidator.Validate(Make.Live(Make.Scheduled().With("query", query)).Document with { QueryFile = "a.kql" });
+        Assert.Equal(line is { } l ? [l] : [], findings.Where(f => f.Message.Contains("rejects rules")).Select(f => f.Line));
+    }
+
+    [Theory]
     [InlineData("PT5M", "P1D", null)]
     [InlineData("PT1H", "P14D", null)]
     [InlineData("PT30M", "PT48H", false)]
@@ -803,6 +817,57 @@ public sealed class PlannerTests
         Assert.Equal(1, json.Int("summary", "modified"));
         Assert.Equal("severity", json.Arr("changes")![0]!.Arr("fields")![0].Str("path"));
         Assert.Equal(["careful"], json.Strings("warnings"));
+    }
+}
+
+public sealed class PreviewSettingsTests
+{
+    private static readonly JsonObject Tagged = Make.Scheduled().With("subTechniques", new JsonArray("T1078.004"));
+
+    private static RuleDocument Doc(JsonObject raw) => Make.Live(raw).Document;
+
+    private static LiveRules Live(JsonObject raw, string? unread = null) => new([Make.Live(raw)], []) { PreviewRulesUnread = unread };
+
+    [Fact]
+    public void File_that_never_had_a_setting_does_not_remove_it()
+    {
+        var file = Doc(Make.Scheduled());
+        var same = Planner.Build([file], Live(Tagged), [file]);
+        Assert.False(same.HasChanges);
+        Assert.Contains("subTechniques of 'Test rule'. Apply keeps them.", Assert.Single(same.Warnings));
+
+        var edited = Assert.Single(Planner.Build([Doc(Make.Scheduled().With("severity", "High"))], Live(Tagged), [file]).Items);
+        Assert.Equal((ChangeKind.Modified, "severity"), (edited.Change, Assert.Single(edited.Fields).Path));
+        Assert.Equal(["T1078.004"], edited.Desired!.ToPayload().Strings("subTechniques"));
+        Assert.False(file.Body.ContainsKey("subTechniques"));
+    }
+
+    [Fact]
+    public void Setting_removed_from_a_file_is_cleared()
+    {
+        var plan = Planner.Build([Doc(Make.Scheduled())], Live(Tagged), [Doc(Tagged)]);
+        var item = Assert.Single(plan.Items);
+        Assert.Equal((ChangeKind.Modified, "subTechniques"), (item.Change, Assert.Single(item.Fields).Path));
+        Assert.Equal("[]", item.Desired!.ToPayload()["subTechniques"]!.ToJsonString());
+        Assert.Empty(plan.Warnings);
+    }
+
+    [Fact]
+    public void Settings_that_could_not_be_read_are_neither_compared_nor_pulled()
+    {
+        var unread = Live(Make.Scheduled(), "Try again.");
+        Assert.Equal("Try again.", Assert.Throws<WorkbenchException>(() => Planner.Build([Doc(Tagged)], unread, null)).Fix);
+        Assert.False(Planner.Build([Doc(Make.Scheduled())], unread, null).HasChanges);
+
+        using var repo = new TempRepo();
+        repo.WriteRule(Tagged);
+        Assert.Equal(PullOutcome.Unchanged, Assert.Single(Puller.Run(repo.Config, unread, false)).Outcome);
+        Assert.Equal(PullOutcome.Updated, Assert.Single(Puller.Run(repo.Config, Live(Make.Scheduled().With("severity", "High"), "Try again."), false)).Outcome);
+        Assert.Contains("T1078.004", repo.Read("detections/sentinel/rule-1.yaml"));
+
+        // Once it can be read, a setting that is gone in the tenant goes from the file too.
+        Puller.Run(repo.Config, Live(Make.Scheduled()), false);
+        Assert.DoesNotContain("T1078.004", repo.Read("detections/sentinel/rule-1.yaml"));
     }
 }
 

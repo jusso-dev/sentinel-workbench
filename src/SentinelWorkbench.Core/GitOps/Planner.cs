@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.Defender;
 using SentinelWorkbench.Sentinel;
@@ -72,7 +73,7 @@ public static class Planner
     public static Plan Build(IReadOnlyList<RuleDocument> desired, LiveRules live, IReadOnlyList<RuleDocument>? baseRules, bool baseWasDeployed = false)
     {
         // A live rule that was not read would look new, and applying it would overwrite the tenant without any check.
-        if (desired.Where(live.MayHaveMissed).ToList() is { Count: > 0 } unknown)
+        if (desired.Where(live.CannotCompare).ToList() is { Count: > 0 } unknown)
         {
             throw new WorkbenchException(
                 $"No plan was made, because Git has {unknown.Count} rule(s) whose live version could not be read, such as '{unknown[0].DisplayName}' ({unknown[0].Kind}). " +
@@ -82,10 +83,18 @@ public static class Planner
         var liveByKey = live.Rules.ToDictionary(r => r.Document.Key);
         var baseByKey = (baseRules ?? []).DistinctBy(r => r.Key).ToDictionary(r => r.Key);
         var items = new List<PlanItem>();
-        foreach (var rule in desired)
+        var kept = new List<string>();
+        foreach (var file in desired)
         {
-            items.Add(liveByKey.Remove(rule.Key, out var current)
-                ? Compare(rule, current, baseByKey.GetValueOrDefault(rule.Key))
+            var rule = file;
+            var previous = baseByKey.GetValueOrDefault(rule.Key);
+            if (liveByKey.Remove(rule.Key, out var current))
+            {
+                KeepUnlisted(ref rule, ref previous, current.Document, kept);
+            }
+
+            items.Add(current is not null
+                ? Compare(rule, current, previous)
                 : Item(ChangeKind.Added, rule, null) with { AutomatedActions = DetectionRule.ActionsIn(rule.Body) });
         }
 
@@ -108,7 +117,33 @@ public static class Planner
 
         return new Plan(
             [.. items.OrderBy(i => i.Change).ThenBy(i => i.Source).ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)],
-            live.Warnings);
+            kept.Count == 0 ? live.Warnings : [.. live.Warnings,
+                $"{kept.Count} rule(s) have settings in the tenant that their files do not hold, such as {kept[0]}. Apply keeps them. Run 'gitops pull' to add them to the files."]);
+    }
+
+    /// <summary>
+    /// Until 0.10.4 the settings that only the preview API has were not read, so files from then lack them. Leaving them out is
+    /// not a wish to remove them, unless the file had them before.
+    /// </summary>
+    private static void KeepUnlisted(ref RuleDocument rule, ref RuleDocument? previous, RuleDocument live, List<string> kept)
+    {
+        var (body, before) = (rule.Body, previous?.Body);
+        var unlisted = rule.PreviewSettings.Where(n => live.Body.ContainsKey(n) && !body.ContainsKey(n)).ToList();
+        var removed = unlisted.Where(n => before?.ContainsKey(n) == true).ToList();
+        if (unlisted.Except(removed).ToList() is { Count: > 0 } unknown)
+        {
+            rule = rule.WithSettingsOf(live, unknown);
+            previous = previous?.WithSettingsOf(live, unknown);
+            kept.Add($"{string.Join(" and ", unknown)} of '{rule.DisplayName}'");
+        }
+
+        if (removed.Count > 0)
+        {
+            // An empty list says so to the preview API. The stable one would not know what to clear.
+            var cleared = rule.Body.CloneObject();
+            removed.ForEach(n => cleared[n] = new JsonArray());
+            rule = rule with { Body = cleared };
+        }
     }
 
     /// <summary>

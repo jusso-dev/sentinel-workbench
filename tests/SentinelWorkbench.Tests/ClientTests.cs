@@ -58,6 +58,53 @@ public sealed class SentinelClientTests
     }
 
     [Theory]
+    [InlineData("Scheduled", "subTechniques")]
+    [InlineData("Scheduled", "sentinelEntitiesMappings")]
+    [InlineData("Fusion", "sourceSettings")]
+    [InlineData("Fusion", "scenarioExclusionPatterns")]
+    public async Task Settings_that_only_the_preview_version_has_survive_a_small_change(string kind, string setting)
+    {
+        var stable = Make.Scheduled();
+        stable["kind"] = kind;
+        var preview = stable.With(setting, new JsonArray("keep me"));
+        var http = new FakeHttp(r => r.Method == HttpMethod.Put ? Make.Json(r.Body!)
+            : r.Url.AbsolutePath.EndsWith("alertRules", StringComparison.Ordinal) ? List(r.Url.Query.Contains("preview") ? preview : stable)
+            : Make.Json((r.Url.Query.Contains("preview") ? preview : stable).ToText()));
+        var client = new SentinelClient(Make.Api(http), Make.Workspace);
+
+        Assert.Equal(["keep me"], Assert.Single((await client.ListAsync(default)).Rules).Properties.Strings(setting));
+        await client.SetEnabledAsync("rule-1", false, default);
+
+        Assert.Equal("?api-version=2025-07-01-preview", http.Requests[^1].Url.Query);
+        Assert.Equal("""["keep me"]""", http.Requests[^1].Json["properties"]![setting]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task Rule_without_preview_settings_is_written_with_the_stable_version(HttpStatusCode? preview)
+    {
+        var http = new FakeHttp(r => r.Method == HttpMethod.Put ? Make.Json(r.Body!)
+            : r.Url.Query.Contains("preview") && preview is { } status ? Make.Error(status)
+            : Make.Json((r.Url.Query.Contains("preview") ? Make.Scheduled().With("subTechniques", new JsonArray()) : Make.Scheduled()).ToText()));
+
+        await new SentinelClient(Make.Api(http), Make.Workspace).SetEnabledAsync("rule-1", false, default);
+
+        Assert.Equal((HttpMethod.Put, "?api-version=2025-09-01"), (http.Requests[^1].Method, http.Requests[^1].Url.Query));
+    }
+
+    [Fact]
+    public async Task Rule_is_not_changed_when_its_preview_settings_could_not_be_read()
+    {
+        var http = new FakeHttp(r => r.Url.Query.Contains("preview") ? Make.Error(HttpStatusCode.InternalServerError) : Make.Json(Make.Scheduled().ToText()));
+
+        await Assert.ThrowsAsync<ApiException>(() => new SentinelClient(Make.Api(http), Make.Workspace).SetEnabledAsync("rule-1", false, default));
+
+        Assert.All(http.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
+    }
+
+    [Theory]
     [InlineData("High", true)]
     [InlineData("Low", false)]
     public async Task Save_whose_answer_was_lost_is_not_blamed_on_someone_else(string live, bool saved)

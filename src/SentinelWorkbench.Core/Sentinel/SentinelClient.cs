@@ -7,7 +7,7 @@ using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Sentinel;
 
-/// <param name="Warning">Set when the NRT, ML and Threat Intelligence rules could not be read, so <paramref name="Rules"/> is incomplete.</param>
+/// <param name="Warning">Set when the preview API could not be read, so <paramref name="Rules"/> lacks some rules and settings.</param>
 public sealed record AlertRuleList(IReadOnlyList<AlertRule> Rules, string? Warning);
 
 public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
@@ -16,7 +16,8 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
     private static readonly string[] TemplateReadOnlyProperties = ["displayName", "description", "severity", "tactics", "techniques", "subTechniques"];
 
     /// <summary>
-    /// Reads the stable API for the kinds it documents and the preview API for NRT, ML and Threat Intelligence.
+    /// Reads the stable API for the kinds it documents, and the preview API for NRT, ML and Threat Intelligence rules and for
+    /// the settings in <see cref="RuleKinds.PreviewSettings"/>.
     /// If only the preview call fails, the stable rules are still returned along with a warning.
     /// </summary>
     public async Task<AlertRuleList> ListAsync(CancellationToken cancellationToken)
@@ -33,11 +34,15 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
                 {
                     rules[rule.Id] = rule;
                 }
+                else if (rules.TryGetValue(rule.Id, out var known))
+                {
+                    AddPreviewSettings(known, rule);
+                }
             }
         }
         catch (ApiException ex)
         {
-            warning = $"NRT, ML and Threat Intelligence rules may be missing: API version {workspace.PreviewApiVersion} failed with HTTP {(int)ex.Status}. " +
+            warning = $"NRT, ML and Threat Intelligence rules, and the sub-techniques of other rules, may be missing: API version {workspace.PreviewApiVersion} failed with HTTP {(int)ex.Status}. " +
                 (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound ? "Set workspace.previewApiVersion to a version your region supports." : "Try again in a few minutes.");
         }
 
@@ -57,12 +62,14 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
 
     public async Task<AlertRule> GetAsync(string id, CancellationToken cancellationToken)
     {
+        AlertRule? stable = null;
         try
         {
             var rule = new AlertRule(await api.SendAsync(Operations.ReadAlertRules, HttpMethod.Get, RulePath(id, workspace.ApiVersion), null, cancellationToken));
-            if (!RuleKinds.IsPreviewOnly(rule.Kind))
+            stable = RuleKinds.IsPreviewOnly(rule.Kind) ? null : rule;
+            if (stable is not null && RuleKinds.PreviewSettings(stable.Kind).Count == 0)
             {
-                return rule;
+                return stable;
             }
         }
         catch (ApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
@@ -70,7 +77,34 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
             // Preview-only kinds are not in the stable schema, so look there before reporting a missing rule.
         }
 
-        return new AlertRule(await api.SendAsync(Operations.ReadAlertRules, HttpMethod.Get, RulePath(id, workspace.PreviewApiVersion), null, cancellationToken));
+        try
+        {
+            var preview = new AlertRule(await api.SendAsync(Operations.ReadAlertRules, HttpMethod.Get, RulePath(id, workspace.PreviewApiVersion), null, cancellationToken));
+            if (stable is null)
+            {
+                return preview;
+            }
+
+            AddPreviewSettings(stable, preview);
+        }
+        catch (ApiException ex) when (stable is not null && ex.Status is (HttpStatusCode.NotFound or HttpStatusCode.BadRequest))
+        {
+            // This region does not have the preview version. Any other failure is reported, because the rule would be
+            // written back without the settings that were not read.
+        }
+
+        return stable!;
+    }
+
+    private static void AddPreviewSettings(AlertRule rule, AlertRule preview)
+    {
+        foreach (var name in RuleKinds.PreviewSettings(rule.Kind))
+        {
+            if (preview.Properties[name] is { } value and not JsonArray { Count: 0 })
+            {
+                rule.Properties[name] = value.DeepClone();
+            }
+        }
     }
 
     /// <summary>PUT replaces the whole rule. Passing the etag makes ARM reject the write if the rule changed since it was read.</summary>
@@ -84,7 +118,7 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
 
         try
         {
-            return new AlertRule(await api.SendAsync(Operations.WriteAlertRules, HttpMethod.Put, RulePath(id, VersionFor(kind)), body, cancellationToken));
+            return new AlertRule(await api.SendAsync(Operations.WriteAlertRules, HttpMethod.Put, RulePath(id, VersionFor(kind, properties)), body, cancellationToken));
         }
         catch (ApiException ex) when (etag is not null
             && (ex.Status == HttpStatusCode.PreconditionFailed || (ex.Status == HttpStatusCode.Conflict && ex.ApiMessage.Contains("Newer instance", StringComparison.OrdinalIgnoreCase))))
@@ -159,5 +193,7 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
 
     private string RulePath(string id, string apiVersion) => $"{RulesPath}/{Uri.EscapeDataString(id)}?api-version={apiVersion}";
 
-    private string VersionFor(string kind) => RuleKinds.IsPreviewOnly(kind) ? workspace.PreviewApiVersion : workspace.ApiVersion;
+    /// <param name="properties">What is written. An empty setting counts too, because only the preview version can clear it.</param>
+    private string VersionFor(string kind, JsonObject? properties = null) =>
+        RuleKinds.IsPreviewOnly(kind) || RuleKinds.PreviewSettings(kind).Any(n => properties?[n] is not null) ? workspace.PreviewApiVersion : workspace.ApiVersion;
 }

@@ -46,6 +46,24 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
     /// <summary>True when the rule would run. A Sentinel rule that does not say is on, as in <see cref="ToPayload"/>.</summary>
     public bool IsEnabled => Source == RuleSource.Sentinel ? Body.Bool("enabled") != false : Body.Str("status") == DetectionRule.Enabled;
 
+    /// <summary>The settings of this rule that only Microsoft's preview API has.</summary>
+    public IReadOnlyList<string> PreviewSettings => Source == RuleSource.Sentinel ? RuleKinds.PreviewSettings(Kind ?? "") : [];
+
+    /// <summary>The same rule with the given settings of another version of it, where that has them.</summary>
+    public RuleDocument WithSettingsOf(RuleDocument other, IEnumerable<string> names)
+    {
+        var body = Body.CloneObject();
+        foreach (var name in names)
+        {
+            if (other.Body[name] is { } value)
+            {
+                body[name] = value.DeepClone();
+            }
+        }
+
+        return this with { Body = body };
+    }
+
     public string Key => $"{Source}/{Id.ToLowerInvariant()}";
 
     public static RuleDocument From(AlertRule rule) =>

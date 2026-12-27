@@ -12,6 +12,9 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
 {
     public bool HasErrors => Issues.Any(i => i.IsError);
 
+    /// <summary>Where the query reads every table, with "search *" or "union *", or null.</summary>
+    public KqlToken? EveryTable { get; private init; }
+
     public static KqlAnalysis Run(string query)
     {
         var issues = new List<KqlIssue>();
@@ -44,7 +47,33 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             columns,
             tokens.Where(t => t.Kind == KqlTokenKind.Word).Select(t => t.Text).ToHashSet(StringComparer.Ordinal),
             operators,
-            all.Count != tokens.Count);
+            all.Count != tokens.Count)
+        {
+            EveryTable = FindEveryTable(tokens),
+        };
+    }
+
+    private static KqlToken? FindEveryTable(List<KqlToken> tokens)
+    {
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].Is("search") || tokens[i].Is("union"))
+            {
+                // Settings come first, as in "union isfuzzy=true *".
+                var next = i + 1;
+                while (next + 2 < tokens.Count && tokens[next].Kind == KqlTokenKind.Word && tokens[next + 1].Is("="))
+                {
+                    next += 3;
+                }
+
+                if (next < tokens.Count && tokens[next].Is("*"))
+                {
+                    return tokens[i];
+                }
+            }
+        }
+
+        return null;
     }
 
     private static void CheckBrackets(List<KqlToken> tokens, List<KqlIssue> issues)

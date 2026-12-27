@@ -119,9 +119,9 @@ public sealed class MockServer : IAsyncDisposable
         _app.MapGet(Workspace, () => Json(new JsonObject { ["properties"] = new JsonObject { ["customerId"] = "11111111-2222-3333-4444-555555555555" } }));
         _app.MapGet(Workspace + "/providers/Microsoft.Authorization/permissions", () =>
             Json(List(new JsonObject { ["actions"] = new JsonArray("*/read", "Microsoft.SecurityInsights/*"), ["notActions"] = new JsonArray() })));
-        _app.MapGet(Rules, (HttpRequest request) => IsPreview(request) && PreviewListFailure is { } status ? Error(status, "Failed", "Try later.") : Json(List([.. AlertRules.Values.Where(r => IsPreview(request) || !IsPreviewKind(r))])));
+        _app.MapGet(Rules, (HttpRequest request) => IsPreview(request) && PreviewListFailure is { } status ? Error(status, "Failed", "Try later.") : Json(List([.. AlertRules.Values.Where(r => IsPreview(request) || !IsPreviewKind(r)).Select(r => InVersion(r, request))])));
         _app.MapGet(Rules + "/{id}", (string id, HttpRequest request) =>
-            AlertRules.TryGetValue(id, out var rule) && (IsPreview(request) || !IsPreviewKind(rule)) ? Json(rule) : Error(404, "NotFound", $"Rule {id} was not found."));
+            AlertRules.TryGetValue(id, out var rule) && (IsPreview(request) || !IsPreviewKind(rule)) ? Json(InVersion(rule, request)) : Error(404, "NotFound", $"Rule {id} was not found."));
         _app.MapPut(Rules + "/{id}", async (string id, HttpRequest request) =>
         {
             var body = (await JsonNode.ParseAsync(request.Body))!.AsObject();
@@ -140,6 +140,7 @@ public sealed class MockServer : IAsyncDisposable
                 return Error(409, "Conflict", "Newer instance of rule exists for this workspace.");
             }
 
+            body = InVersion(body, request);
             body["name"] = id;
             body["etag"] = $"\"{Guid.NewGuid():N}\"";
             body["properties"]!["lastModifiedUtc"] = DateTimeOffset.UtcNow.ToString("O");
@@ -298,6 +299,21 @@ public sealed class MockServer : IAsyncDisposable
     private static bool IsPreview(HttpRequest request) => request.Query["api-version"].ToString().EndsWith("-preview", StringComparison.Ordinal);
 
     private static bool IsPreviewKind(JsonObject rule) => (string?)rule["kind"] is "NRT" or "MLBehaviorAnalytics" or "ThreatIntelligence";
+
+    /// <summary>The stable version neither returns nor stores what it does not document.</summary>
+    private static JsonObject InVersion(JsonObject rule, HttpRequest request)
+    {
+        var copy = rule.DeepClone().AsObject();
+        if (!IsPreview(request) && !IsPreviewKind(rule))
+        {
+            foreach (var name in new[] { "subTechniques", "sentinelEntitiesMappings", "sourceSettings", "scenarioExclusionPatterns" })
+            {
+                copy["properties"]!.AsObject().Remove(name);
+            }
+        }
+
+        return copy;
+    }
 
     private static JsonObject Column(string name, string type) => new() { ["name"] = name, ["type"] = type };
 

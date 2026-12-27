@@ -16,11 +16,14 @@ public sealed record LiveRule(RuleDocument Document, bool AutoDisabled, string? 
 /// <summary>Everything currently deployed for the chosen sources.</summary>
 public sealed record LiveRules(IReadOnlyList<LiveRule> Rules, IReadOnlyList<string> Warnings)
 {
-    /// <summary>Why the NRT, ML and Threat Intelligence rules are missing from <see cref="Rules"/>, or null when they are all there.</summary>
+    /// <summary>Why the NRT, ML and Threat Intelligence rules, and some settings of others, are missing from <see cref="Rules"/>, or null when all is there.</summary>
     public string? PreviewRulesUnread { get; init; }
 
     /// <summary>True when this rule may exist in the tenant even though it is not in <see cref="Rules"/>.</summary>
     public bool MayHaveMissed(RuleDocument rule) => PreviewRulesUnread is not null && rule.Source == RuleSource.Sentinel && RuleKinds.IsPreviewOnly(rule.Kind ?? "");
+
+    /// <summary>True when this rule cannot be compared, because it, or settings its file has, may not have been read.</summary>
+    public bool CannotCompare(RuleDocument rule) => MayHaveMissed(rule) || (PreviewRulesUnread is not null && rule.PreviewSettings.Any(rule.Body.ContainsKey));
 
     /// <summary>Any failure is thrown, never treated as an empty tenant, so a plan cannot be built on missing data.</summary>
     public static async Task<LiveRules> FetchAsync(SentinelClient sentinel, DefenderClient defender, IReadOnlyList<RuleSource> sources, CancellationToken cancellationToken)

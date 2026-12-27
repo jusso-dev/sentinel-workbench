@@ -34,6 +34,12 @@ public static class Puller
         {
             var document = rule.Document;
             existing.Remove(document.Key, out var current);
+            if (current is not null && live.PreviewRulesUnread is not null)
+            {
+                // They are missing because they could not be read, so what the file has stays.
+                document = document.WithSettingsOf(current, document.PreviewSettings);
+            }
+
             if (current is not null && rule.AutoDisabled)
             {
                 results.Add(new(PullOutcome.KeptLocal, document.Source, document.DisplayName, current.File!, "AUTO DISABLED in the tenant. The version in Git was kept."));
