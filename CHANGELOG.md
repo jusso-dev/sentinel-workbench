@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.7.1
+
+- Saving a query on a rule's page now checks it against the whole rule. A query that no longer returns a column which an entity, a custom detail, the alert's title or a response action needs is not saved, and the page says which. Before, only the query itself was checked, so an edit could leave a live rule with alerts that name no user or device.
+
 ## 0.7.0
 
 - New command `kql test <rule file>`. It runs the rule's query over the time the rule reads, and says whether the rule would raise an alert now and why, before you deploy it. Add `--since 7d` to see how much it would find over a longer time. It works for Sentinel rules and Defender detections, and changes nothing.

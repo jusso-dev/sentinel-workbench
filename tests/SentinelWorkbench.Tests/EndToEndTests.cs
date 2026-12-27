@@ -688,6 +688,25 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, Path + "/query", Body("SigninLogs | take 3"))).Status);
     }
 
+    [Theory]
+    [InlineData("sentinel/73e01a99-5cd7-4139-a149-9f2736ff2ab5", "SigninLogs | summarize N = count() by UserPrincipalName", "does not return column 'IPAddress', which the IP entity needs")]
+    [InlineData("defender/mailbox-forwarding-external", "CloudAppEvents | project Timestamp, ReportId", "does not return column 'AccountObjectId', which 'accounts.aadUserIdColumn' needs")]
+    public async Task Query_that_breaks_the_rule_around_it_is_not_saved(string rule, string query, string message)
+    {
+        var before = (await Send(HttpMethod.Get, "/api/rules/" + rule)).Body;
+        Task<(HttpStatusCode Status, JsonObject Body)> Save(string text) =>
+            Send(HttpMethod.Put, $"/api/rules/{rule}/query", new JsonObject { ["query"] = text, ["etag"] = before.Str("etag"), ["original"] = before.Str("query") }.ToText());
+
+        var (status, body) = await Save(query);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.StartsWith("The query was not saved, because the rule would no longer work.", body.Str("error"));
+        Assert.Contains(message, body.Str("error"));
+        Assert.Equal(before.Str("query"), (await Send(HttpMethod.Get, "/api/rules/" + rule)).Body.Str("query"));
+
+        // The columns of a bare table are only known to the service, so nothing is claimed about them.
+        Assert.Equal(HttpStatusCode.OK, (await Save("SigninLogs | where x == 1")).Status);
+    }
+
     [Fact]
     public async Task Incident_list_can_be_made_longer()
     {

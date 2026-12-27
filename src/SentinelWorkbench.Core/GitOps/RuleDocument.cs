@@ -27,6 +27,22 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
 
     public string? Query => Source == RuleSource.Sentinel ? Body.Str("query") : Body.Str("queryCondition", "queryText");
 
+    /// <summary>The same rule with another query.</summary>
+    public RuleDocument WithQuery(string query)
+    {
+        var body = Body.CloneObject();
+        if (Source == RuleSource.Sentinel)
+        {
+            body["query"] = query;
+        }
+        else
+        {
+            body["queryCondition"] = new JsonObject { ["queryText"] = query };
+        }
+
+        return this with { Body = body, QueryFile = null };
+    }
+
     /// <summary>True when the rule would run. A Sentinel rule that does not say is on, as in <see cref="ToPayload"/>.</summary>
     public bool IsEnabled => Source == RuleSource.Sentinel ? Body.Bool("enabled") != false : Body.Str("status") == DetectionRule.Enabled;
 

@@ -93,9 +93,16 @@ internal static class WebApi
         api.MapPost("/rules/defender/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
             Json(Row(await workbench.Defender.SetEnabledAsync(id, body.Enabled, cancellationToken))));
         api.MapPut("/rules/sentinel/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
-            Json(Row(await workbench.Sentinel.SetQueryAsync(id, Checked(body.Query), body.Etag, cancellationToken))));
+        {
+            Check(RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)), body.Query);
+            return Json(Row(await workbench.Sentinel.SetQueryAsync(id, body.Query, body.Etag, cancellationToken)));
+        });
         api.MapPut("/rules/defender/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
-            Json(Row(await workbench.Defender.SetQueryAsync(id, Checked(body.Query), body.Original ?? throw new WorkbenchException("The request did not say which query was edited."), cancellationToken))));
+        {
+            var original = body.Original ?? throw new WorkbenchException("The request did not say which query was edited.");
+            Check(RuleDocument.From(await workbench.Defender.GetAsync(id, cancellationToken)), body.Query);
+            return Json(Row(await workbench.Defender.SetQueryAsync(id, body.Query, original, cancellationToken)));
+        });
 
         api.MapGet("/incidents", async (string? severity, string? status, string? owner, string? since, int? limit, CancellationToken cancellationToken) =>
         {
@@ -328,11 +335,23 @@ internal static class WebApi
         return row;
     }
 
-    /// <summary>Stops an obviously broken query from being saved to a live rule.</summary>
-    private static string Checked(string query) =>
-        KqlAnalysis.Run(query).Issues.FirstOrDefault(i => i.IsError) is { } issue
-            ? throw new WorkbenchException($"The query was not saved. Line {issue.Line}: {issue.Message}")
-            : query;
+    /// <summary>
+    /// Stops a query from being saved to a live rule when it is broken, or when it breaks the rule around it, such as an entity
+    /// that is mapped to a column the query no longer returns. What was already wrong with the rule does not stand in the way.
+    /// </summary>
+    private static void Check(RuleDocument rule, string query)
+    {
+        if (KqlAnalysis.Run(query).Issues.FirstOrDefault(i => i.IsError) is { } issue)
+        {
+            throw new WorkbenchException($"The query was not saved. Line {issue.Line}: {issue.Message}");
+        }
+
+        static IEnumerable<string> Errors(RuleDocument document) => RuleValidator.Validate(document).Where(f => f.IsError).Select(f => f.Message);
+        if (Errors(rule.WithQuery(query)).Except(Errors(rule)).ToList() is { Count: > 0 } broken)
+        {
+            throw new WorkbenchException($"The query was not saved, because the rule would no longer work. {string.Join(' ', broken)}");
+        }
+    }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
