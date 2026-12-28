@@ -634,6 +634,13 @@ public sealed class MigrationTests
         var detection = Make.Detection();
         detection["queryCondition"]!["queryText"] = "SigninLogs  \r\n| project TimeGenerated, IPAddress\r\n";
         Assert.Equal("det-1", Migration.Assess(new AlertRule(Make.Scheduled()), [new DetectionRule(detection)]).MatchingDetectionId);
+
+        // The ID stays when the name and the query were changed, and it wins over another detection with the same name.
+        var converted = Make.Detection("RULE-1", "Renamed");
+        var found = Migration.Assess(new AlertRule(Make.Scheduled("rule-1")), [new DetectionRule(detection), new DetectionRule(converted)]);
+        Assert.Equal(("RULE-1", true), (found.MatchingDetectionId, found.BothOn));
+        Assert.False(Migration.Assess(new AlertRule(Make.Scheduled("rule-1", enabled: false)), [new DetectionRule(converted)]).BothOn);
+        Assert.False(Migration.Assess(new AlertRule(Make.Scheduled("rule-1")), [new DetectionRule(Make.Detection("rule-1", status: "disabled"))]).BothOn);
     }
 }
 

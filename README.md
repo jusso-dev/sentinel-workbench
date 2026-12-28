@@ -234,7 +234,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections health` | The same as `rules health`, for custom detections |
 | `detections create --file`, `update --file` | Deploy one custom detection. `update` shows the change and asks first |
 | `detections enable`, `disable`, `delete` | Change or remove one |
-| `detections migrate` | Check which Sentinel rules can become custom detections, and what each one needs first |
+| `detections migrate` | Check which Sentinel rules can become custom detections, what each one needs first, and which are on in both products |
 | `detections migrate --rule <rule> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
 | `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since`. `--owner me` shows your own, and `--status open` those that are not finished |
 | `incidents show <id>` | Show one incident with its tags, priority, alerts, evidence and comments |
@@ -347,6 +347,7 @@ To tell a Git change from portal drift, `plan` compares with an earlier commit. 
 Safety checks in `apply`:
 
 - `--dry-run` shows each step and changes nothing.
+- On your own computer, the plan warns when your checkout is behind the shared branch, because apply would then undo what others have deployed.
 - `--prune` is off by default. It stops if more than 10 rules would be deleted (`--max-prune`), or if Git has no rules for that source. It never deletes Fusion, ML or Threat Intelligence rules.
 - If someone changes a rule while `apply` is running, that rule is reported as failed and their change is kept. Azure checks this for Sentinel. For Defender, which has no such check, the tool reads the detection again just before writing it.
 - If either API cannot be read, the plan fails. It never treats a permission error as an empty tenant. NRT, ML and Threat Intelligence rules are read separately, and so are the sub-techniques of other rules. If only those cannot be read, the plan fails when Git has any of them and shows a warning when it does not.

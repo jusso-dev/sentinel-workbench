@@ -229,9 +229,14 @@ internal static class DetectionCommands
 
                 context.WriteTable(["Verdict", "Sentinel rule", "Kind", "In Defender", "To resolve", "ID"], assessments.Select(a => new[]
                 {
-                    a.Verdict, a.DisplayName, a.Kind, a.MatchingDetectionId ?? "", string.Join("; ", a.Gaps.Where(g => g.Level != GapLevel.Info).Select(g => g.Title).Distinct()), a.RuleId,
+                    a.Verdict, a.DisplayName, a.Kind, InDefender(a), string.Join("; ", a.Gaps.Where(g => g.Level != GapLevel.Info).Select(g => g.Title).Distinct()), a.RuleId,
                 }));
                 output.WriteLine($"{assessments.Count(a => a.Verdict == "ready")} ready, {assessments.Count(a => a.Verdict == "needs changes")} need changes, {assessments.Count(a => a.Verdict == "not eligible")} not eligible.");
+                if (assessments.Count(a => a.BothOn) is > 0 and var both)
+                {
+                    output.WriteLine($"{both} {(both == 1 ? "rule is" : "rules are")} on in both products, so both raise alerts. Turn the Sentinel rule off once you trust the custom detection.");
+                }
+
                 return 0;
             }
 
@@ -246,7 +251,7 @@ internal static class DetectionCommands
                 output.WriteLine($"{Text.Printable(assessment.DisplayName)} ({assessment.Kind}): {assessment.Verdict}");
                 if (assessment.MatchingDetectionId is { } match)
                 {
-                    output.WriteLine($"  A custom detection with the same name or query already exists: {match}");
+                    output.WriteLine($"  There is a custom detection for this already: {match}{(assessment.BothOn ? ". Both are on, so both raise alerts. Turn one of them off." : "")}");
                 }
 
                 foreach (var gap in assessment.Gaps)
@@ -266,6 +271,10 @@ internal static class DetectionCommands
         return command;
     }
 
+    /// <summary>The ID of the detection that a rule has there, unless it is the same one, and whether both are on.</summary>
+    private static string InDefender(MigrationAssessment rule) => rule.MatchingDetectionId is not { } id ? ""
+        : (id.Equals(rule.RuleId, StringComparison.OrdinalIgnoreCase) ? "yes" : id) + (rule.BothOn ? ", both on" : "");
+
     public static JsonObject ToJson(MigrationAssessment assessment) => new()
     {
         ["ruleId"] = assessment.RuleId,
@@ -273,6 +282,7 @@ internal static class DetectionCommands
         ["kind"] = assessment.Kind,
         ["verdict"] = assessment.Verdict,
         ["matchingDetectionId"] = assessment.MatchingDetectionId,
+        ["bothOn"] = assessment.BothOn,
         ["gaps"] = CommandContext.ToArray(assessment.Gaps.Select(g => new JsonObject { ["level"] = g.Level.ToString().ToLowerInvariant(), ["title"] = g.Title, ["detail"] = g.Detail })),
     };
 }

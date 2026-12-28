@@ -23,6 +23,9 @@ public sealed record MigrationGap(GapLevel Level, string Title, string Detail);
 
 public sealed record MigrationAssessment(string RuleId, string DisplayName, string Kind, IReadOnlyList<MigrationGap> Gaps, string? MatchingDetectionId)
 {
+    /// <summary>True when the rule and the detection that was made from it are both on, so that both raise alerts.</summary>
+    public bool BothOn { get; init; }
+
     public string Verdict => Gaps.Any(g => g.Level == GapLevel.Blocker) ? "not eligible"
         : Gaps.Any(g => g.Level == GapLevel.Manual) ? "needs changes"
         : "ready";
@@ -37,9 +40,12 @@ public static class Migration
 {
     public static MigrationAssessment Assess(AlertRule rule, IEnumerable<DetectionRule> detections)
     {
-        var match = detections.FirstOrDefault(d => d.DisplayName.Equals(rule.CleanDisplayName, StringComparison.OrdinalIgnoreCase)
-            || (rule.Query is { } query && d.Query is { } other && RuleCanonical.NormaliseQuery(query) == RuleCanonical.NormaliseQuery(other)));
-        return new(rule.Id, rule.CleanDisplayName, rule.Kind, Gaps(rule), match?.Id);
+        // A converted rule keeps its ID, whatever happens to its name and query after.
+        var all = detections as IReadOnlyCollection<DetectionRule> ?? [.. detections];
+        var match = all.FirstOrDefault(d => d.Id.Equals(rule.Id, StringComparison.OrdinalIgnoreCase))
+            ?? all.FirstOrDefault(d => d.DisplayName.Equals(rule.CleanDisplayName, StringComparison.OrdinalIgnoreCase)
+                || (rule.Query is { } query && d.Query is { } other && RuleCanonical.NormaliseQuery(query) == RuleCanonical.NormaliseQuery(other)));
+        return new(rule.Id, rule.CleanDisplayName, rule.Kind, Gaps(rule), match?.Id) { BothOn = rule.Enabled && match?.IsEnabled == true };
     }
 
     private static List<MigrationGap> Gaps(AlertRule rule)

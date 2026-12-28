@@ -63,6 +63,29 @@ public static partial class GitBase
         }
     }
 
+    /// <summary>
+    /// Says when the shared branch has changes to detections that this checkout lacks, or null. Once those are deployed, they look
+    /// like changes that someone made in the tenant, and applying would undo them. Only what was fetched before is known.
+    /// </summary>
+    public static async Task<string?> BehindAsync(IProcessRunner processes, WorkbenchConfig config, CancellationToken cancellationToken)
+    {
+        // The branch that this one follows, and the main one that a branch for a pull request was made from.
+        foreach (var shared in new[] { "@{upstream}", "origin/HEAD" })
+        {
+            var count = await RunAsync(["rev-list", "--count", $"HEAD..{shared}", "--", .. config.Sources.Select(config.PathFor)]);
+            if (count is { ExitCode: 0 } && int.TryParse(count.OutputText.Trim(), out var commits) && commits > 0)
+            {
+                var name = await RunAsync(["rev-parse", "--abbrev-ref", shared]);
+                return $"This checkout lacks {commits:N0} {(commits == 1 ? "commit" : "commits")} with changes to detections that {(name is { ExitCode: 0 } ? name.OutputText.Trim() : "the shared branch")} has. " +
+                    "If they are deployed, they look like changes made in the tenant here, and apply would undo them. Update your branch first, for example with 'git pull'.";
+            }
+        }
+
+        return null;
+
+        Task<ProcessResult?> RunAsync(string[] arguments) => processes.RunAsync("git", arguments, config.RootDirectory, TimeSpan.FromSeconds(30), cancellationToken);
+    }
+
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_./~^@{}-]{0,199}\z")]
     private static partial Regex RefPattern();
 }

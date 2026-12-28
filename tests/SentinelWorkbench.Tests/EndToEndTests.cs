@@ -321,6 +321,63 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Rules_that_are_on_in_both_products_are_listed()
+    {
+        const string Spray = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        Assert.DoesNotContain("both", (await Run("detections", "migrate")).Out);
+        _tenant.Detections[Spray] = Make.Detection(Spray, "Renamed since");
+        var list = (await Run("detections", "migrate")).Out;
+        Assert.Matches("Password spray against Entra ID accounts +Scheduled +yes, both on ", list);
+        Assert.Contains("1 rule is on in both products, so both raise alerts.", list);
+        Assert.Contains("Both are on, so both raise alerts. Turn one of them off.", (await Run("detections", "migrate", "--rule", Spray)).Out);
+    }
+
+    [Theory]
+    [InlineData("origin/HEAD")] // On a branch for a pull request.
+    [InlineData("@{upstream}")] // On main.
+    public async Task Plan_from_a_checkout_that_is_behind_says_so(string shared)
+    {
+        _repo.WriteRule(Make.Scheduled(), "one");
+        _repo.Write("detections/defender/.gitkeep", "");
+        await _repo.GitAsync("init", "--quiet", "-b", "main");
+        await CommitAsync("first");
+        const string Lacks = "warning: This checkout lacks 1 commit with changes to detections that origin/main has. If they are deployed,";
+        Assert.DoesNotContain("This checkout lacks", (await Run("gitops", "plan")).Out);
+
+        // A colleague pushes two commits, one of them to a rule, and they are fetched.
+        _repo.Write("README.md", "docs");
+        await CommitAsync("docs");
+        _repo.WriteRule(Make.Scheduled().With("severity", "Low"), "one");
+        await CommitAsync("a rule");
+        await _repo.GitAsync("update-ref", "refs/remotes/origin/main", "HEAD");
+        if (shared == "origin/HEAD")
+        {
+            await _repo.GitAsync("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+        }
+        else
+        {
+            foreach (var (key, value) in new[] { ("remote.origin.url", "unused"), ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"), ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main") })
+            {
+                await _repo.GitAsync("config", key, value);
+            }
+        }
+
+        Assert.DoesNotContain("This checkout lacks", (await Run("gitops", "plan")).Out);
+        await _repo.GitAsync("reset", "--quiet", "--hard", "HEAD~2");
+        Assert.Contains(Lacks, (await Run("gitops", "plan")).Out);
+        Assert.Contains(Lacks, (await Run("gitops", "apply")).Out);
+
+        // A pipeline says what to compare with, and has the commit it is for.
+        Assert.DoesNotContain("This checkout lacks", (await Run("gitops", "plan", "--base-ref", "HEAD")).Out);
+
+        async Task CommitAsync(string message)
+        {
+            await _repo.GitAsync("add", ".");
+            await _repo.GitAsync("commit", "--quiet", "-m", message);
+        }
+    }
+
+    [Fact]
     public async Task Folder_that_does_not_exist_is_pointed_out()
     {
         _repo.WriteRule(Make.Scheduled(), "one");

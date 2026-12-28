@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.23.0
+
+- `gitops plan` and `gitops apply` on your own computer say so when your checkout lacks changes to detections that the shared branch has. Once a colleague's change is deployed, it looks like a change made in the tenant from an older checkout, and apply would undo it. This goes by what was last fetched. Pipelines are not affected.
+- `detections migrate` shows which rules are on in both products, and how many. Both raise alerts until you turn one off. It also recognises a converted rule by its ID now, so a detection that was renamed and changed afterwards is still found.
+
 ## 0.22.5
 
 - The headings that sort the list of rules are easier to hit on a phone. They were only as high as their text.
