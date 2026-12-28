@@ -8,6 +8,7 @@ Each release on GitHub uses the matching section below as its notes.
 - Characters that cannot be seen are written out in settings too, such as `[U+200B]`, as they already were in queries.
 - When Git refuses to read the checkout because another user owns it, as in many container jobs, `gitops plan` and `gitops apply` say so and give the command that allows it. They said that the revision was not found and to fetch the full history, or went on as if there were no history. Then nothing tells a change in Git from one made in the tenant.
 - The same goes for a clone whose older files cannot be fetched, and for a pipeline image without Git.
+- A setting that is written in other capitals, such as `aggregationKind: singleAlert`, is no longer reported as drift after each apply. Some of Microsoft's published rules have it like that, and `gitops validate` accepts it.
 - An incident that Defender merged into another one is no longer changed by mistake. Defender closes it, moves its alerts to the other one and only shows that. `incidents close`, `assign`, `classify` and `comment` still went to the old number and reported success, so an attack could look finished while it was open under another number. They now save nothing and name the incident to use.
 - `incidents show` says so in its first line, and the page of a merged incident has a link to the other one instead of forms. A comment that you had typed stays there to be copied.
 

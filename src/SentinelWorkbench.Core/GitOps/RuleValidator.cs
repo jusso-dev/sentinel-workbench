@@ -23,9 +23,12 @@ public static partial class RuleValidator
     private static readonly (string Kind, int Limit)[] ActiveRuleLimits = [(RuleKinds.Scheduled, 512), (RuleKinds.Nrt, 50)];
 
     /// <summary>"SubTechniques" is only in the preview API, which NRT rules use.</summary>
-    private static readonly string[] AlertProperties =
+    internal static readonly string[] AlertProperties =
         ["AlertLink", "ConfidenceLevel", "ConfidenceScore", "ExtendedLinks", "ProductComponentName", "ProductName", "ProviderName", "RemediationSteps", "SubTechniques", "Techniques"];
 
+    internal static readonly string[] AggregationKinds = ["SingleAlert", "AlertPerResult"];
+    internal static readonly string[] MatchingMethods = ["AllEntities", "AnyAlert", "Selected"];
+    internal static readonly string[] GroupingDetails = ["DisplayName", "Severity"];
     private static readonly string[] SentinelSeverities = ["High", "Medium", "Low", "Informational"];
     private static readonly string[] DefenderSeverities = ["high", "medium", "low", "informational"];
     private static readonly string[] TriggerOperators = ["GreaterThan", "LessThan", "Equal", "NotEqual"];
@@ -270,7 +273,7 @@ public static partial class RuleValidator
         c.Flag("suppressionEnabled", required: false);
         if (c.Map("eventGroupingSettings", "aggregationKind") is not null)
         {
-            c.Choice("eventGroupingSettings/aggregationKind", "SingleAlert", "AlertPerResult");
+            c.Choice("eventGroupingSettings/aggregationKind", AggregationKinds);
         }
 
         if (c.Map("customDetails") is { Count: > MaxCustomDetails } details)
@@ -309,7 +312,7 @@ public static partial class RuleValidator
         c.Flag($"{Grouping}/reopenClosedIncident", required: on);
         if (on || grouping["matchingMethod"] is not null)
         {
-            c.Choice($"{Grouping}/matchingMethod", "AllEntities", "AnyAlert", "Selected");
+            c.Choice($"{Grouping}/matchingMethod", MatchingMethods);
         }
 
         if ((on || grouping["lookbackDuration"] is not null) && c.Duration($"{Grouping}/lookbackDuration", grouping.Str("lookbackDuration")) is { } lookback && (lookback < TimeSpan.FromMinutes(5) || lookback > TimeSpan.FromDays(7)))
@@ -331,7 +334,7 @@ public static partial class RuleValidator
 
         var mapped = (c.Body.Arr("entityMappings") ?? []).Select(m => m.Str("entityType")).OfType<string>().Distinct().ToArray();
         Members("groupByEntities", mapped, "entity", "'entityMappings'");
-        Members("groupByAlertDetails", ["DisplayName", "Severity"], "alert detail", null);
+        Members("groupByAlertDetails", GroupingDetails, "alert detail", null);
         Members("groupByCustomDetails", [.. (c.Body.Obj("customDetails") ?? []).Select(d => d.Key)], "custom detail", "'customDetails'");
 
         void Members(string key, string[] known, string what, string? definedIn)

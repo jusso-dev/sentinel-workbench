@@ -38,14 +38,47 @@ public static class EntityTypes
             ["NetworkMessageId", "Timestamp", "Recipient", "Sender", "SenderIp", "Subject", "ReportType", "SubmissionId", "SubmissionDate", "Submitter"],
     };
 
-    /// <summary>Microsoft's own rules and documentation write both Url and URL, so letter case is not treated as a difference.</summary>
+    /// <summary>
+    /// Microsoft's own rules and documentation write both Url and URL, and both SingleAlert and singleAlert. So letter case is not
+    /// treated as a difference, in any setting where <see cref="RuleValidator"/> accepts it.
+    /// </summary>
     public static void NormaliseCase(JsonObject sentinelBody)
     {
         foreach (var mapping in (sentinelBody.Arr("entityMappings") ?? []).OfType<JsonObject>())
         {
-            if (mapping.Str("entityType") is { } type && Sentinel.Keys.FirstOrDefault(k => k.Equals(type, StringComparison.OrdinalIgnoreCase)) is { } known)
+            Set(mapping, "entityType", Sentinel.Keys);
+        }
+
+        Set(sentinelBody.Obj("eventGroupingSettings"), "aggregationKind", RuleValidator.AggregationKinds);
+        foreach (var property in (sentinelBody.Obj("alertDetailsOverride").Arr("alertDynamicProperties") ?? []).OfType<JsonObject>())
+        {
+            Set(property, "alertProperty", RuleValidator.AlertProperties);
+        }
+
+        var grouping = sentinelBody.Obj("incidentConfiguration", "groupingConfiguration");
+        Set(grouping, "matchingMethod", RuleValidator.MatchingMethods);
+        SetAll(grouping, "groupByEntities", Sentinel.Keys);
+        SetAll(grouping, "groupByAlertDetails", RuleValidator.GroupingDetails);
+
+        static string? Known(string? value, IEnumerable<string> names) => names.FirstOrDefault(n => n.Equals(value, StringComparison.OrdinalIgnoreCase));
+
+        static void Set(JsonObject? settings, string key, IEnumerable<string> names)
+        {
+            if (settings is not null && Known(settings.Str(key), names) is { } name)
             {
-                mapping["entityType"] = known;
+                settings[key] = name;
+            }
+        }
+
+        static void SetAll(JsonObject? settings, string key, IEnumerable<string> names)
+        {
+            var list = settings.Arr(key);
+            for (var i = 0; i < (list?.Count ?? 0); i++)
+            {
+                if (Known(list![i].Str(), names) is { } name)
+                {
+                    list[i] = name;
+                }
             }
         }
     }

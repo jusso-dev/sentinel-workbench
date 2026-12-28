@@ -73,6 +73,7 @@ public static class Migration
 
         var properties = rule.Properties;
         var analysis = KqlAnalysis.Run(rule.Query);
+        var alertPerResult = "AlertPerResult".Equals(properties.Str("eventGroupingSettings", "aggregationKind"), StringComparison.OrdinalIgnoreCase);
         if (rule.IsAutoDisabled)
         {
             Add(GapLevel.Manual, "The rule is AUTO DISABLED", "Fix the query before converting it. The same failure is likely in Defender.");
@@ -100,7 +101,7 @@ public static class Migration
         {
             Add(GapLevel.Manual, "Not eligible for continuous detection", $"The converted rule runs hourly because {string.Join(" Also, ", blockers)}");
         }
-        else if (properties.Str("eventGroupingSettings", "aggregationKind") != "AlertPerResult")
+        else if (!alertPerResult)
         {
             Add(GapLevel.Manual, "One alert for all results", "This rule puts everything a run finds into one alert. A continuous detection cannot, so expect an alert for each different event. If they have to stay together, run it on a schedule and summarize in the query.");
         }
@@ -180,7 +181,7 @@ public static class Migration
             Add(GapLevel.Info, "Alert grouping", "Grouping settings do not carry over. Defender groups alerts itself. Custom detections have their own alert grouping in preview, which can only be set in the Defender portal.");
         }
 
-        if (properties.Str("eventGroupingSettings", "aggregationKind") == "AlertPerResult")
+        if (alertPerResult)
         {
             Add(GapLevel.Info, "Alert per event", "Custom detections group identical events themselves. There is no setting for one alert per result.");
         }

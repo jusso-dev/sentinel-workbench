@@ -930,6 +930,37 @@ public sealed class PlannerTests
         Assert.Equal("URL", git.Rules[0].ToPayload()["entityMappings"]![0].Str("entityType"));
     }
 
+    [Theory]
+    [InlineData("aggregationKind", "AlertPerResult", "alertPerResult")]
+    [InlineData("aggregationKind", "SingleAlert", "singleAlert")]
+    [InlineData("matchingMethod", "Selected", "selected")]
+    [InlineData("alertProperty", "ProductName", "productName")]
+    [InlineData("groupByEntities", "Account", "account")]
+    [InlineData("groupByAlertDetails", "Severity", "severity")]
+    public void Value_in_other_capitals_is_accepted_and_is_not_drift(string setting, string official, string written)
+    {
+        var rule = Make.Scheduled(query: "T | project Id, Product")
+            .With("entityMappings", JsonNode.Parse("""[{"entityType":"Account","fieldMappings":[{"identifier":"AadUserId","columnName":"Id"}]}]"""))
+            .With("eventGroupingSettings", new JsonObject { ["aggregationKind"] = setting == "aggregationKind" ? official : "AlertPerResult" })
+            .With("alertDetailsOverride", JsonNode.Parse("""{"alertDynamicProperties":[{"alertProperty":"ProductName","value":"Product"}]}"""))
+            .With("incidentConfiguration", JsonNode.Parse("""
+                {"createIncident":true,"groupingConfiguration":{"enabled":true,"reopenClosedIncident":false,"lookbackDuration":"PT5H","matchingMethod":"Selected","groupByEntities":["Account"],"groupByAlertDetails":["Severity"]}}
+                """));
+        using var repo = new TempRepo();
+        repo.WriteRule(rule);
+        const string File = "detections/sentinel/rule-1.yaml";
+        var before = repo.Read(File);
+        var line = before.Split('\n').SkipWhile(l => !l.Contains(setting + ":")).First(l => l.Contains(official));
+        repo.Write(File, before.Replace(line, line.Replace(official, written)));
+        Assert.NotEqual(before, repo.Read(File));
+
+        var git = RuleRepository.Load(repo.Config);
+
+        Assert.Empty(RuleValidator.Validate(git));
+        Assert.False(Planner.Build(git.Rules, new LiveRules([Make.Live(rule)], []), null).HasChanges);
+        Assert.True(JsonNode.DeepEquals(Make.Live(rule).Document.ToPayload(), git.Rules[0].ToPayload()));
+    }
+
     private static readonly RuleDocument Original = Make.Live(Make.Scheduled()).Document;
     private static readonly RuleDocument Edited = Make.Live(Make.Scheduled().With("severity", "High")).Document;
 
@@ -1632,6 +1663,10 @@ public sealed class PullAndGitTests
         {
             var start = new System.Diagnostics.ProcessStartInfo(program, arguments) { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true };
             start.Environment["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1";
+
+            // GitHub's machines allow every folder in the settings of the system, and then Git refuses nothing.
+            start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            start.Environment["GIT_CONFIG_GLOBAL"] = Path.Combine(workingDirectory!, "no-such-file");
             using var process = System.Diagnostics.Process.Start(start)!;
             var (output, error) = (process.StandardOutput.ReadToEndAsync(cancellationToken), process.StandardError.ReadToEndAsync(cancellationToken));
             await process.WaitForExitAsync(cancellationToken);
