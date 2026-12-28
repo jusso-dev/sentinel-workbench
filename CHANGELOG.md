@@ -2,8 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.24.6
+## 0.24.7
 
+- A plan shows what changed in a long setting. Entity mappings, response actions and descriptions were cut off after 120 characters, so when the change came later, a reviewer saw the same text for the tenant and for Git. The part that differs is now shown on both sides, with a little of what is around it. This is so in the comment on a pull request and in the output of `gitops plan`, `rules import` and `library update`.
+- Characters that cannot be seen are written out in settings too, such as `[U+200B]`, as they already were in queries.
+- When Git refuses to read the checkout because another user owns it, as in many container jobs, `gitops plan` and `gitops apply` say so and give the command that allows it. They said that the revision was not found and to fetch the full history, or went on as if there were no history. Then nothing tells a change in Git from one made in the tenant.
+- The same goes for a clone whose older files cannot be fetched, and for a pipeline image without Git.
 - An incident that Defender merged into another one is no longer changed by mistake. Defender closes it, moves its alerts to the other one and only shows that. `incidents close`, `assign`, `classify` and `comment` still went to the old number and reported success, so an attack could look finished while it was open under another number. They now save nothing and name the incident to use.
 - `incidents show` says so in its first line, and the page of a merged incident has a link to the other one instead of forms. A comment that you had typed stays there to be copied.
 

@@ -1115,6 +1115,41 @@ public sealed class PlannerTests
     }
 
     [Fact]
+    public void Changed_entity_mapping_can_be_told_apart_in_a_plan()
+    {
+        static JsonArray Mappings(string column) => new(new[] { ("Account", "Name", "AccountName"), ("Host", "HostName", column), ("IP", "Address", "IPAddress"), ("URL", "Url", "RemoteUrl") }
+            .Select(m => (JsonNode)new JsonObject { ["entityType"] = m.Item1, ["fieldMappings"] = new JsonArray(new JsonObject { ["identifier"] = m.Item2, ["columnName"] = m.Item3 }) }).ToArray());
+        var git = Make.Live(Make.Scheduled().With("entityMappings", Mappings("DeviceName"))).Document;
+        var plan = Planner.Build([git], new LiveRules([Make.Live(Make.Scheduled().With("entityMappings", Mappings("Computer")))], []), [git]);
+
+        var line = PlanRenderer.Text(plan).Split('\n').Single(l => l.Contains("entityMappings:")).Split(" -> ");
+        Assert.Contains("\"columnName\":\"Computer\"", line[0]);
+        Assert.Contains("\"columnName\":\"DeviceName\"", line[1]);
+        Assert.All(line, side => Assert.DoesNotContain("RemoteUrl", side));
+        Assert.Matches(@"\| entityMappings \| [^|]*Computer[^|]* \| [^|]*DeviceName[^|]* \|", PlanRenderer.Markdown(plan));
+    }
+
+    [Theory]
+    [InlineData("Low", "High", "Low -> High")]
+    [InlineData(null, "High", "(not set) -> High")]
+    [InlineData("Two\nlines", "Two lines", "Two\\nlines -> Two lines")]
+    [InlineData("Pay\u200Bload", "Payload", "Pay[U+200B]load -> Payload")]
+    [InlineData("{200}", "{200} and more", "...{30} -> ...{30} and more")]
+    [InlineData("Old {200}", "New {200}", "Old {29}... -> New {29}...")]
+    [InlineData("{200}one{200}", "{200}{200}", "...{30}one{30}... -> ...{30}{30}...")]
+    [InlineData("{200}", "{200}{400}", "...{30} -> ...{297}...")]
+    [InlineData("{200}\U0001F525a", "{200}\U0001F527a", "...{29}\U0001F525a -> ...{29}\U0001F527a")]
+    public void Part_of_a_long_value_that_changed_is_shown(string? live, string desired, string expected)
+    {
+        // {200} stands for that many letters. Both emoji start with the same half, which counts as one of the 30 before the change.
+        static string? Long(string? text) => text is null ? null : System.Text.RegularExpressions.Regex.Replace(text, @"\{(\d+)\}", m => new string('x', int.Parse(m.Groups[1].Value)));
+
+        var shown = PlanRenderer.Fields([new("description", Long(live), Long(desired))]).Trim();
+
+        Assert.Equal("description: " + Long(expected), shown);
+    }
+
+    [Fact]
     public void Plan_shows_characters_that_would_change_how_a_query_reads()
     {
         var turned = Make.Scheduled().With("query", "SigninLogs\n| where User != 'x\u202E' // \u2066 y\n| where A == 'b\u200B\U000E0041' and C == '\U0001F468\u200D\U0001F4BB'");
@@ -1588,6 +1623,68 @@ public sealed class PullAndGitTests
         var git = new FakeProcesses((_, arguments) => arguments[0] == slow ? new ProcessResult(ProcessResult.TimedOut, [], "git did not finish within 30 seconds.") : new ProcessResult(0, "abc\n"u8.ToArray(), ""));
         var error = await Assert.ThrowsAsync<WorkbenchException>(() => GitBase.LoadAsync(git, repo.Config, null, default));
         Assert.Equal("The earlier version of the rules could not be read, because git did not finish within 30 seconds.", error.Message);
+    }
+
+    /// <summary>Runs Git as if another user owned the folder, with the setting that Git's own tests use for that.</summary>
+    private sealed class OtherOwner : IProcessRunner
+    {
+        public async Task<ProcessResult?> RunAsync(string program, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(program, arguments) { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.Environment["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1";
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var (output, error) = (process.StandardOutput.ReadToEndAsync(cancellationToken), process.StandardError.ReadToEndAsync(cancellationToken));
+            await process.WaitForExitAsync(cancellationToken);
+            return new(process.ExitCode, System.Text.Encoding.UTF8.GetBytes(await output), await error);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("HEAD")]
+    [InlineData("0000000000000000000000000000000000000000")]
+    public async Task Folder_of_another_user_is_not_taken_for_a_missing_revision(string? reference)
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "one");
+        await repo.GitAsync("init", "--quiet");
+        await repo.GitAsync("add", ".");
+        await repo.GitAsync("commit", "--quiet", "-m", "first");
+
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() => GitBase.LoadAsync(new OtherOwner(), repo.Config, reference, default));
+
+        Assert.StartsWith("The earlier version of the rules could not be read from Git: detected dubious ownership in repository", error.Message);
+        Assert.DoesNotContain("fetch-depth", error.Message);
+        Assert.Matches("run this first: git config --global --add safe.directory .+$", error.Fix);
+    }
+
+    [Fact]
+    public async Task Files_that_git_cannot_read_are_not_taken_for_new_ones()
+    {
+        using var repo = new TempRepo();
+        await repo.GitAsync("init", "--quiet");
+        var git = new FakeProcesses((_, arguments) => arguments[0] == "archive" ? new ProcessResult(128, [], "fatal: could not fetch 1234 from promisor remote\n") : new ProcessResult(0, "abc\n"u8.ToArray(), ""));
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() => GitBase.LoadAsync(git, repo.Config, "HEAD", default));
+        Assert.Equal("The earlier version of the rules could not be read from Git: could not fetch 1234 from promisor remote.", error.Message);
+
+        var missing = await Assert.ThrowsAsync<WorkbenchException>(() => GitBase.LoadAsync(new FakeProcesses((_, _) => null), repo.Config, "HEAD", default));
+        Assert.Equal("Git revision 'HEAD' could not be read, because Git is not installed.", missing.Message);
+        Assert.Null(await GitBase.LoadAsync(new FakeProcesses((_, _) => null), repo.Config, null, default));
+    }
+
+    [Fact]
+    public async Task Source_that_had_no_folder_yet_had_no_rules()
+    {
+        using var repo = new TempRepo();
+        await repo.GitAsync("init", "--quiet");
+        Assert.Null(await GitBase.LoadAsync(new ProcessRunner(), repo.Config, null, default));
+
+        repo.WriteRule(Make.Scheduled(), "one");
+        await repo.GitAsync("add", ".");
+        await repo.GitAsync("commit", "--quiet", "-m", "first");
+        repo.WriteRule(Make.Detection(), "two");
+
+        Assert.Equal(["rule-1"], (await GitBase.LoadAsync(new ProcessRunner(), repo.Config, "HEAD", default))!.Rules.Select(r => r.Id));
     }
 
     [Fact]

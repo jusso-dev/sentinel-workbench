@@ -12,6 +12,12 @@ public static partial class PlanRenderer
 
     private const int MaxValueLength = 120;
 
+    /// <summary>For the part of a long value that changed. It has room for a few entity mappings or response actions.</summary>
+    private const int MaxChangeLength = 300;
+
+    /// <summary>How much of what stayed the same is shown on both sides of a change.</summary>
+    private const int Context = 30;
+
     public static string Label(ChangeKind change) => change switch
     {
         ChangeKind.AutoDisabled => "AUTO DISABLED",
@@ -61,7 +67,8 @@ public static partial class PlanRenderer
         {
             if (!IsQuery(field))
             {
-                output.AppendLine($"    {field.Path}: {Value(field.Live)} -> {Value(field.Desired)}");
+                var (live, desired) = Values(field);
+                output.AppendLine($"    {field.Path}: {live} -> {desired}");
                 continue;
             }
 
@@ -206,7 +213,8 @@ public static partial class PlanRenderer
             output.Append("| Setting | Tenant | Git |\n| --- | --- | --- |\n");
             foreach (var field in values)
             {
-                output.Append($"| {Escape(field.Path)} | {Escape(Value(field.Live))} | {Escape(Value(field.Desired))} |\n");
+                var (live, desired) = Values(field);
+                output.Append($"| {Escape(field.Path)} | {Escape(live)} | {Escape(desired)} |\n");
             }
 
             output.Append('\n');
@@ -252,7 +260,54 @@ public static partial class PlanRenderer
 
     private static bool IsQuery(FieldChange field) => field.Path is "query" or "queryCondition.queryText";
 
-    private static string Value(string? value) => value is null ? "(not set)" : Output.Text.Shorten(Output.Text.Printable(value), MaxValueLength);
+    /// <summary>
+    /// Both sides of a change. Of long values it shows the part that is different, because the start of a description or of a list
+    /// of entity mappings is often the same, and a reviewer would see the same text twice.
+    /// </summary>
+    private static (string Live, string Desired) Values(FieldChange field)
+    {
+        if (field.Live is null || field.Desired is null)
+        {
+            return (field.Live is null ? "(not set)" : Output.Text.Shorten(Shown(field.Live), MaxValueLength), field.Desired is null ? "(not set)" : Output.Text.Shorten(Shown(field.Desired), MaxValueLength));
+        }
+
+        var (live, desired) = (Shown(field.Live), Shown(field.Desired));
+        if (live == desired)
+        {
+            // Only the line breaks or tabs are different, and those are printed as spaces.
+            (live, desired) = (Shown(WithBreaks(field.Live)), Shown(WithBreaks(field.Desired)));
+        }
+
+        if (live.Length <= MaxValueLength && desired.Length <= MaxValueLength)
+        {
+            return (live, desired);
+        }
+
+        var start = live.AsSpan().CommonPrefixLength(desired);
+        var end = 0;
+        while (end < Math.Min(live.Length, desired.Length) - start && live[^(end + 1)] == desired[^(end + 1)])
+        {
+            end++;
+        }
+
+        return (Part(live), Part(desired));
+
+        string Part(string text)
+        {
+            var from = start <= Context ? 0 : start - Context;
+            var to = end <= Context ? text.Length : text.Length - end + Context;
+
+            // Not in the middle of an emoji.
+            from -= from > 0 && char.IsLowSurrogate(text[from]) ? 1 : 0;
+            to += to < text.Length && char.IsLowSurrogate(text[to]) ? 1 : 0;
+            var part = text[from..to];
+            return (from > 0 ? "..." : "") + (part.Length > MaxChangeLength ? Output.Text.Shorten(part, MaxChangeLength) : part + (to < text.Length ? "..." : ""));
+        }
+
+        static string Shown(string value) => Output.Text.Printable(Output.Text.Reveal(value));
+
+        static string WithBreaks(string value) => value.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal).Replace("\t", "\\t", StringComparison.Ordinal);
+    }
 
     /// <summary>Rule names come from the tenant, so they must not be able to add markup, links or mentions.</summary>
     private static string Escape(string text)
