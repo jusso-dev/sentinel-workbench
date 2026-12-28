@@ -15,6 +15,9 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
     /// <summary>Where the query reads every table, with "search *" or "union *", or null.</summary>
     public KqlToken? EveryTable { get; private init; }
 
+    /// <summary>Where each result of the query starts. Most queries have one. None means that it only declares names.</summary>
+    public IReadOnlyList<KqlToken> Results { get; private init; } = [];
+
     /// <summary>
     /// Functions that the query reads from as if they were tables, and that somebody saved in the workspace, such as the ASIM parser
     /// imAuthentication. Those that come with Sentinel start with an underscore and are not in here.
@@ -68,6 +71,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             all.Count != tokens.Count)
         {
             EveryTable = FindEveryTable(tokens),
+            Results = FindResults(tokens),
             Replaced = replaced,
             SavedFunctions = FindSavedFunctions(tokens),
             BuiltInFunctions = [.. Enumerable.Range(0, tokens.Count).Where(i => IsBuiltInFunction(tokens, i)).Select(i => tokens[i].Text).Distinct()],
@@ -146,6 +150,36 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
     /// <summary>What Kusto itself has to start a query with, and that looks like a call.</summary>
     private static readonly HashSet<string> Sources =
         ["range", "datatable", "externaldata", "external_table", "table", "workspace", "app", "resource", "cluster", "database", "adx", "arg", "materialize", "view", "search", "find", "print", "union", "graph", "toscalar", "stored_query_result", "materialized_view"];
+
+    /// <summary>Every statement that is not a declaration has a result of its own, and "fork" and "facet" split one into several.</summary>
+    private static List<KqlToken> FindResults(List<KqlToken> tokens)
+    {
+        var found = new List<KqlToken>();
+        var depth = 0;
+        var (starts, counts) = (true, false);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (starts && !token.Is(";"))
+            {
+                starts = false;
+                counts = token.Text is not ("let" or "set" or "declare" or "alias" or "restrict");
+                if (counts)
+                {
+                    found.Add(token);
+                }
+            }
+
+            depth += token.Kind != KqlTokenKind.Symbol ? 0 : token.Text is "(" or "[" or "{" ? 1 : token.Text is ")" or "]" or "}" ? -1 : 0;
+            starts |= depth == 0 && token.Is(";");
+            if (counts && depth == 0 && token.Is("|") && i + 1 < tokens.Count && (tokens[i + 1].Is("fork") || tokens[i + 1].Is("facet")))
+            {
+                found.Add(tokens[i + 1]);
+            }
+        }
+
+        return found;
+    }
 
     private static KqlToken? FindEveryTable(List<KqlToken> tokens)
     {

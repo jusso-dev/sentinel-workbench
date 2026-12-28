@@ -16,9 +16,10 @@ public sealed record RuleRun(string RuleId, DateTimeOffset First, DateTimeOffset
 public sealed record RuleRunList(IReadOnlyList<RuleRun> Runs, string? Warning);
 
 /// <summary>
-/// Finds rules that are on but whose runs fail. Sentinel only turns a rule off after it has failed for a long time, and says
-/// nothing until then. It can keep a record of each run in the workspace:
-/// https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity.
+/// Finds rules that are on but whose runs fail. Sentinel turns a rule off after many errors of a lasting kind, such as a missing
+/// table, and never for one that may pass, such as a timeout. It can keep a record of each run in the workspace:
+/// https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity and
+/// https://learn.microsoft.com/azure/sentinel/troubleshoot-analytics-rules.
 /// </summary>
 public static class RuleRuns
 {
@@ -82,7 +83,7 @@ public static class RuleRuns
             if (HasStopped(rule, run))
             {
                 Add(HealthLevel.Critical, "Runs are failing",
-                    $"{(run.LastSuccess is { } last ? $"No run has worked since {Time(last)}" : $"No run has worked in the last {KqlLookback.Describe(period)}")}, so this rule detects nothing although it is on. Sentinel turns it off if this goes on.{reason}");
+                    $"{(run.LastSuccess is { } last ? $"No run has worked since {Time(last)}" : $"No run has worked in the last {KqlLookback.Describe(period)}")}, so this rule detects nothing although it is on.{reason}");
             }
             else if (rule.Kind == RuleKinds.Scheduled && run.Missed > 0)
             {

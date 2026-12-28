@@ -4,9 +4,11 @@ Each release on GitHub uses the matching section below as its notes.
 
 ## 0.19.0
 
-- `rules health --runs 7d` also checks how the runs of the last days went, and finds rules that are on but detect nothing because every run fails. Sentinel only turns such a rule off after it has failed for a long time, so until then it looked healthy. It also finds rules that missed time windows, because all six tries for them failed, rules that have no record of any run, and entities that are missing from alerts. With `--fail-on critical`, a scheduled check now fails days earlier.
+- `rules health --runs 7d` also checks how the runs of the last days went, and finds rules that are on but detect nothing because every run fails. Sentinel only turns a rule off after many errors of a lasting kind, such as a missing table, and never for a query that times out, so such a rule looked healthy. It also finds rules that missed time windows, because all six tries for them failed, rules that have no record of any run, and entities that are missing from alerts. With `--fail-on critical`, a scheduled check hears about these too.
 - The Rules page and the page of each rule show the same for the last 7 days.
 - This reads the `SentinelHealth` table. Sentinel only fills it once **Auditing and health monitoring** is turned on in its settings. When it is not, the tool says so, and a check with `--fail-on` fails, because it cannot tell.
+- A Sentinel rule whose query has more than one result is an error, such as two queries with a `;` between them, or one that ends in `fork`. Sentinel fails every run of such a rule. So is a query that only declares names with `let` and returns nothing, for Defender rules too.
+- `kql run` and the KQL page say so when a query has more results than the one they show.
 
 ## 0.18.3
 

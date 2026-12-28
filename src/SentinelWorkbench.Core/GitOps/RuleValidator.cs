@@ -218,6 +218,13 @@ public static partial class RuleValidator
             {
                 c.QueryIssue(new(true, every.Line, every.Column, "Sentinel rejects rules that use 'search *' or 'union *'."));
             }
+
+            // One of the reasons for a failed run in https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity.
+            if (analysis is { HasErrors: false, Results: [_, var second, ..] })
+            {
+                c.QueryIssue(new(true, second.Line, second.Column, "A second result starts here. Sentinel fails every run of a rule whose query has more than one. "
+                    + (second.Text is "fork" or "facet" ? $"Leave out '{second.Text}'." : "To use both, combine them with 'union' or 'join'. If the first is only a step on the way, give it a name with 'let'.")));
+            }
         }
 
         SentinelColumns(c, analysis);
@@ -795,6 +802,11 @@ public static partial class RuleValidator
         foreach (var issue in analysis.Issues)
         {
             c.QueryIssue(issue);
+        }
+
+        if (analysis is { HasErrors: false, Results: [] })
+        {
+            c.QueryError("The query only declares names with 'let', and returns nothing. End it with the name of the one to return.");
         }
 
         return analysis with { Columns = c.Columns(analysis) };

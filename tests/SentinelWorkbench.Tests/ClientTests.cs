@@ -838,6 +838,12 @@ public sealed class KqlClientTests
     }
 
     [Theory]
+    [InlineData("""{"tables":[{"columns":[],"rows":[]},{"columns":[],"rows":[]},{"columns":[],"rows":[]}]}""", "The query has 3 results, and this is only the first. Run the others by themselves.")]
+    [InlineData("""{"tables":[{"columns":[],"rows":[]},{"columns":[],"rows":[]}],"error":{"message":"Too much data"}}""", "Partial results: Too much data The query has 2 results, and this is only the first. Run the others by themselves.")]
+    public async Task Results_that_are_not_shown_are_mentioned(string response, string warning) =>
+        Assert.Equal(warning, (await Client(new FakeHttp(_ => Make.Json(response))).RunAsync(KqlEngine.LogAnalytics, "T; U; V", TimeSpan.FromDays(1), default)).Warning);
+
+    [Theory]
     [InlineData(KqlEngine.LogAnalytics, "wait=600", "longer than 10 minutes, the most that Log Analytics allows.")]
     [InlineData(KqlEngine.Hunting, "include-unknown-enum-members", "longer than 3 minutes, the most that Defender allows.")]
     public async Task Slow_query_gets_all_the_time_the_service_allows(KqlEngine engine, string prefer, string message)

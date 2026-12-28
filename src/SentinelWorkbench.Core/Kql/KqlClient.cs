@@ -136,7 +136,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         // A query that hits a limit returns 200 with partial rows and an error object.
         var warning = response.Obj("error") is { } error ? $"Partial results: {error.Str("message") ?? error.Str("code")}" : null;
-        return new KqlResult(columns, rows, warning);
+        return new KqlResult(columns, rows, tables.Count == 1 ? warning : string.Join(' ', new[] { warning, $"The query has {tables.Count:N0} results, and this is only the first. Run the others by themselves." }.OfType<string>()));
     }
 
     private async Task<KqlResult> RunHuntingAsync(string query, TimeSpan? timespan, CancellationToken cancellationToken)

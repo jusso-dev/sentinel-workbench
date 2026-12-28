@@ -244,6 +244,26 @@ public sealed class RepositoryTests
         Assert.Contains(RuleValidator.Validate(Make.Live(Make.Scheduled().With(property, value)).Document), f => f.IsError && f.Message.Contains(message));
 
     [Theory]
+    [InlineData("T | take 1;\nU | take 1", "2 combine them with")]
+    [InlineData("let a = 1;\nT | where x > a;\nU;\nV;", "3 combine them with")]
+    [InlineData("T | as Seen;\nSeen | count", "2 combine them with")]
+    [InlineData("T\n| where x\n| fork (take 1) (count)", "3 Leave out 'fork'")]
+    [InlineData("T | facet by A, B", "1 Leave out 'facet'")]
+    [InlineData("let All = T | where x;", "1 only declares names")]
+    [InlineData("let F = (a: int) { let b = a; T | where x > b };", "1 only declares names")]
+    [InlineData("set notruncation;\ndeclare query_parameters(a: int = 1);\nlet F = (b: int) { let c = b; T | where x > c };\nF(a);\n", null)]
+    [InlineData("// one; two\nT | where x == 'a; b | fork'", null)]
+    [InlineData("let fork = 1; T | where x == fork | extend facet = 2", null)]
+    [InlineData("T | wher x; U", "1 Did you mean")] // One mistake at a time.
+    public void Sentinel_rule_needs_exactly_one_result(string query, string? expected)
+    {
+        var errors = RuleValidator.Validate(Make.Live(Make.Scheduled().With("query", query)).Document with { QueryFile = "a.kql" }).Where(f => f.IsError && f.File == "a.kql").ToList();
+        Assert.Equal(expected is null ? 0 : 1, errors.Count);
+        Assert.All(errors, e => Assert.Contains(expected![2..], e.Message));
+        Assert.All(errors, e => Assert.Equal(expected![0] - '0', e.Line));
+    }
+
+    [Theory]
     [InlineData("T\n| union *", 2)]
     [InlineData("let All = union withsource = Name isfuzzy=true *;\nAll", 1)]
     [InlineData("search kind=case_sensitive * | where x", 1)]
