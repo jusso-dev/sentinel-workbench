@@ -59,7 +59,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
     [Fact]
     public async Task GitHub_plan_posts_one_comment_and_keeps_it_up_to_date()
     {
-        var steps = GitHubSteps("github-actions/sentinel-plan.yml", "plan", new() { ["github.event.pull_request.base.sha"] = await ShaAsync("HEAD^1"), ["github.event.pull_request.head.sha"] = Head, ["github.event.pull_request.number"] = "7" });
+        var steps = GitHubSteps("github-actions/sentinel-plan.yml", "plan", new() { ["github.event.pull_request.head.sha"] = Head, ["github.event.pull_request.number"] = "7" });
         foreach (var step in steps)
         {
             var result = await RunAsync(step);
@@ -86,6 +86,35 @@ public sealed partial class TemplateTests : IAsyncLifetime
         Assert.Contains("+ let threshold = 30;", Comments()[1]);
 
         IReadOnlyList<string> Comments() => [.. JsonNode.Parse(Read("comments.json"))!.AsArray().Select(c => c.Str("body")!)];
+    }
+
+    /// <summary>
+    /// After this pull request was opened, a colleague changed the same rule on main, and that is deployed. GitHub checks out the
+    /// merge of both, while the event can still name the main branch from before.
+    /// </summary>
+    [Fact]
+    public async Task GitHub_plan_does_not_take_a_colleagues_merge_for_a_change_in_the_tenant()
+    {
+        const string File = "detections/sentinel/password-spray-against-entra-id-accounts.yaml";
+        var before = await ShaAsync("HEAD^1");
+        await _repo.GitAsync("branch", "pull-request");
+        await _repo.GitAsync("reset", "--hard", "--quiet", before);
+        _repo.Write(File, _repo.Read(File).Replace("severity: High", "severity: Low"));
+        await CommitAsync("A colleague's change");
+        _tenant.AlertRules[RuleId]["properties"]!["severity"] = "Low";
+        await _repo.GitAsync("merge", "--quiet", "--no-ff", "-m", "Merge the pull request", "pull-request");
+
+        var output = "";
+        foreach (var step in GitHubSteps("github-actions/sentinel-plan.yml", "plan", new() { ["github.event.pull_request.head.sha"] = Head, ["github.event.pull_request.number"] = "7" }).Where(s => s.Name != "Comment on the pull request"))
+        {
+            var result = await RunAsync(step);
+            Assert.True(result.ExitCode == 0, $"{step.Name}: exit {result.ExitCode}: {result.Output}");
+            output += result.Output;
+        }
+
+        Assert.Matches("modified +sentinel +Password spray", output);
+        Assert.DoesNotContain("drifted", output);
+        Assert.DoesNotContain("severity", output);
     }
 
     /// <summary>GitHub never reports a required check when a filter skips its whole workflow, and blocks the pull request.</summary>

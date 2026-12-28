@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SENTINEL_WORKBENCH_VERSION: v0.21.0
+  SENTINEL_WORKBENCH_VERSION: v0.21.1
 
 jobs:
   validate:
@@ -99,11 +99,12 @@ jobs:
 
       - name: Plan
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          sentinel-workbench gitops plan --base-ref "$BASE_SHA" --comment-file "$RUNNER_TEMP/plan.md" --comment-commit "$HEAD_SHA"
+          # What is checked out is the merge with the target branch. Its first parent is that branch as it was merged. The commit
+          # that the event names can be older, and what others merged since would then look like a change made in the tenant.
+          sentinel-workbench gitops plan --base-ref 'HEAD^1' --comment-file "$RUNNER_TEMP/plan.md" --comment-commit "$HEAD_SHA"
           cat "$RUNNER_TEMP/plan.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment on the pull request

@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.21.1
+
+- The plan of a pull request on GitHub no longer reports a colleague's change as made in the tenant. When somebody else's change to the same rule was merged and deployed after the pull request was opened, the plan could say `drifted` and "Apply undoes a change made in the tenant". It now compares with the version of the target branch that the pull request is merged with. Azure DevOps already did.
+- To get this, update your pipelines with `gitops init --provider github --force`, and check the difference in Git.
+
 ## 0.21.0
 
 - `rules health` finds rules that were made from a template which Microsoft has changed since. The portal has an "Update" badge for this, which you do not see when you work from Git. A new major version is a warning, because Microsoft says that it can affect what the rule finds. Any other is a note.
