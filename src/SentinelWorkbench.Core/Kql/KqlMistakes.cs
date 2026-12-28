@@ -1,3 +1,5 @@
+using SentinelWorkbench.Common;
+
 namespace SentinelWorkbench.Kql;
 
 /// <summary>
@@ -8,7 +10,7 @@ internal static class KqlMistakes
 {
     /// <summary>Operators that mean nothing without something after them. Others, such as count and serialize, can stand alone.</summary>
     private static readonly HashSet<string> NeedsMore =
-        ["where", "filter", "extend", "project", "project-away", "project-keep", "project-rename", "summarize", "distinct", "join", "lookup", "take", "limit", "top", "mv-expand", "parse"];
+        ["where", "filter", "extend", "project", "project-away", "project-keep", "project-rename", "summarize", "distinct", "join", "lookup", "take", "limit", "top", "mv-expand", "mv-apply", "parse", "parse-where", "evaluate", "invoke"];
 
     /// <summary>Operators that have an opposite with a "!" in front. SQL writes "not" there.</summary>
     private static readonly HashSet<string> Negated = ["in", "has", "has_cs", "contains", "contains_cs", "startswith", "startswith_cs", "endswith", "endswith_cs", "between"];
@@ -22,6 +24,10 @@ internal static class KqlMistakes
         .. Negated, "and", "or", "not", "is", "null", "by", "asc", "desc", "nulls", "first", "last", "matches", "regex", "like", "notlike", "likecs", "notlikecs", "has_any", "has_all",
         "hasprefix", "hasprefix_cs", "hassuffix", "hassuffix_cs", "containscs", "notcontains", "notcontainscs", "to", "on", "of", "with", "kind", "typeof",
     ];
+
+    /// <summary>Text comparisons, for a word that looks like one of them.</summary>
+    private static readonly string[] Comparisons =
+        ["has", "contains", "startswith", "endswith", "has_any", "has_all", "has_cs", "contains_cs", "startswith_cs", "endswith_cs", "hasprefix", "hassuffix", "matches regex", "between", "and", "or"];
 
     /// <param name="tokens">Without comments, and with every bracket closed.</param>
     public static void Check(List<KqlToken> tokens, List<KqlIssue> issues)
@@ -99,20 +105,33 @@ internal static class KqlMistakes
                     continue;
                 }
 
-                Report(inside is "where" or "filter" ? $"'and' or 'or' is missing before '{follower.Text}'." : $"A comma is missing between '{token.Text}' and '{follower.Text}'.");
+                Report(inside is "where" or "filter" ? Instead(token, follower) : follower.Is("as") ? "'as' does not name a column in KQL. Put the name in front, such as Name = count()."
+                    : $"A comma is missing between '{token.Text}' and '{follower.Text}'.");
             }
             else if (operators.Peek() is "where" or "filter")
             {
                 Condition(token, before, after, Report);
+                if (token.Kind == KqlTokenKind.String && before is { Text: "and" or "or" or "where" or "filter" } joins && (after is null || after is { Text: "and" or "or" or "|" or ";" or ")" }))
+                {
+                    Report($"{token.Text} is only a text here, and not a condition. Write what it is compared with again{(joins.Is("or") ? ", or put all the values in one list, such as in (\"a\", \"b\") or has_any (\"a\", \"b\")" : "")}.");
+                }
+            }
+            else if (operators.Peek() is "sort" or "order" or "top" && after is { Kind: KqlTokenKind.Word, Text: not "granny" } direction && token.Kind != KqlTokenKind.Number && Touching(tokens, i))
+            {
+                issues.Add(new(true, direction.Line, direction.Column, $"'{direction.Text}' is not expected here. {(direction.Text.StartsWith('d') ? "Did you mean 'desc'?" : direction.Text.StartsWith('a') ? "Did you mean 'asc'?" : "Put a comma between two columns.")}"));
+            }
+            else if (token.Is("=") && before is { } name && operators.Peek() is { } list && Lists.Contains(list) && (name.Is(",") || (name.Is(list) && i > 1 && tokens[i - 2].Is("|"))))
+            {
+                Report("A name is missing in front of this '='.");
             }
             else if (operators.Peek() is "summarize" && token.Is("count") && after?.Is("by") == true && before is { } start && (start.Is("summarize") || start.Is("=") || start.Is(",")))
             {
                 Report("'count' needs brackets here: count().");
             }
             else if (token.Is("let") && i + 4 < tokens.Count && tokens[i + 2].Is("=") && tokens[i + 3] is { Kind: KqlTokenKind.Number or KqlTokenKind.String } value
-                && tokens[i + 4] is { Kind: KqlTokenKind.Word } next && next.Line > value.Line && i + 5 < tokens.Count && tokens[i + 5].Is("|"))
+                && tokens[i + 4] is { Kind: KqlTokenKind.Word } next && !Joining.Contains(next.Text) && i + 5 < tokens.Count && tokens[i + 5].Is("|"))
             {
-                issues.Add(new(true, value.Line, value.Column, "Put ';' after this value. The next statement starts on the line below."));
+                issues.Add(new(true, value.Line, value.Column, $"Put ';' after this value. The next statement starts {(next.Line > value.Line ? "on the line below" : $"with '{next.Text}'")}."));
             }
         }
     }
@@ -140,7 +159,7 @@ internal static class KqlMistakes
     }
 
     /// <summary>True when a value ends here and another starts, with nothing in between. That is never right in a list or a condition.</summary>
-    private static bool Touching(List<KqlToken> tokens, int i)
+    internal static bool Touching(List<KqlToken> tokens, int i)
     {
         var (token, next) = (tokens[i], tokens[i + 1]);
 
@@ -157,6 +176,13 @@ internal static class KqlMistakes
         var isHint = i >= 4 && tokens[i - 1].Is("=") && tokens[i - 3].Is(".") && tokens[i - 4].Is("hint");
         return ends && starts && !isHint;
     }
+
+    /// <summary>What to do about a word that follows a value in a condition.</summary>
+    private static string Instead(KqlToken value, KqlToken word) =>
+        word.Kind != KqlTokenKind.Word || KqlLexer.Duration(value.Text + word.Text) is not null ? $"'and' or 'or' is missing before '{word.Text}'."
+        : word.Text.Equals("notin", StringComparison.OrdinalIgnoreCase) ? $"'{word.Text}' is not KQL. Use '!in'."
+        : Spelling.Closest(word.Text, Comparisons) is { } close ? $"'{word.Text}' is not a KQL operator. Did you mean '{close}'?"
+        : $"'and' or 'or' is missing before '{word.Text}'.";
 
     /// <summary>What SQL and most programming languages write in another way.</summary>
     private static void FromSql(List<KqlToken> tokens, int i, Action<string> report)
@@ -184,7 +210,11 @@ internal static class KqlMistakes
     private static void Condition(KqlToken token, KqlToken? before, KqlToken? after, Action<string> report)
     {
         // The parts of ==, =~, != and so on are next to each other.
-        if (token.Is("=") && !Joined(before, token) && !(after is { } next && Joined(token, next)))
+        if (token.Is("=") && after is { } arrow && arrow.Is(">") && arrow.Start == token.Start + 1)
+        {
+            report("'=>' is not a comparison. Use '>='.");
+        }
+        else if (token.Is("=") && !Joined(before, token) && !(after is { } next && Joined(token, next)))
         {
             report("'=' gives a column a value. To compare, use '==', or '=~' to ignore capitals.");
         }

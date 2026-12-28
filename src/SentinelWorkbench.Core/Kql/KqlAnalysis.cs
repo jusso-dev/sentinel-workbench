@@ -48,6 +48,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             if (!issues.Any(i => i.IsError))
             {
                 KqlMistakes.Check(tokens, issues);
+                KqlSlips.Check(tokens, issues);
             }
 
             CheckPipes(tokens, issues, operators);
@@ -237,6 +238,10 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
         }
     }
 
+    /// <summary>What SQL calls an operator, and what KQL does.</summary>
+    private static readonly Dictionary<string, string> FromSql = new(StringComparer.OrdinalIgnoreCase)
+        { ["select"] = "project", ["group"] = "summarize", ["rename"] = "project-rename", ["having"] = "where", ["explode"] = "mv-expand" };
+
     private static void CheckPipes(List<KqlToken> tokens, List<KqlIssue> issues, HashSet<string> operators)
     {
         if (tokens[0].Is("|"))
@@ -271,7 +276,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
                 continue;
             }
 
-            var close = Spelling.Closest(next.Text, KqlOperators.Tabular);
+            var close = FromSql.GetValueOrDefault(next.Text) ?? Spelling.Closest(next.Text, KqlOperators.Tabular);
             issues.Add(new(true, next.Line, next.Column, $"'{next.Text}' is not a KQL operator.{(close is null ? "" : $" Did you mean '{close}'?")}"));
         }
 

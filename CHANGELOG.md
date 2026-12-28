@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.26.0
+
+- The offline query check finds about 20 more everyday mistakes. Until now they passed `gitops validate` in a pull request, and Microsoft refused the rule after the merge. Among them are a missing pipe after the table, `between (ago(1d) and now())`, `ago(1 d)`, `join kind=iner`, `iff()` with two values, a comparison with `null`, two commas in a row, comments that start with `#`, `--` or `/*`, and SQL.
+- `where Name has "x" or "y"` is explained: the second text is not a condition by itself. The message shows how to write it.
+- Misspelt words get a better hint. `startwith` was reported as a missing `and` or `or`, and now the message asks whether you mean `startswith`. For `select`, `group` and `rename`, it names the KQL operator.
+- `gitops validate`, `kql validate`, `kql run` and the query editor in the web workbench all use this. All 5,387 published queries that this was tried on give the same result as before.
+
 ## 0.25.0
 
 - Turning on a rule says when its counterpart in the other product is on too, because then both may raise alerts for the same events. This is easily missed after a Sentinel rule was converted to a custom detection. `rules enable`, `detections enable`, `detections create`, `rules apply` and `detections update` print it, and the button in the web workbench shows it. Before, only `gitops plan` and `detections migrate` did.

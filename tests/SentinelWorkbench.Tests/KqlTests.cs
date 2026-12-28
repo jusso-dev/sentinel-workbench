@@ -55,6 +55,72 @@ public sealed class KqlTests
     [InlineData("T | where a == 'Contoso \u2013 \u00FCber' // caf\u00E9 \u2014 \U0001F600\n| extend ['caf\u00E9'] = 1")]
     public void Valid_queries_pass(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
+    [Theory]
+    [InlineData("T where a == 1", "A pipe is missing between 'T' and 'where'.")]
+    [InlineData("let x = 1;\nT summarize count()", "A pipe is missing between 'T' and 'summarize'.")]
+    [InlineData("SELECT * FROM T", "This is SQL.")]
+    [InlineData("T | select a", "'select' is not a KQL operator. Did you mean 'project'?")]
+    [InlineData("T | group by a", "Did you mean 'summarize'?")]
+    [InlineData("# note\nT | take 1", "'#' does not start a comment in KQL.")]
+    [InlineData("-- note\nT | take 1", "'--' does not start a comment in KQL.")]
+    [InlineData("T | take 1 /* note */", "KQL has no comments between '/*' and '*/'.")]
+    [InlineData("T | where a == 1; | take 5", "The query ends at this ';'")]
+    [InlineData("T | project a,, b", "There are two commas in a row.")]
+    [InlineData("T | summarize count(), by a", "Take out the comma before 'by'.")]
+    [InlineData("T | count by a", "'count' has no 'by'.")]
+    [InlineData("T | summarize dcount(a) as b", "'as' does not name a column in KQL.")]
+    [InlineData("T | extend = 1", "A name is missing in front of this '='.")]
+    [InlineData("T | project a, = 1", "A name is missing in front of this '='.")]
+    [InlineData("let x == 5; T | take x", "'let' gives something a name with one '='.")]
+    [InlineData("let x = 5 T | take x", "Put ';' after this value. The next statement starts with 'T'.")]
+    [InlineData("T | where a == null", "Use isnull()")]
+    [InlineData("T | extend b = iff(a != null, 1, 2)", "Use isnotnull()")]
+    [InlineData("T | where a startwith 'x'", "'startwith' is not a KQL operator. Did you mean 'startswith'?")]
+    [InlineData("T | where a == 1 AND b == 2", "'AND' is not a KQL operator. Did you mean 'and'?")]
+    [InlineData("T | where a notin ('x')", "'notin' is not KQL. Use '!in'.")]
+    [InlineData("T | where a matches 'x.*'", "'matches' needs 'regex' after it.")]
+    [InlineData("T | where a => 1", "'=>' is not a comparison. Use '>='.")]
+    [InlineData("T | where a has 'x' or 'y'", "'y' is only a text here, and not a condition.")]
+    [InlineData("T | where (a == 'x' or 'y') and b == 1", "'y' is only a text here, and not a condition.")]
+    [InlineData("T | where t between (ago(1d) and now())", "'between' needs brackets and two dots")]
+    [InlineData("T | where t !between ago(2d) .. ago(1d)", "'between' needs brackets and two dots")]
+    [InlineData("T | join kind=iner (U) on a", "There is no join of the kind 'iner'. Did you mean 'inner'?")]
+    [InlineData("T | join kind=outer (U) on a", "There is no join of the kind 'outer'.")]
+    [InlineData("T | order by a dsc", "Did you mean 'desc'?")]
+    [InlineData("T | top 5 by a b", "Put a comma between two columns.")]
+    [InlineData("T | where t > ago(1 d)", "Write '1d' without a space.")]
+    [InlineData("T | summarize count() by bin(t 1h)", "A comma is missing between 't' and '1h'.")]
+    [InlineData("T | extend b = iif(a == 1, 'x')", "'iif' needs three values")]
+    [InlineData("T | evaluate", "Nothing follows 'evaluate'.")]
+    public void Slip_of_the_pen_is_explained(string query, string message)
+    {
+        // The first one is what "kql run" shows.
+        var first = KqlAnalysis.Run(query).Issues.First(i => i.IsError);
+        Assert.Contains(message, first.Message);
+    }
+
+    /// <summary>Close to the mistakes above, and right. The grammar is in QueryParser.cs in https://github.com/microsoft/Kusto-Query-Language.</summary>
+    [Theory]
+    [InlineData("T | order by a granny-asc, b desc nulls last")]
+    [InlineData("T | top 5 by toint(a) desc nulls first")]
+    [InlineData("search 'x' or 'y'")]
+    [InlineData("T | search 'x' and ('y' or 'z')")]
+    [InlineData("T | where a has_any ('x', 'y') or b has 'x' 'y' or c == 'z'")]
+    [InlineData("T | extend a = dynamic({\"b\": null}), c = coalesce(d, int(null)) | where tostring(a.b) == ''")]
+    [InlineData("T | join kind=LeftOuter hint.strategy=broadcast (U) on $left.a == $right.b")]
+    [InlineData("T | join (U) on a | join kind=anti (V) on a")]
+    [InlineData("T | union kind=outer withsource=S U, V")]
+    [InlineData("T | where a between (1 .. 5) and b !between (datetime(2026-01-01 10:00) .. now()) and tolower(c) == 'x'")]
+    [InlineData("T | extend a = iff(b between (1 .. 2), iif(c, 1, 2), max_of(3, 4)), d = strcat('x' 'y', e)")]
+    [InlineData("T | summarize arg_max(t, *), min(a) by bin(t, 1h), b | count as Total")]
+    [InlineData("T | where a like 'x%' or a <> 'y' or b - -1 > 2 or c / 2 * 3 == 1")]
+    [InlineData("T | extend a == 1, select = 2, null_count = 3 | project select, a = select")]
+    [InlineData("let a = 5 * 2; let b = 'x' has 'y'; T | where c == a or b")]
+    [InlineData("let where_from = 1; range x from 1 to 3 step 1 | extend y = where_from")]
+    [InlineData("T | scan with (step s1: a => b = 1;)")]
+    [InlineData("set notruncation;\nT | take 1")]
+    public void Query_that_only_looks_like_a_slip_passes(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
+
     /// <summary>From QueryGrammar.cs in https://github.com/microsoft/Kusto-Query-Language.</summary>
     [Fact]
     public void Every_operator_is_known_by_its_whole_name()
