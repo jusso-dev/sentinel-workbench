@@ -201,6 +201,23 @@ let ruleData = null;
 const severityRank = { high: 0, medium: 1, low: 2, informational: 3 };
 const statusRank = { autoDisabled: 0, disabled: 1, enabled: 2 };
 
+// How the runs of the last week went. This is a query and can take a while, so the page does not wait for it.
+let runCheck = null;
+let runs = { issues: [], warning: null };
+
+async function readRuns(force, then) {
+  const before = runs;
+  if (!runCheck || force) runCheck = api("/rules/runs");
+  const mine = runCheck;
+  try {
+    const answer = await mine;
+    if (runCheck === mine) runs = answer;
+  } catch { if (runCheck === mine) runCheck = null; }
+  if (runs !== before) then();
+}
+
+const problemsOf = rule => rule.source === "sentinel" ? [...runs.issues.filter(i => i.ruleId === rule.id), ...rule.problems] : rule.problems;
+
 async function rulesView() {
   const filters = readFilters(ruleDefaults);
   const body = h("div");
@@ -228,6 +245,7 @@ async function rulesView() {
       finally { refresh.disabled = false; body.removeAttribute("aria-busy"); }
     }
     draw();
+    readRuns(force, draw);
   }
 
   function draw() {
@@ -247,6 +265,7 @@ async function rulesView() {
     shown.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * (down ? -1 : 1) || a.name.localeCompare(b.name));
 
     const off = rules.filter(r => r.status === "autoDisabled").length, doubtful = rules.filter(needsAttention).length;
+    const failing = rules.filter(r => r.status === "enabled" && problemsOf(r).some(p => p.stopped)).length;
     // A count of rules that are not doing their job, with a button that lists them.
     const alarm = (kind, status, message) => filters.status !== status && h("div", { class: `note ${kind} row` }, h("strong", { class: "grow" }, message),
       h("button", { type: "button", onclick: () => { filters.status = status; drawTools(); draw(); } }, "Show these rules"));
@@ -257,7 +276,8 @@ async function rulesView() {
     render(body,
       ...problems.map(p => h("div", { class: `note ${p.fix ? "error" : "warning"}` }, h("p", {}, h("strong", {}, p.source === "sentinel" ? "Sentinel: " : "Defender: "), p.error), p.fix && h("p", {}, h("strong", {}, "Fix: "), p.fix))),
       off > 0 && alarm("error", "autoDisabled", `${off} ${off === 1 ? "rule is" : "rules are"} auto disabled and not detecting anything.`),
-      doubtful > 0 && alarm("warning", "attention", `${doubtful} ${doubtful === 1 ? "rule is" : "rules are"} on, but may miss events or hide alerts.`),
+      doubtful > 0 && alarm(failing ? "error" : "warning", "attention", `${doubtful} ${doubtful === 1 ? "rule is" : "rules are"} on, but may miss events or hide alerts.${failing ? ` ${failing} of them ${failing === 1 ? "detects" : "detect"} nothing, because every run fails.` : ""}`),
+      runs.warning && rules.some(r => r.source === "sentinel") && h("p", { class: "aside" }, `Whether the rules run without errors was not checked. ${runs.warning}`),
       shown.length === 0
         ? h("p", { class: "empty" }, rules.length ? "No rules match these filters." : "Sentinel analytics rules and Defender custom detections appear here once the workspace has some.")
         : capped(shown, 200, part => h("div", { class: "table list" }, h("table", {},
@@ -265,7 +285,7 @@ async function rulesView() {
             h("tbody", {}, part.map(r => openRow(ruleLink(r),
               h("td", { class: "tight" }, state(r.status)),
               h("td", { class: "tight" }, severity(r.severity)),
-              h("td", { class: "name" }, h("a", { href: ruleLink(r) }, r.name), filters.status === "attention" && h("small", {}, r.problems.map(p => p.title).join(", "))),
+              h("td", { class: "name" }, h("a", { href: ruleLink(r) }, r.name), filters.status === "attention" && h("small", {}, problemsOf(r).map(p => p.title).join(", "))),
               h("td", { class: "more" }, r.source === "sentinel" ? "Sentinel" : "Defender"),
               h("td", { class: "more" }, r.kind),
               h("td", { class: "more" }, when(r.modified)),
@@ -275,7 +295,7 @@ async function rulesView() {
   await load(false);
 }
 
-const needsAttention = rule => rule.status === "enabled" && rule.problems.length > 0;
+const needsAttention = rule => rule.status === "enabled" && problemsOf(rule).length > 0;
 const ruleLink = rule => `#/rules/${rule.source}/${encodeURIComponent(rule.id)}`;
 
 function toggle(rule, after, noun = "") {
@@ -335,11 +355,15 @@ async function ruleView(source, id) {
   const kql = rule.query === null || rule.query === undefined ? null : editor(drafts.get(key)?.text ?? rule.query, "Rule query");
   const edited = () => !sameQuery(kql.input.value, base.query);
 
+  function showProblems() {
+    render(problems, (rule.status === "enabled" ? problemsOf(rule) : rule.problems).map(p => h("div", { class: `note ${p.stopped ? "error" : "warning"}` }, h("p", {}, h("strong", {}, p.title + ". "), p.detail))));
+  }
+
   function show() {
     render(status, state(rule.status));
     render(switcher, toggle(rule, reload, " rule"));
     render(modified, when(rule.modified) || "Not known");
-    render(problems, rule.problems.map(p => h("div", { class: "note warning" }, h("p", {}, h("strong", {}, p.title + ". "), p.detail))));
+    showProblems();
     definition.textContent = rule.yaml;
     if (!kql) return;
 
@@ -369,6 +393,7 @@ async function ruleView(source, id) {
   }
 
   show();
+  if (source === "sentinel") readRuns(false, () => { if (mine === visit) showProblems(); });
   if (kql) {
     kql.input.addEventListener("input", changed);
     revert.addEventListener("click", () => { base = { query: rule.query, etag: rule.etag }; kql.set(rule.query); render(messages); changed(); });

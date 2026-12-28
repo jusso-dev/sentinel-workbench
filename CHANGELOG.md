@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.19.0
+
+- `rules health --runs 7d` also checks how the runs of the last days went, and finds rules that are on but detect nothing because every run fails. Sentinel only turns such a rule off after it has failed for a long time, so until then it looked healthy. It also finds rules that missed time windows, because all six tries for them failed, rules that have no record of any run, and entities that are missing from alerts. With `--fail-on critical`, a scheduled check now fails days earlier.
+- The Rules page and the page of each rule show the same for the last 7 days.
+- This reads the `SentinelHealth` table. Sentinel only fills it once **Auditing and health monitoring** is turned on in its settings. When it is not, the tool says so, and a check with `--fail-on` fails, because it cannot tell.
+
 ## 0.18.3
 
 - The apply pipelines compare with the last commit that was applied, and not with the one before the merge. When a run had failed, was refused approval, or was replaced by a newer one while it waited, its changes were reported in the next run as `drifted`, "Apply undoes a change made in the tenant", although nobody had touched the tenant. What was applied was right.

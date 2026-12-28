@@ -95,6 +95,28 @@ test("an edited query outlives a look at another page", async t => {
   assert.doesNotMatch((await rule(SPRAY)).query, /Mine/);
 });
 
+test("a rule whose runs failed is pointed out while it is on", async t => {
+  const { page, rule } = await workbench(t);
+  const DOWNLOAD = "a4b7e2d1-93c6-4f0b-8f0f-6b7c8d9e0003", missed = () => document.querySelector("main").innerText.includes("Missed time windows");
+  await page.go("#/rules?status=attention");
+  await page.wait("the runs", missed);
+  await page.go(`#/rules/sentinel/${DOWNLOAD}`);
+  await page.wait("the runs", missed);
+  assert.match(await page.text("main .note.warning"), /2 time windows were never searched in the last 7 days.*The last error was: The query execution timed out\./);
+
+  // An edit that is not saved yet is not touched when they arrive.
+  await page.fill(null, "OfficeActivity | where Mine == 1");
+  await page.go("#/rules");
+  await page.click("Refresh");
+  await page.go(`#/rules/sentinel/${DOWNLOAD}`);
+  assert.equal(await page.value(null), "OfficeActivity | where Mine == 1");
+
+  await page.click("Disable rule");
+  await page.wait("the runs to go", () => !document.querySelector("main").innerText.includes("Missed time windows"));
+  assert.equal((await rule(DOWNLOAD)).enabled, false);
+  assert.deepEqual(page.faults, []);
+});
+
 test("line endings alone are not a change", async t => {
   const { page, rule } = await workbench(t);
   await rule(SPRAY, { query: "SigninLogs\r\n| summarize count() by IPAddress" });

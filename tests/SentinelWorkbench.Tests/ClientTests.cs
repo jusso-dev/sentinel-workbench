@@ -174,6 +174,67 @@ public sealed class SentinelClientTests
     }
 }
 
+public sealed class RuleRunTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
+
+    private static DateTimeOffset? Ago(double? hours) => hours is { } known ? Now.AddHours(-known) : null;
+
+    /// <summary>Times are in hours before now.</summary>
+    [Theory]
+    [InlineData("Scheduled", 0.5, null, null, 0, null)]
+    [InlineData("Scheduled", 0.5, 3.0, null, 0, null)] // A later try worked.
+    [InlineData("Scheduled", 5.0, 0.1, 30.0, 1, "Missed time windows")] // The tries for the present window go on.
+    [InlineData("Scheduled", 5.0, 0.1, 0.1, 4, "Runs are failing")]
+    [InlineData("Scheduled", null, 0.1, 0.1, 100, "Runs are failing")]
+    [InlineData("Scheduled", null, 0.1, null, 0, null)] // A new rule whose first window is not given up yet.
+    [InlineData("NRT", 0.01, 5.0, 5.0, 3, null)] // The next run covered it.
+    [InlineData("NRT", 0.5, 0.01, null, 0, null)]
+    [InlineData("NRT", 2.0, 0.01, 0.01, 1, "Runs are failing")]
+    [InlineData("NRT", null, 0.01, null, 0, "Runs are failing")]
+    public void Failing_runs_are_told_apart_from_late_ones(string kind, double? success, double? failure, double? missedAt, int missed, string? issue)
+    {
+        var rule = Make.Scheduled("a", "Rule");
+        rule["kind"] = kind;
+        var found = RuleRuns.Check([new(rule)], [new("A", Now.AddDays(-7), Ago(success), Ago(failure), Ago(missedAt), missed, "It timed out.", 0)], TimeSpan.FromDays(7), Now);
+        Assert.Equal(issue, found.SingleOrDefault()?.Issue);
+        Assert.All(found, i => Assert.EndsWith("The last error was: It timed out.", i.Detail));
+    }
+
+    [Theory]
+    [InlineData("PT1H", 48, true, 1)]
+    [InlineData("PT1H", 48, false, 0)] // It is off.
+    [InlineData("PT1H", 2, true, 0)] // Changed, and perhaps turned on, only just now.
+    [InlineData("P1D", 48, true, 0)]
+    [InlineData("P1D", 60, true, 1)]
+    public void Rule_that_never_ran_is_only_reported_when_it_should_have(string frequency, int changed, bool enabled, int issues)
+    {
+        var rule = Make.Scheduled("quiet", "Quiet", enabled: enabled).With("queryFrequency", frequency).With("lastModifiedUtc", Now.AddHours(-changed).ToString("O"));
+        RuleRun other = new("other", Now.AddDays(-7), Now, null, null, 0, null, 0);
+        Assert.Equal(issues, RuleRuns.Check([new(rule)], [other], TimeSpan.FromDays(7), Now).Count(i => i.Issue == "No runs recorded"));
+        Assert.Empty(RuleRuns.Check([new(rule)], [], TimeSpan.FromDays(7), Now));
+        Assert.Empty(RuleRuns.Check([new(rule)], [other with { First = Now.AddHours(-1) }], TimeSpan.FromDays(7), Now));
+    }
+
+    [Fact]
+    public void Entities_that_alerts_lack_are_a_note()
+    {
+        var issue = Assert.Single(RuleRuns.Check([new(Make.Scheduled("a", "Rule"))], [new("a", Now.AddDays(-7), Now, null, null, 0, null, 1)], TimeSpan.FromDays(7), Now));
+        Assert.Equal((HealthLevel.Info, "Alerts of the last 7 days lack 1 entity, because what the query returned did not fit the entity mapping."), (issue.Level, issue.Detail));
+    }
+
+    [Fact]
+    public async Task Query_is_one_that_the_tool_itself_finds_nothing_wrong_with()
+    {
+        var http = new FakeHttp(_ => Make.Json("""{"tables":[{"columns":[{"name":"RuleId","type":"string"},{"name":"First","type":"datetime"},{"name":"LastSuccess","type":"datetime"},{"name":"Missed","type":"long"}],"rows":[["r-1","2026-12-20T01:02:03.4567Z",null,3]]}]}"""));
+        var list = await RuleRuns.ReadAsync(new KqlClient(Make.Api(http), _ => Task.FromResult("ws"), TimeProvider.System), TimeSpan.FromDays(7), default);
+        Assert.Null(list.Warning);
+        Assert.Equal(("r-1", 3, null, 2), (Assert.Single(list.Runs).RuleId, list.Runs[0].Missed, list.Runs[0].LastSuccess, list.Runs[0].First.Minute));
+        Assert.Equal("P7D", (string)http.Requests[0].Json["timespan"]!);
+        Assert.Empty(KqlAnalysis.Run((string)http.Requests[0].Json["query"]!).Issues);
+    }
+}
+
 public sealed class DefenderClientTests
 {
     [Fact]

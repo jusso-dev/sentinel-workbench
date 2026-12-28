@@ -93,6 +93,7 @@ input, select, .form textarea { height: 32px; font-size: 14px; color: var(--text
 [aria-invalid="true"] { border-color: var(--high); }
 .hint { margin: 0; color: var(--high); font-size: 13px; }
 .hint:empty { display: none; }
+.aside { color: var(--muted); font-size: 13px; }
 
 /* A chevron drawn with borders. It points right on rows that open a page and left on links back. */
 .go::after, .back a::before, .change summary::before { content: ""; display: inline-block; width: 7px; height: 7px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }

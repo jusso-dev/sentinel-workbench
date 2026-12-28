@@ -225,7 +225,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `auth setup` | Create the app registration for desktop sign-in |
 | `auth login`, `auth logout` | Sign in through the browser or with a device code, or remove the saved sign-in |
 | `rules list`, `rules get <rule>` | Show Sentinel analytics rules |
-| `rules health` | Find `AUTO DISABLED`, disabled and misconfigured rules, and rules that read a table Microsoft has replaced, such as `ThreatIntelligenceIndicator`. Add `--fail-on critical` for a scheduled check that only fails when a rule has stopped detecting, or `--fail-on warning` to include rules that someone turned off |
+| `rules health` | Find `AUTO DISABLED`, disabled and misconfigured rules, and rules that read a table Microsoft has replaced, such as `ThreatIntelligenceIndicator`. Add `--fail-on critical` for a scheduled check that only fails when a rule has stopped detecting, or `--fail-on warning` to include rules that someone turned off. Add `--runs 7d` to also find rules that are on but whose runs fail, which needs **Auditing and health monitoring** in Sentinel's settings |
 | `rules enable <rule>`, `rules disable <rule>` | Turn a rule on or off |
 | `rules diff --file`, `rules apply --file` | Compare or deploy one rule file |
 | `rules export` | Save rules to YAML and KQL files |

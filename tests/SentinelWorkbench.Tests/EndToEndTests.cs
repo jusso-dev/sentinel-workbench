@@ -140,6 +140,37 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("Break glass account used", (await Run("rules", "list", "--kind", "nrt")).Out);
     }
 
+    [Fact]
+    public async Task Health_check_can_look_at_the_runs_too()
+    {
+        // The one rule that Sentinel turned off is not what this is about.
+        _tenant.AlertRules.Remove("0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001");
+        string[] check = ["rules", "health", "--runs", "7d", "--fail-on", "critical"];
+        var result = await Run(check);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("Missed time windows", result.Out);
+        Assert.Contains("2 time windows were never searched in the last 7 days", result.Out);
+        Assert.DoesNotContain("Missed time windows", (await Run("rules", "health")).Out);
+
+        _tenant.RuleRuns![0] = new(_tenant.RuleRuns[0].Id, LastSuccess: 600, LastFailure: 10, Missed: 8, Problem: "A table referenced in the query wasn't found.");
+        result = await Run(check);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Matches("CRITICAL +Runs are failing +Password spray", result.Out);
+
+        // It cannot say that all is well when it does not know.
+        _tenant.RuleRuns = [];
+        result = await Run(check);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("warning: There is no record of any rule run in the last 7 days. Sentinel only keeps such records once 'Auditing and health monitoring' is turned on", result.Error);
+
+        _tenant.RuleRuns = null;
+        result = await Run(check);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("warning: The records of rule runs could not be read. Sentinel only keeps such records once", result.Error);
+        Assert.Contains("Mass download", result.Out);
+        Assert.Contains("'soon' is not a duration", (await Run("rules", "health", "--runs", "soon")).Error);
+    }
+
     [Theory]
     [InlineData("rules")]
     [InlineData("detections")]
@@ -1047,6 +1078,21 @@ public sealed class WebServerTests : IAsyncLifetime
             Assert.Contains("default-src 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
             Assert.DoesNotContain(_server.Key, await response.Content.ReadAsStringAsync());
         }
+    }
+
+    [Fact]
+    public async Task Rule_runs_are_checked_apart_from_the_list()
+    {
+        _tenant.RuleRuns![0] = new(_tenant.RuleRuns[0].Id, LastFailure: 10, Missed: 8, Problem: "The query execution timed out.", Dropped: 4);
+        var (status, body) = await Send(HttpMethod.Get, "/api/rules/runs");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Null(body["warning"]);
+        Assert.Equal([("Runs are failing", true), ("Missed time windows", false)], body.Arr("issues")!.OrderByDescending(i => i.Bool("stopped")).Select(i => (i.Str("title")!, i.Bool("stopped") == true)));
+
+        _tenant.RuleRuns = null;
+        (status, body) = await Send(HttpMethod.Get, "/api/rules/runs");
+        Assert.Equal((HttpStatusCode.OK, 0), (status, body.Arr("issues")!.Count));
+        Assert.Contains("'Auditing and health monitoring'", body.Str("warning"));
     }
 
     [Fact]

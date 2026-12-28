@@ -80,6 +80,19 @@ internal static class WebApi
         api.MapGet("/doctor", async (CancellationToken cancellationToken) => Json(AuthCommands.ToJson(await workbench.Doctor.RunAsync(cancellationToken))));
 
         api.MapGet("/rules", (CancellationToken cancellationToken) => ListRulesAsync(workbench, cancellationToken));
+        api.MapGet("/rules/runs", async (CancellationToken cancellationToken) =>
+        {
+            var period = TimeSpan.FromDays(7);
+            var history = RuleRuns.ReadAsync(workbench.Kql, period, cancellationToken);
+            var rules = (await workbench.Sentinel.ListAsync(cancellationToken)).Rules;
+            var known = await history;
+            return Json(new JsonObject
+            {
+                ["issues"] = CommandContext.ToArray(RuleRuns.Check(rules, known.Runs, period, host.Time.GetUtcNow()).Where(i => i.Level != HealthLevel.Info)
+                    .Select(i => new JsonObject { ["ruleId"] = i.RuleId, ["title"] = i.Issue, ["detail"] = i.Detail, ["stopped"] = i.Level == HealthLevel.Critical })),
+                ["warning"] = known.Warning,
+            });
+        });
         api.MapGet("/rules/sentinel/{id}", async (string id, CancellationToken cancellationToken) =>
         {
             var rule = await workbench.Sentinel.GetAsync(id, cancellationToken);

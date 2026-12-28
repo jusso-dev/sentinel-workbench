@@ -25,6 +25,17 @@ public sealed class MockServer : IAsyncDisposable
     /// <summary>ID of a Sentinel rule whose writes are refused, or null to accept every write.</summary>
     public string? RejectWritesTo { get; set; }
 
+    /// <summary>What Sentinel recorded about the runs of its rules, summed up for each one, or null when it keeps no record.</summary>
+    public List<RuleRunRow>? RuleRuns { get; set; } =
+    [
+        new("73e01a99-5cd7-4139-a149-9f2736ff2ab5", LastSuccess: 12),
+        new("a4b7e2d1-93c6-4f0b-8f0f-6b7c8d9e0003", LastSuccess: 25, LastFailure: 1500, Missed: 2, Problem: "The query execution timed out."),
+        new("c9d8e7f6-a5b4-4c3d-8e2f-1a2b3c4d0004", LastSuccess: 1),
+    ];
+
+    /// <param name="LastSuccess">In minutes before now, as is LastFailure.</param>
+    public sealed record RuleRunRow(string Id, int? LastSuccess = null, int? LastFailure = null, int Missed = 0, string Problem = "", int Dropped = 0);
+
     /// <summary>The detection library as GitHub would serve it, by path. Change it to act out a new version.</summary>
     public Dictionary<string, string> Library { get; } = LibraryArchive.Seed();
 
@@ -155,6 +166,26 @@ public sealed class MockServer : IAsyncDisposable
             if (query.Contains("NoSuchTable", StringComparison.Ordinal))
             {
                 return Error(400, "BadArgumentError", "The request had some invalid properties");
+            }
+
+            if (query.StartsWith("_SentinelHealth()", StringComparison.Ordinal))
+            {
+                if (RuleRuns is null)
+                {
+                    return Error(400, "BadArgumentError", "The request had some invalid properties");
+                }
+
+                static JsonNode? Ago(int? minutes) => minutes is { } known ? DateTimeOffset.UtcNow.AddMinutes(-known).ToString("O") : null;
+                string[] names = ["RuleId", "First", "LastSuccess", "LastMissed", "Missed", "Dropped", "FailedAt", "Description"];
+                return Json(new JsonObject
+                {
+                    ["tables"] = new JsonArray(new JsonObject
+                    {
+                        ["name"] = "PrimaryResult",
+                        ["columns"] = new JsonArray([.. names.Select(n => (JsonNode)Column(n, n is "RuleId" or "Description" ? "string" : n is "Missed" or "Dropped" ? "long" : "datetime"))]),
+                        ["rows"] = new JsonArray([.. RuleRuns.Select(r => (JsonNode)new JsonArray(r.Id, Ago(7 * 24 * 60), Ago(r.LastSuccess), r.Missed > 0 ? Ago(r.LastFailure) : null, r.Missed, r.Dropped, Ago(r.LastFailure), r.Problem))]),
+                    }),
+                });
             }
 
             var rows = query.EndsWith("take 0", StringComparison.Ordinal) ? new JsonArray() : new JsonArray(

@@ -85,7 +85,7 @@ public static class RuleHealth
         return Sorted(issues);
     }
 
-    private static IReadOnlyList<HealthIssue> Sorted(List<HealthIssue> issues) =>
+    public static IReadOnlyList<HealthIssue> Sorted(IEnumerable<HealthIssue> issues) =>
         [.. issues.OrderBy(i => i.Level).ThenBy(i => i.RuleName, StringComparer.OrdinalIgnoreCase)];
 
     private const string NoEntities = "Alerts carry no entities, which weakens correlation and investigation.";

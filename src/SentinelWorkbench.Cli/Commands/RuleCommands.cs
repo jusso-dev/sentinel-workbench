@@ -229,15 +229,29 @@ internal static class RuleCommands
         return command;
     }
 
-    private static Command Health(CommandContext context) =>
-        Health(context, "Find AUTO DISABLED, disabled and misconfigured rules.", async (workbench, cancellationToken) =>
+    private static Command Health(CommandContext context)
+    {
+        var runs = new Option<string?>("--runs") { Description = "Also check how the runs of this period went, for example 7d. Finds rules that are on but fail. Needs 'Auditing and health monitoring' in Sentinel's settings, and query access." };
+        var command = Health(context, "Find AUTO DISABLED, disabled and misconfigured rules.", async (workbench, parse, cancellationToken) =>
         {
+            TimeSpan? period = parse.GetValue(runs) is { } text ? Durations.ParseFlexible(text) : null;
+            var history = period is { } wanted ? RuleRuns.ReadAsync(workbench.Kql, wanted, cancellationToken) : null;
             var list = await workbench.Sentinel.ListAsync(cancellationToken);
-            return (RuleHealth.Check(list.Rules), list.Rules.Count, list.Warning);
-        });
+            var issues = RuleHealth.Check(list.Rules);
+            if (history is null)
+            {
+                return (issues, list.Rules.Count, [list.Warning]);
+            }
 
-    /// <param name="check">Returns what was found, how many rules were read, and why some could not be, or null.</param>
-    public static Command Health(CommandContext context, string description, Func<Workbench, CancellationToken, Task<(IReadOnlyList<HealthIssue> Issues, int Rules, string? Warning)>> check)
+            var known = await history;
+            return (RuleHealth.Sorted([.. issues, .. RuleRuns.Check(list.Rules, known.Runs, period!.Value, context.Host.Time.GetUtcNow())]), list.Rules.Count, [list.Warning, known.Warning]);
+        });
+        command.Options.Add(runs);
+        return command;
+    }
+
+    /// <param name="check">Returns what was found, how many rules were read, and why something could not be.</param>
+    public static Command Health(CommandContext context, string description, Func<Workbench, ParseResult, CancellationToken, Task<(IReadOnlyList<HealthIssue> Issues, int Rules, string?[] Warnings)>> check)
     {
         var format = CommandContext.Format("table", "json");
         var fail = new Option<bool>("--fail-on-issues") { Description = "The same as --fail-on warning." };
@@ -249,7 +263,7 @@ internal static class RuleCommands
         var command = new Command("health", description) { failOn, fail, format };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var (issues, rules, warning) = await check(context.Open(parse), cancellationToken);
+            var (issues, rules, warnings) = await check(context.Open(parse), parse, cancellationToken);
             if (parse.GetValue(format) == "json")
             {
                 context.WriteJson(ToJson(issues));
@@ -261,11 +275,11 @@ internal static class RuleCommands
                     $"{rules} rules checked. {issues.Count(i => i.Level == HealthLevel.Critical)} critical, {issues.Count(i => i.Level == HealthLevel.Warning)} warnings, {issues.Count(i => i.Level == HealthLevel.Info)} notes.");
             }
 
-            Warn(context, warning);
+            Array.ForEach(warnings, w => Warn(context, w));
             HealthLevel? limit = parse.GetValue(failOn) is { } level ? Enum.Parse<HealthLevel>(level, ignoreCase: true) : parse.GetValue(fail) ? HealthLevel.Warning : null;
 
             // A check that did not see every rule cannot say that all is well.
-            return limit is not null && (warning is not null || issues.Any(i => i.Level <= limit)) ? 1 : 0;
+            return limit is not null && (warnings.Any(w => w is not null) || issues.Any(i => i.Level <= limit)) ? 1 : 0;
         });
         return command;
     }
