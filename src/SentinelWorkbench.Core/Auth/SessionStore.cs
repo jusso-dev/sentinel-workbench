@@ -28,14 +28,33 @@ public sealed class SessionStore(string directory)
         JsonObject session;
         try
         {
-            session = JsonNodes.ParseObject(File.ReadAllText(FilePath), "The saved session");
+            session = JsonNodes.ParseObject(ReadFile(), "The saved session");
         }
-        catch (WorkbenchException)
+        catch (Exception ex) when (ex is WorkbenchException or FileNotFoundException)
         {
+            // Damaged, or signed out just now.
             return null;
         }
 
         return session.Str("tenantId") == tenantId && session.Str("clientId") == clientId ? session.Str("refreshToken") : null;
+    }
+
+    /// <summary>On Windows a file cannot be opened in the instant that another request replaces it, so that is tried again.</summary>
+    private string ReadFile()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var file = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(file);
+                return reader.ReadToEnd();
+            }
+            catch (Exception ex) when (OperatingSystem.IsWindows() && attempt < 10 && ex is not FileNotFoundException && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(20);
+            }
+        }
     }
 
     public void Write(string tenantId, string clientId, string refreshToken)
@@ -53,17 +72,25 @@ public sealed class SessionStore(string directory)
 
         // Write to a fresh file and rename, so the token never lands in a file with looser permissions.
         var temporary = $"{FilePath}.{Guid.NewGuid():N}.tmp";
-        using (var writer = new StreamWriter(temporary, options))
+        try
         {
-            writer.Write(new JsonObject
+            using (var writer = new StreamWriter(temporary, options))
             {
-                ["tenantId"] = tenantId,
-                ["clientId"] = clientId,
-                ["refreshToken"] = refreshToken,
-            }.ToText());
-        }
+                writer.Write(new JsonObject
+                {
+                    ["tenantId"] = tenantId,
+                    ["clientId"] = clientId,
+                    ["refreshToken"] = refreshToken,
+                }.ToText());
+            }
 
-        File.Move(temporary, FilePath, overwrite: true);
+            File.Move(temporary, FilePath, overwrite: true);
+        }
+        finally
+        {
+            // Still there only when it could not be moved. It holds the token, so it must not be left behind.
+            File.Delete(temporary);
+        }
     }
 
     public bool Delete()

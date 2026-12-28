@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.7
+
+- A command no longer fails with "Access to the path is denied" when it has a valid token and only the saved sign-in could not be brought up to date. That happened with a folder that is read-only, a full disk, and on Windows now and then when two requests renewed their tokens at once. The sign-in that is saved keeps working.
+- A sign-in that could not be saved leaves no temporary file with the token behind, and `auth logout` is not undone by a request that was under way.
+
 ## 0.20.6
 
 - The plan in a pull request says which commit it is for. The comment stays when a later push fails its checks, and then looked up to date although it was about an older version.

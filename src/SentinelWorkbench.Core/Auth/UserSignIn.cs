@@ -165,13 +165,29 @@ public sealed class UserSignIn(EntraTokenClient entra, string clientId, SessionS
     {
         var refreshToken = store.Read(entra.TenantId, clientId)
             ?? throw new AuthException("You are not signed in.", "Run 'sentinel-workbench auth login'.");
-        return Save(await entra.RequestTokenAsync(new()
+        var body = await entra.RequestTokenAsync(new()
         {
             ["grant_type"] = "refresh_token",
             ["client_id"] = clientId,
             ["refresh_token"] = refreshToken,
             ["scope"] = EntraTokenClient.Scope(resource) + " offline_access",
-        }, cancellationToken));
+        }, cancellationToken);
+        try
+        {
+            // Someone may have signed out in the meantime, or signed in as somebody else. That must not be undone.
+            if (store.Read(entra.TenantId, clientId) == refreshToken)
+            {
+                Save(body);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The disk may be full or the folder read-only, and on Windows another request can have the file open. Entra ID does
+            // not revoke a refresh token that was used, so the saved one still works:
+            // https://learn.microsoft.com/entra/identity-platform/refresh-tokens.
+        }
+
+        return entra.ReadToken(body);
     }
 
     private AccessToken Save(JsonObject body)

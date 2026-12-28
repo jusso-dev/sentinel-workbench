@@ -260,6 +260,75 @@ public sealed class AuthTests : IDisposable
     }
 
     [Fact]
+    public async Task Token_is_used_even_when_the_new_session_cannot_be_saved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || Environment.UserName == "root", "Needs a folder that this user cannot write to.");
+        var store = new SessionStore(_home);
+        store.Write("tenant-1", "client-1", "rt-1");
+        var signIn = new UserSignIn(Entra(new FakeHttp(_ => Make.Json(TokenJson))), "client-1", store);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(_home, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                Assert.Equal("at", (await signIn.GetTokenAsync(ApiResource.Graph, default)).Value);
+            }
+            finally
+            {
+                File.SetUnixFileMode(_home, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
+        Assert.Equal("rt-1", store.Read("tenant-1", "client-1"));
+        Assert.Equal([store.FilePath], Directory.GetFiles(_home));
+    }
+
+    [Fact]
+    public void Session_that_cannot_be_put_in_place_leaves_no_copy_behind()
+    {
+        // A folder in its place stops the last step on every system.
+        var store = new SessionStore(_home);
+        Directory.CreateDirectory(Path.Combine(store.FilePath, "in the way"));
+        Assert.ThrowsAny<Exception>(() => store.Write("t", "c", "secret"));
+        Assert.Empty(Directory.GetFiles(_home, "*", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData(false)] // Signed out while the refresh was under way.
+    [InlineData(true)] // Signed in as somebody else.
+    public async Task Refresh_does_not_undo_a_sign_out_or_another_sign_in(bool another)
+    {
+        var store = new SessionStore(_home);
+        store.Write("tenant-1", "client-1", "rt-1");
+        var http = new FakeHttp(_ =>
+        {
+            store.Delete();
+            if (another)
+            {
+                store.Write("tenant-1", "client-1", "somebody else");
+            }
+
+            return Make.Json(TokenJson);
+        });
+
+        Assert.Equal("at", (await new UserSignIn(Entra(http), "client-1", store).GetTokenAsync(ApiResource.Graph, default)).Value);
+        Assert.Equal(another ? "somebody else" : null, store.Read("tenant-1", "client-1"));
+    }
+
+    [Fact]
+    public async Task Many_requests_can_refresh_at_the_same_time()
+    {
+        var store = new SessionStore(_home);
+        store.Write("tenant-1", "client-1", "rt-0");
+        var count = 0;
+        var http = new FakeHttp(_ => Make.Json($$"""{"access_token":"at","expires_in":3600,"refresh_token":"rt-{{Interlocked.Increment(ref count)}}"}"""));
+        await Task.WhenAll(Enumerable.Range(0, 200).Select(_ => Task.Run(() => new UserSignIn(Entra(http), "client-1", store).GetTokenAsync(ApiResource.Graph, default))));
+
+        Assert.StartsWith("rt-", store.Read("tenant-1", "client-1"));
+        Assert.Equal([store.FilePath], Directory.GetFiles(_home));
+    }
+
+    [Fact]
     public void Session_file_is_private_and_tied_to_one_tenant_and_app()
     {
         var store = new SessionStore(Path.Combine(_home, "nested"));
