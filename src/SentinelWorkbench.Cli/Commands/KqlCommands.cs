@@ -230,7 +230,7 @@ internal static class KqlCommands
             var count = result.Rows.Count;
             output.WriteLine($"{Text.Printable(document.DisplayName)}: {count:N0} {(count == 1 ? "row" : "rows")} in the last {KqlLookback.Describe(range)}.");
             var (alerts, reason) = RuleTrigger.Judge(document, count);
-            output.WriteLine(range == own ? $"It {(alerts ? "would" : "would not")} raise an alert now. {reason}"
+            output.WriteLine(range == own ? $"It {(alerts ? "would" : "would not")} raise an alert now. {reason}{(alerts && RuleTrigger.Volume(document, count) is { } volume ? " " + volume : "")}"
                 : own is { } window ? $"{reason} Each run reads the last {KqlLookback.Describe(window)}, so this is not one run."
                 : $"{reason} " + (RuleTrigger.IsContinuous(document) ? "It looks at events as they arrive, so this is not one run." : "The file does not say how far back it reads, so this may not match one run."));
             if (result.Warning is not null)

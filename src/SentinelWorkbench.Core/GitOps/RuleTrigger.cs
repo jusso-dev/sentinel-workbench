@@ -22,6 +22,29 @@ public static class RuleTrigger
             ? RuleValidator.DefenderLookback(frequency, KqlAnalysis.Run(query)) : null;
     }
 
+    /// <summary>
+    /// The most alerts from one run, for scheduled rules (https://learn.microsoft.com/azure/sentinel/scheduled-rules-overview) and
+    /// for custom detections (https://learn.microsoft.com/defender-xdr/custom-detection-rules).
+    /// </summary>
+    private const int MostAlerts = 150;
+
+    /// <summary>How many alerts one run raises for this many rows, when that is not simply one. Null when there is nothing to add.</summary>
+    public static string? Volume(RuleDocument rule, int rows)
+    {
+        if (rule.Source == RuleSource.Defender)
+        {
+            return rows > MostAlerts ? $"One run raises {MostAlerts} alerts at most, so some of these rows would not get one. Narrow the query down first." : null;
+        }
+
+        if (rule.Kind != RuleKinds.Scheduled || rule.Body.Str("eventGroupingSettings", "aggregationKind") != "AlertPerResult" || rows < 2)
+        {
+            return null;
+        }
+
+        return rows <= MostAlerts ? $"Each row gets an alert of its own, so that is {rows:N0} alerts."
+            : $"One run raises {MostAlerts} alerts at most: one for each of the first {MostAlerts - 1} rows, and a last one that sums up all {rows:N0}. Narrow the query down first.";
+    }
+
     public static bool IsContinuous(RuleDocument rule) => rule.Kind == RuleKinds.Nrt || rule.Body.Str("schedule", "frequency") == "PT0S";
 
     /// <summary>Whether this many rows raise an alert, and why. Only scheduled Sentinel rules have a threshold.</summary>

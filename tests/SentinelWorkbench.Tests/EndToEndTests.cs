@@ -803,6 +803,11 @@ public sealed class CliTests : IAsyncLifetime
         Assert.StartsWith("Try me: 3 rows in the last 5 hours.\nIt would raise an alert now. It alerts on any row.\n", fires.Out.ReplaceLineEndings("\n"));
         Assert.Contains("2 more. Use --rows to see them.", fires.Out);
 
+        // Only what one run finds says how many alerts it raises.
+        _repo.Write("r.yaml", _repo.Read("r.yaml") + "eventGroupingSettings:\n  aggregationKind: AlertPerResult\n");
+        Assert.Contains("It alerts on any row. Each row gets an alert of its own, so that is 3 alerts.\n", (await Run("kql", "test", "r.yaml")).Out.ReplaceLineEndings("\n"));
+        Assert.DoesNotContain("alert of its own", (await Run("kql", "test", "r.yaml", "--since", "7d")).Out);
+
         Rule("GreaterThan", 3);
         Assert.Contains("It would not raise an alert now. It alerts on more than 3 rows.", (await Run("kql", "test", "r.yaml")).Out);
         Assert.Contains("3 rows in the last 7 days.\nIt alerts on more than 3 rows. Each run reads the last 5 hours, so this is not one run.", (await Run("kql", "test", "r.yaml", "--since", "7d")).Out.ReplaceLineEndings("\n"));

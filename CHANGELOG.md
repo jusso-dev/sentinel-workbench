@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.8
+
+- `kql test` says how many alerts a run would raise when that is not simply one. Sentinel and Defender stop at 150 for each run. A rule that alerts on each event puts the rest into one last alert, and a custom detection leaves some rows without any. Before, 5,000 rows read the same as 3.
+- Deleting a custom detection that is already gone counts as done. When a gateway gave up on the first try although it had worked, `gitops apply --prune` reported a failure.
+
 ## 0.20.7
 
 - A command no longer fails with "Access to the path is denied" when it has a valid token and only the saved sign-in could not be brought up to date. That happened with a folder that is read-only, a full disk, and on Windows now and then when two requests renewed their tokens at once. The sign-in that is saved keeps working.

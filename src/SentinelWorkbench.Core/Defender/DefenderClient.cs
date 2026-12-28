@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.GitOps;
@@ -52,8 +53,21 @@ public sealed class DefenderClient(ApiClient api)
         return await UpdateAsync(id, new JsonObject { ["queryCondition"] = new JsonObject { ["queryText"] = query } }, cancellationToken);
     }
 
-    public Task DeleteAsync(string id, CancellationToken cancellationToken) =>
-        api.SendAsync(Operations.WriteDetections, HttpMethod.Delete, RulePath(id), null, cancellationToken);
+    /// <summary>
+    /// One that is not there any more counts as deleted, as it does for Azure. A request that a gateway gave up on is repeated,
+    /// and the first may have gone through.
+    /// </summary>
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await api.SendAsync(Operations.WriteDetections, HttpMethod.Delete, RulePath(id), null, cancellationToken);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            // Gone already.
+        }
+    }
 
     private static string RulePath(string id) => $"{RulesPath}/{Uri.EscapeDataString(id)}";
 

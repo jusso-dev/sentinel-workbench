@@ -384,6 +384,20 @@ public sealed class RepositoryTests
     }
 
     [Theory]
+    [InlineData("AlertPerResult", 1, null)]
+    [InlineData("AlertPerResult", 150, "Each row gets an alert of its own, so that is 150 alerts.")]
+    [InlineData("AlertPerResult", 5000, "One run raises 150 alerts at most: one for each of the first 149 rows, and a last one that sums up all 5,000. Narrow the query down first.")]
+    [InlineData("SingleAlert", 5000, null)]
+    [InlineData(null, 150, null)] // A custom detection.
+    [InlineData(null, 151, "One run raises 150 alerts at most, so some of these rows would not get one. Narrow the query down first.")]
+    public void Trying_a_rule_says_when_there_are_more_rows_than_alerts(string? grouping, int rows, string? expected)
+    {
+        var rule = grouping is null ? LiveRule.From(new DetectionRule(Make.Detection("d"))).Document
+            : Make.Live(Make.Scheduled().With("eventGroupingSettings", new JsonObject { ["aggregationKind"] = grouping })).Document;
+        Assert.Equal(expected, RuleTrigger.Volume(rule, rows));
+    }
+
+    [Theory]
     [InlineData("GreaterThan", 0, 1, true, "any row")]
     [InlineData("GreaterThan", 0, 0, false, "any row")]
     [InlineData("GreaterThan", 200, 200, false, "more than 200 rows")]

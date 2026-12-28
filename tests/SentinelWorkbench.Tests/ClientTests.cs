@@ -276,6 +276,20 @@ public sealed class DefenderClientTests
             issues.Select(i => (i.RuleId, i.Level, i.Issue)));
     }
 
+    [Theory]
+    [InlineData(new[] { 504, 404 }, null)] // The first one did go through.
+    [InlineData(new[] { 404 }, null)]
+    [InlineData(new[] { 403 }, "HTTP 403")]
+    public async Task Detection_that_is_gone_counts_as_deleted(int[] answers, string? error)
+    {
+        var next = 0;
+        var client = new DefenderClient(Make.Api(new FakeHttp(_ => Make.Json("""{"error":{"code":"x","message":"y"}}""", (System.Net.HttpStatusCode)answers[next++]))));
+        var failure = await Record.ExceptionAsync(() => client.DeleteAsync("a", default));
+        Assert.Equal(error is null, failure is null);
+        Assert.Contains(error ?? "", failure?.Message ?? "");
+        Assert.Equal(answers.Length, next);
+    }
+
     [Fact]
     public async Task List_follows_every_page()
     {
