@@ -34,12 +34,25 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
             throw new WorkbenchException("The query is empty.");
         }
 
-        var result = engine == KqlEngine.LogAnalytics
-            ? await RunLogsAsync(query, timespan, cancellationToken)
-            : await RunHuntingAsync(query, timespan, cancellationToken);
+        var result = await RunOnAsync(engine, query, timespan, cancellationToken);
         List<string> warnings = [.. result.Warning is null ? [] : new[] { result.Warning }, .. Gaps(engine, query, timespan, result.Rows.Count)];
         return result with { Warning = warnings.Count == 0 ? null : string.Join(' ', warnings) };
     }
+
+    private async Task<KqlResult> RunOnAsync(KqlEngine engine, string query, TimeSpan? timespan, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await SendAsync(engine, query, timespan, cancellationToken);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.BadRequest && engine == KqlEngine.LogAnalytics && KqlAnalysis.Run(query).HuntingFunction is { } function)
+        {
+            throw new WorkbenchException(ex.Message, ex, $"Run this against advanced hunting. {function.Text}() only exists there, and not in Log Analytics.");
+        }
+    }
+
+    private Task<KqlResult> SendAsync(KqlEngine engine, string query, TimeSpan? timespan, CancellationToken cancellationToken) =>
+        engine == KqlEngine.LogAnalytics ? RunLogsAsync(query, timespan, cancellationToken) : RunHuntingAsync(query, timespan, cancellationToken);
 
     /// <summary>Says when less was searched or returned than was asked for. Otherwise "no rows" looks like "it never happened".</summary>
     private IEnumerable<string> Gaps(KqlEngine engine, string query, TimeSpan? timespan, int rows)
@@ -84,7 +97,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
     /// unknown tables, misspelt columns and type errors that the offline checks cannot see.
     /// </summary>
     public Task<KqlResult> DryRunAsync(KqlEngine engine, string query, CancellationToken cancellationToken) =>
-        RunAsync(engine, WithoutRows(query), TimeSpan.FromHours(1), cancellationToken);
+        SendAsync(engine, WithoutRows(query), TimeSpan.FromHours(1), cancellationToken);
 
     /// <summary>
     /// Adds "take 0" to the last statement. A final semicolon and any comment after it would cut that off from the query.

@@ -248,6 +248,11 @@ public static partial class RuleValidator
                 c.QueryIssue(new(true, every.Line, every.Column, "Sentinel rejects rules that use 'search *' or 'union *'."));
             }
 
+            if (analysis?.HuntingFunction is { } hunting)
+            {
+                c.QueryIssue(new(false, hunting.Line, hunting.Column, $"{hunting.Text}() is a function of Defender's advanced hunting, and Sentinel rules do not have it. Take it out, or make this a custom detection."));
+            }
+
             // One of the reasons for a failed run in https://learn.microsoft.com/azure/sentinel/monitor-analytics-rule-integrity.
             if (analysis is { HasErrors: false, Results: [_, var second, ..] })
             {

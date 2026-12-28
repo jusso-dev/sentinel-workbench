@@ -46,6 +46,12 @@ public static class KqlTables
         ["AADSpnSignInEventsBeta"] = ("EntraIdSpnSignInEvents", "Microsoft replaced it on 19 October 2026 and changed the queries in the tenant, so a file with the old name would undo that."),
     };
 
+    /// <summary>
+    /// Functions that only Defender's advanced hunting has, such as
+    /// https://learn.microsoft.com/defender-xdr/advanced-hunting-fileprofile-function. Log Analytics refuses a query with one.
+    /// </summary>
+    public static readonly HashSet<string> HuntingFunctions = ["FileProfile", "DeviceFromIP", "SeenBy", "AssignedIPAddresses"];
+
     /// <summary>Columns of EmailEvents that a continuous detection cannot use.</summary>
     public static readonly string[] NotContinuousColumns = ["LatestDeliveryAction", "LatestDeliveryLocation"];
 

@@ -27,6 +27,9 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
     /// <summary>Functions that come with Sentinel, such as _GetWatchlist and the parser _Im_Dns. They start with an underscore, as some columns do.</summary>
     public IReadOnlyList<string> BuiltInFunctions { get; private init; } = [];
 
+    /// <summary>Where the query calls a function that only Defender's advanced hunting has, or null.</summary>
+    public KqlToken? HuntingFunction { get; private init; }
+
     /// <summary>Says that the query reads a table which Microsoft has replaced, or null. Also one of the <see cref="Issues"/>.</summary>
     public KqlIssue? Replaced { get; private init; }
 
@@ -74,9 +77,25 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             EveryTable = FindEveryTable(tokens),
             Results = FindResults(tokens),
             Replaced = replaced,
+            HuntingFunction = FindHuntingFunction(tokens),
             SavedFunctions = FindSavedFunctions(tokens),
             BuiltInFunctions = [.. Enumerable.Range(0, tokens.Count).Where(i => IsBuiltInFunction(tokens, i)).Select(i => tokens[i].Text).Distinct()],
         };
+    }
+
+    /// <summary>A name by itself is a column, and one after "let" is a function of the query's own.</summary>
+    private static KqlToken? FindHuntingFunction(List<KqlToken> tokens)
+    {
+        for (var i = 0; i + 1 < tokens.Count; i++)
+        {
+            var name = tokens[i];
+            if (KqlTables.HuntingFunctions.Contains(name.Text) && tokens[i + 1].Is("(") && !Enumerable.Range(1, tokens.Count - 1).Any(j => tokens[j - 1].Is("let") && tokens[j].Text == name.Text))
+            {
+                return name;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

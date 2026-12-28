@@ -929,6 +929,21 @@ public sealed class KqlClientTests
         public override DateTimeOffset GetUtcNow() => new(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
     }
 
+    [Fact]
+    public async Task Query_for_the_other_engine_is_sent_there()
+    {
+        const string Query = "DeviceFileEvents | invoke FileProfile(SHA1)";
+        var refusing = Client(new FakeHttp(_ => Make.Error(HttpStatusCode.BadRequest, "BadArgumentError", "Unknown function: 'FileProfile'.")));
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() => refusing.RunAsync(KqlEngine.LogAnalytics, Query, null, default));
+        Assert.Contains("Unknown function: 'FileProfile'.", error.Message);
+        Assert.Equal("Run this against advanced hunting. FileProfile() only exists there, and not in Log Analytics.", error.Fix);
+
+        // Any other mistake has nothing to do with that. "validate --live" tells refused queries from other faults by this type.
+        await Assert.ThrowsAsync<ApiException>(() => refusing.RunAsync(KqlEngine.LogAnalytics, "T | where FileProfile == 1", null, default));
+        await Assert.ThrowsAsync<ApiException>(() => refusing.RunAsync(KqlEngine.Hunting, Query, null, default));
+        await Assert.ThrowsAsync<ApiException>(() => refusing.DryRunAsync(KqlEngine.LogAnalytics, Query, default));
+    }
+
     [Theory]
     [InlineData("T | where TimeGenerated > ago(14d)", "P14D")]
     [InlineData("let back = 2days; T | where TimeGenerated > ago(back) and t > ago(90minutes)", "P2D")]

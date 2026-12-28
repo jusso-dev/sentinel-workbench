@@ -2,13 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.0
+## 0.29.1
 
+- `gitops validate` warns about a Sentinel rule that calls `FileProfile()`, `DeviceFromIP()`, `SeenBy()` or `AssignedIPAddresses()`. Only Defender's advanced hunting has these, so Sentinel refuses such a rule. This is easily overlooked in a query that was copied from Defender.
+- When Log Analytics refuses a query with one of them, `kql run` and the KQL page say to run it against advanced hunting.
 - `rules import` reads the JSON files that **Export** saves on the Analytics page of Sentinel. It answered "It has no query" to them. One file can hold many rules, and each becomes a file in your repository that is off until you turn it on. Give the file, or a folder with nothing but such files. Attached playbooks, and rules other than Scheduled and NRT, are left out with a message.
 - This also works for rules that others share in this format. It was tried on 11 of them. Where the author publishes the same rule as YAML too, both give the same result, apart from what the author changed.
-
-## 0.28.3
-
 - A second query in a file is found in more cases, and explained. Community files often hold one version for Sentinel and one for advanced hunting. When the first ended in `sort by ... desc`, the file passed the check, and Microsoft refused it. When it ended in another `sort` or `top`, the message was about a missing comma. Now it says that another query starts there.
 - A missing `;` before `let` is reported once, and not twice.
 - `kql run -` reads what is piped in as UTF-8 on every system. Windows took it for the old encoding of its console, so each letter with an accent became two others, and a user name with one matched nobody. Text that is not UTF-8 is refused.

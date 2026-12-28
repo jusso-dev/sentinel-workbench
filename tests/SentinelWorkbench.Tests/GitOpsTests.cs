@@ -978,6 +978,27 @@ public sealed class AlertPreviewTests
     }
 }
 
+public sealed class HuntingFunctionTests
+{
+    [Theory]
+    [InlineData("DeviceFileEvents\n| invoke FileProfile(SHA1, 1000)", 2, "FileProfile")]
+    [InlineData("DeviceInfo | invoke SeenBy()", 1, "SeenBy")]
+    [InlineData("let a = 1;\nAssignedIPAddresses('ws-1') | where x == a", 2, "AssignedIPAddresses")]
+    [InlineData("T | summarize SeenBy = make_set(User) by IP | where SeenBy has 'x'", 0, null)]
+    [InlineData("let FileProfile = (h: string) { T | where Hash == h };\nFileProfile('a')", 0, null)]
+    [InlineData("T | where a == 'FileProfile(SHA1)' // FileProfile(SHA1)", 0, null)]
+    public void Function_that_sentinel_lacks_is_pointed_out(string query, int line, string? function)
+    {
+        var sentinel = RuleValidator.Validate(Make.Live(Make.Scheduled(query: query)).Document);
+        Assert.DoesNotContain(sentinel, f => f.IsError);
+        Assert.Equal(function is null ? [] : new[] { $"Query line {line}: {function}() is a function of Defender's advanced hunting, and Sentinel rules do not have it. Take it out, or make this a custom detection." }, sentinel.Select(f => f.Message));
+
+        // A custom detection can use it.
+        var detection = Make.Detection().With("queryCondition", new JsonObject { ["queryText"] = query });
+        Assert.DoesNotContain(RuleValidator.Validate(Make.Live(detection).Document), f => f.Message.Contains("is a function of Defender"));
+    }
+}
+
 /// <summary>What people get wrong when they write a rule file by hand, and what they are told.</summary>
 public sealed class RuleFileMistakeTests
 {
