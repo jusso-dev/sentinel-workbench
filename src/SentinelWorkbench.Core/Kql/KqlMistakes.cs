@@ -94,17 +94,19 @@ internal static class KqlMistakes
             {
                 Report($"Nothing follows '{token.Text}'.");
             }
-            else if (after is { } follower && operators.Peek() is { } inside && (Lists.Contains(inside) || inside is "where" or "filter") && Touching(tokens, i))
+            else if (after is not null && operators.Peek() is { } open && (Lists.Contains(open) || open is "where" or "filter" or "sort" or "order" or "top")
+                && (token.Text is "asc" or "desc" or "first" or "last" || Touching(tokens, i)) && AnotherStarts(tokens, i + 1))
             {
-                // A table at the start of a line, with its own pipe, is the next query. Files with several are run one at a time in the portal.
-                if (follower.Kind == KqlTokenKind.Word && follower.Column == 1 && follower.Line > token.Line && i + 2 < tokens.Count && tokens[i + 2].Is("|"))
+                // Files with several queries are run one at a time in the portal. A "let" is reported by itself, as a ';' that is missing.
+                if (!tokens[i + 1].Is("let"))
                 {
-                    issues.Add(new(true, follower.Line, 1, "Another query starts here. Only one can run at a time, so keep each by itself."));
+                    issues.Add(new(true, tokens[i + 1].Line, 1, "Another query starts here. Only one can run at a time, so keep each by itself."));
                     operators.Pop();
                     operators.Push(null);
-                    continue;
                 }
-
+            }
+            else if (after is { } follower && operators.Peek() is { } inside && (Lists.Contains(inside) || inside is "where" or "filter") && Touching(tokens, i))
+            {
                 Report(inside is "where" or "filter" ? Instead(token, follower) : follower.Is("as") ? "'as' does not name a column in KQL. Put the name in front, such as Name = count()."
                     : $"A comma is missing between '{token.Text}' and '{follower.Text}'.");
             }
@@ -156,6 +158,17 @@ internal static class KqlMistakes
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// True for a table at the start of a line with its own pipe, for an operator there that a query can start with, and for "let".
+    /// </summary>
+    private static bool AnotherStarts(List<KqlToken> tokens, int i)
+    {
+        var (word, next) = (tokens[i], i + 1 < tokens.Count ? tokens[i + 1] : (KqlToken?)null);
+        return word.Kind == KqlTokenKind.Word && word.Line > tokens[i - 1].Line && next is { } second
+            && (word.Is("let") ? second.Kind == KqlTokenKind.Word && i + 2 < tokens.Count && (tokens[i + 2].Is("=") || tokens[i + 2].Is("("))
+                : word.Column == 1 && (second.Is("|") || (word.Text is "union" or "search" or "find" or "print" or "range" or "externaldata" or "datatable" && !second.Is(",") && !second.Is("="))));
     }
 
     /// <summary>True when a value ends here and another starts, with nothing in between. That is never right in a list or a condition.</summary>

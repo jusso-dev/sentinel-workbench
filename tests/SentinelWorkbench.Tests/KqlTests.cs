@@ -99,6 +99,23 @@ public sealed class KqlTests
         Assert.Contains(message, first.Message);
     }
 
+    [Theory]
+    [InlineData("A\n| top 5 by x\n\n// more\nB\n| take 1", 5, "Another query starts here.")]
+    [InlineData("A\n| sort by x desc\nB\n| take 1", 3, "Another query starts here.")]
+    [InlineData("A\n| project x\nunion B, C\n| take 1", 3, "Another query starts here.")]
+    [InlineData("A\n| where x == 1\nprint y = 1", 3, "Another query starts here.")]
+    [InlineData("A\n| sort by x\nlet y = 1;\nB\n| take 1", 2, "Put ';' at the end of this statement, before the next 'let'.")]
+    [InlineData("A\n| project x\nlet y = 1;\nB\n| take 1", 2, "Put ';' at the end of this statement, before the next 'let'.")]
+    [InlineData("A\n| project x\nunion\n| take 1", 3, "Another query starts here.")]
+    [InlineData("A\n| project x\nunion, y", 2, "A comma is missing between 'x' and 'union'.")]
+    [InlineData("A\n| top 5 by x\ny", 3, "Put a comma between two columns.")]
+    public void Second_query_in_a_file_is_reported_once(string query, int line, string message)
+    {
+        var issue = Assert.Single(KqlAnalysis.Run(query).Issues);
+        Assert.Equal((true, line), (issue.IsError, issue.Line));
+        Assert.Contains(message, issue.Message);
+    }
+
     /// <summary>Close to the mistakes above, and right. The grammar is in QueryParser.cs in https://github.com/microsoft/Kusto-Query-Language.</summary>
     [Theory]
     [InlineData("T | order by a granny-asc, b desc nulls last")]
