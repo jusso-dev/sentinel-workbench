@@ -67,7 +67,7 @@ public sealed partial record WorkbenchConfig(
         }
 
         var root = path is null ? workingDirectory : Path.GetDirectoryName(path)!;
-        return Parse(path is null ? "" : File.ReadAllText(path), root, path, env);
+        return Parse(path is null ? "" : TextFile.Read(path), root, path, env);
     }
 
     public static WorkbenchConfig Parse(string yaml, string root, string? path, Func<string, string?> env)

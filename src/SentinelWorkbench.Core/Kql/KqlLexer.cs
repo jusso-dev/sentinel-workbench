@@ -149,6 +149,11 @@ public static partial class KqlLexer
                 return;
             }
 
+            if (value.Contains('\uFFFD'))
+            {
+                issues.Add(new(false, token.Line, token.Column, "This text has a '\uFFFD' in it. That stands for a character that was lost when a file was saved in one encoding and read in another, so the text may never match."));
+            }
+
             var found = Enumerable.Range(0, value.Length).Where(n => Output.Text.IsUnseen(value, n) || Output.Text.IsOtherSpace(value, n)).ToList();
 
             // Text with nothing else in it is there to look for the character itself, or to replace it.

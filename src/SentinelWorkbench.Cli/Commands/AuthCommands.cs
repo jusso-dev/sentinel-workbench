@@ -163,7 +163,7 @@ internal static class AuthCommands
             return;
         }
 
-        var before = File.ReadAllText(path);
+        var before = TextFile.Read(path);
         var after = ConfigEditor.Set(before, "auth", "clientId", appId);
         if (after is not null && (config.TenantId is null || config.TenantId == Guid.Empty.ToString()))
         {

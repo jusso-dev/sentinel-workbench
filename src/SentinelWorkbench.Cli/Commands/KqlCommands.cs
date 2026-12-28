@@ -30,16 +30,26 @@ internal static class KqlCommands
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var text = parse.GetValue(file) is { } path
-                ? await File.ReadAllTextAsync(Path.GetFullPath(path, context.Host.WorkingDirectory), cancellationToken)
+                ? TextFile.Read(Path.GetFullPath(path, context.Host.WorkingDirectory), path)
                 : parse.GetValue(query) == "-" ? await context.Host.In.ReadToEndAsync(cancellationToken) : parse.GetValue(query);
-            if (!string.IsNullOrWhiteSpace(text) && KqlAnalysis.Run(text).Issues.FirstOrDefault(i => i.IsError) is { } mistake)
+            if (parse.GetValue(file) is null && text is not null && !text.Any(char.IsWhiteSpace) && text.EndsWith(".kql", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new WorkbenchException($"'{Text.Printable(text)}' is the name of a file, and not a query.", fix: $"Run it with 'kql run --file {Text.Printable(text)}'.");
+            }
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                throw new WorkbenchException("There is no query to run.", fix: "Give one in quotes, a file with --file, or - to read standard input.");
+            }
+
+            if (KqlAnalysis.Run(text).Issues.FirstOrDefault(i => i.IsError) is { } mistake)
             {
                 throw new WorkbenchException($"The query was not run. Line {mistake.Line}, column {mistake.Column}: {mistake.Message}");
             }
 
             var kql = context.Open(parse).Kql;
-            var range = parse.GetValue(since) is { } given ? Durations.ParseFlexible(given) : kql.RangeFor(text ?? "");
-            var result = await kql.RunAsync(ParseEngine(parse.GetValue(engine)!), text ?? "", range, cancellationToken);
+            var range = parse.GetValue(since) is { } given ? Durations.ParseFlexible(given) : kql.RangeFor(text);
+            var result = await kql.RunAsync(ParseEngine(parse.GetValue(engine)!), text, range, cancellationToken);
             var headers = result.Columns.Select(c => c.Name).ToList();
             switch (parse.GetValue(format))
             {
@@ -122,7 +132,17 @@ internal static class KqlCommands
                         continue;
                     }
 
-                    var query = queries.GetValueOrDefault(path) ?? await File.ReadAllTextAsync(full, cancellationToken);
+                    string query;
+                    try
+                    {
+                        query = queries.GetValueOrDefault(path) ?? TextFile.Read(full);
+                    }
+                    catch (NotUtf8Exception ex)
+                    {
+                        findings.Add(new(true, path, ex.Line, NotUtf8Exception.Explanation));
+                        continue;
+                    }
+
                     var analysis = KqlAnalysis.Run(query);
                     findings.AddRange(analysis.Issues.Select(i => new Finding(i.IsError, path, i.Line, i.Message)));
                     if (compile && !analysis.HasErrors)
@@ -179,20 +199,34 @@ internal static class KqlCommands
 
         var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint };
         var found = Directory.EnumerateFiles(folder, "*", options).Where(RuleRepository.IsRuleFile).Order(StringComparer.Ordinal).ToArray();
-        var texts = new string[found.Length];
+        var texts = new string?[found.Length];
 
         // Security software scans each file that is opened, which takes far longer than checking it. So that is done side by side.
-        Parallel.For(0, found.Length, new ParallelOptions { MaxDegreeOfParallelism = 16 }, i => texts[i] = File.ReadAllText(found[i]));
+        Parallel.For(0, found.Length, new ParallelOptions { MaxDegreeOfParallelism = 16 }, i =>
+        {
+            try
+            {
+                texts[i] = TextFile.Read(found[i]);
+            }
+            catch (NotUtf8Exception)
+            {
+                // It is read again by itself, and reported then.
+            }
+        });
         var files = new List<string>();
         for (var i = 0; i < found.Length; i++)
         {
             var name = Path.Combine(path, Path.GetRelativePath(folder, found[i])).Replace('\\', '/');
             if (name.EndsWith(".kql", StringComparison.OrdinalIgnoreCase))
             {
-                queries[name] = texts[i];
+                if (texts[i] is { } query)
+                {
+                    queries[name] = query;
+                }
+
                 files.Add(name);
             }
-            else if (texts[i].Contains(RuleDocument.ApiVersion, StringComparison.Ordinal))
+            else if ((texts[i] ?? File.ReadAllText(found[i])).Contains(RuleDocument.ApiVersion, StringComparison.Ordinal))
             {
                 files.Add(name);
             }

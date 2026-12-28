@@ -121,6 +121,14 @@ public sealed class KqlTests
     [InlineData("set notruncation;\nT | take 1")]
     public void Query_that_only_looks_like_a_slip_passes(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
+    [Fact]
+    public void Character_that_was_lost_is_pointed_out()
+    {
+        var issue = Assert.Single(KqlAnalysis.Run("T\n| where User == 'm\uFFFDller@example.com' // \uFFFD").Issues);
+        Assert.Equal((false, 2), (issue.IsError, issue.Line));
+        Assert.Contains("a character that was lost", issue.Message);
+    }
+
     /// <summary>From QueryGrammar.cs in https://github.com/microsoft/Kusto-Query-Language.</summary>
     [Fact]
     public void Every_operator_is_known_by_its_whole_name()

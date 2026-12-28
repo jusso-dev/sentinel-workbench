@@ -77,7 +77,7 @@ public sealed class PublishedRuleImporter
             {
                 read[i].Error?.Throw();
                 var name = isFolder ? Path.GetRelativePath(workingDirectory, files[i].FullName).Replace('\\', '/') : input;
-                results.Add(read[i].Text is { } text ? One(name, text, seen, enable, overwrite) : new(name, RuleImportOutcome.Skipped, null, [read[i].Refused!], []));
+                results.Add(read[i].Text is { } text ? One(name, text, seen, enable, overwrite) : new(name, RuleImportOutcome.Skipped, null, [read[i].Refused!.Value is { Line: 1 } first ? first.Message : $"Line {read[i].Refused!.Value.Line}: {read[i].Refused!.Value.Message}"], []));
             }
         }
 

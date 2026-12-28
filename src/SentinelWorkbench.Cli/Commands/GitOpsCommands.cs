@@ -109,7 +109,7 @@ internal static class GitOpsCommands
             return;
         }
 
-        var text = force ? File.ReadAllText(path) : null;
+        var text = force ? TextFile.Read(path) : null;
         foreach (var (section, key, value) in given)
         {
             text = text is null ? null : Config.ConfigEditor.Set(text, section, key, value!);

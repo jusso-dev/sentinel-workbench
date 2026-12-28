@@ -46,7 +46,7 @@ public static partial class RuleRepository
                 }
                 else
                 {
-                    findings.Add(new(true, path, 1, read[i].Refused!));
+                    findings.Add(new(true, path, read[i].Refused!.Value.Line, read[i].Refused!.Value.Message));
                 }
             }
         }
@@ -56,14 +56,18 @@ public static partial class RuleRepository
 
     /// <summary>Reads files side by side. Security software scans each one as it is opened, which can take longer than all the other work together.</summary>
     /// <param name="folder">The folder they were found in, or null for a file that was named directly.</param>
-    internal static (string? Text, string? Refused, ExceptionDispatchInfo? Error)[] ReadAll(IReadOnlyList<FileInfo> files, string? folder)
+    internal static (string? Text, (int Line, string Message)? Refused, ExceptionDispatchInfo? Error)[] ReadAll(IReadOnlyList<FileInfo> files, string? folder)
     {
-        var read = new (string? Text, string? Refused, ExceptionDispatchInfo? Error)[files.Count];
+        var read = new (string? Text, (int Line, string Message)? Refused, ExceptionDispatchInfo? Error)[files.Count];
         Parallel.For(0, files.Count, new ParallelOptions { MaxDegreeOfParallelism = FilesAtOnce }, i =>
         {
             try
             {
-                read[i] = Refusal(files[i], folder) is { } reason ? (null, reason, null) : (File.ReadAllText(files[i].FullName), null, null);
+                read[i] = Refusal(files[i], folder) is { } reason ? (null, (1, reason), null) : (TextFile.Read(files[i].FullName), null, null);
+            }
+            catch (NotUtf8Exception ex)
+            {
+                read[i].Refused = (ex.Line, NotUtf8Exception.Explanation);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -166,7 +170,7 @@ public static partial class RuleRepository
                 throw new WorkbenchException(reason);
             }
 
-            var yaml = YamlDocument.Parse(File.ReadAllText(info.FullName), path);
+            var yaml = YamlDocument.Parse(TextFile.Read(info.FullName), path);
             var actual = home ?? Declared(yaml.Root.Str("source"));
             if (source is { } wanted && actual is { } other && wanted != other)
             {
@@ -198,7 +202,7 @@ public static partial class RuleRepository
 
             return Refusal(query, FolderPath(folder)) is { } reason
                 ? throw new WorkbenchException($"Query file '{queryPath}' cannot be used. {reason}")
-                : File.ReadAllText(query.FullName);
+                : TextFile.Read(query.FullName, queryPath);
         }
 
         // Named the way the rule file was, so an editor or a CI log can link to it.
@@ -354,6 +358,11 @@ public static partial class RuleRepository
         if (ex is RuleFileException { Line: var known })
         {
             return new(true, shown, known, ex.Message);
+        }
+
+        if (ex is NotUtf8Exception unread && ex.Message.StartsWith(Path.GetFileName(path) + ":", StringComparison.Ordinal))
+        {
+            return new(true, shown, unread.Line, NotUtf8Exception.Explanation);
         }
 
         var message = ex.Message.StartsWith(path + ":", StringComparison.Ordinal) ? ex.Message[(path.Length + 1)..] : ex.Message;

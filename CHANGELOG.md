@@ -2,8 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.28.0
+## 0.28.1
 
+- A rule or query file that is not saved as UTF-8 is an error, with the line. Such a file was read without a word, and each character that did not fit was lost. `müller@example.com` was then deployed as `m�ller@example.com`, and the rule never matched that user. Files that PowerShell on Windows writes as UTF-16 still work.
+- A text in a query that has already lost a character this way gets a warning.
+- `kql run query.kql` says to use `--file`. It sent the name of the file to Microsoft as the query.
 - `kql test` shows what an alert would be called when its name has columns in it, such as "Sign-ins from 203.0.113.24" for `Sign-ins from {{IPAddress}}`.
 - It also warns when Sentinel would not use the names or descriptions: with more than 50 different ones from one run, it drops them all, and every alert gets the rule's own name. The same goes for a name of more than 256 bytes and a description of more than 5 KB.
 - `gitops validate` warns about an entity that is only mapped by what many share, such as an account by its domain, or a hash without its algorithm. Microsoft requires an identifier that can tell one from another.

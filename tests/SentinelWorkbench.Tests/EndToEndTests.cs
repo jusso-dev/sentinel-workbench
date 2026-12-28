@@ -1046,6 +1046,58 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task File_in_an_old_encoding_is_not_deployed_with_lost_characters()
+    {
+        const string Folder = "detections/sentinel/";
+        const string Lost = "This line has a character that is not saved as UTF-8";
+        void Save(string file, string text, Encoding encoding) => File.WriteAllBytes(Path.Combine(_repo.Root, file), [.. encoding.GetPreamble(), .. encoding.GetBytes(text)]);
+        _repo.WriteRule(Make.Scheduled(name: "M\u00FCller", query: "SigninLogs\n| where User == 'm\u00FCller@example.com'"), "r");
+        var yaml = _repo.Read(Folder + "r.yaml");
+        var query = _repo.Read(Folder + "r.kql");
+        Assert.Equal(0, (await Run("gitops", "validate")).ExitCode);
+
+        // Visual Studio and PowerShell on Windows save like this, and say so in the file.
+        foreach (var encoding in new Encoding[] { Encoding.Unicode, Encoding.BigEndianUnicode, new UTF8Encoding(true) })
+        {
+            Save(Folder + "r.yaml", yaml, encoding);
+            Save(Folder + "r.kql", query, encoding);
+            Assert.Equal(0, (await Run("gitops", "validate")).ExitCode);
+            Assert.Equal(0, (await Run("kql", "validate", Folder + "r.yaml", Folder + "r.kql")).ExitCode);
+        }
+
+        Save(Folder + "r.yaml", yaml, new UTF8Encoding(false));
+        Save(Folder + "r.kql", query, Encoding.Latin1);
+        var validate = await Run("gitops", "validate");
+        Assert.Contains($"{Folder}r.kql:2: error: {Lost}", validate.Error);
+        Assert.Equal((1, 1), (validate.ExitCode, (await Run("gitops", "plan")).ExitCode));
+        foreach (var target in new[] { Folder + "r.kql", "detections" })
+        {
+            Assert.Contains($"{Folder}r.kql:2: error: {Lost}", (await Run("kql", "validate", target)).Error);
+        }
+
+        Assert.Contains($"r.kql:2: {Lost}", (await Run("kql", "run", "--file", Folder + "r.kql")).Error);
+        Assert.Contains($"r.kql:2: {Lost}", (await Run("kql", "test", Folder + "r.yaml")).Error);
+
+        var line = yaml.Split('\n').ToList().FindIndex(l => l.StartsWith("displayName", StringComparison.Ordinal)) + 1;
+        Save(Folder + "r.yaml", yaml, Encoding.Latin1);
+        Save(Folder + "r.kql", query, new UTF8Encoding(false));
+        Assert.Contains($"{Folder}r.yaml:{line}: error: {Lost}", (await Run("gitops", "validate")).Error);
+        Assert.Contains($"{Folder}r.yaml:{line}: error: {Lost}", (await Run("rules", "diff", "--file", Folder + "r.yaml")).Error);
+    }
+
+    [Fact]
+    public async Task Name_of_a_file_is_not_run_as_a_query()
+    {
+        _repo.Write("q.kql", "SigninLogs | take 1\n");
+        _tenant.Calls.Clear();
+        var name = await Run("kql", "run", "q.kql");
+        Assert.Equal((1, "error: 'q.kql' is the name of a file, and not a query.\nfix:   Run it with 'kql run --file q.kql'.\n"), (name.ExitCode, name.Error.ReplaceLineEndings("\n")));
+        Assert.Contains("There is no query to run.", (await Run("kql", "run")).Error);
+        Assert.Empty(_tenant.Calls);
+        Assert.Equal(0, (await Run("kql", "run", "--file", "q.kql")).ExitCode);
+    }
+
+    [Fact]
     public async Task Rule_can_be_tried_before_it_is_deployed()
     {
         // The mock answers every log query with 3 rows.
