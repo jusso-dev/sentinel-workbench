@@ -504,7 +504,7 @@ public sealed class MigrationTests
 
         var document = Migration.Scaffold(new AlertRule(rule));
 
-        Assert.Equal("odd-sign-in", document.Id);
+        Assert.Equal((string)rule["name"]!, document.Id);
         Assert.Equal("disabled", document.Body.Str("status"));
         Assert.Equal("""{"ips":[{"addressColumn":"IPAddress"}]}""", document.Body.Obj("detectionAction", "alertTemplate", "entityMappings").ToText());
         Assert.Equal("""[{"tactic":"Persistence","techniques":[{"technique":"T1078"}]}]""", document.Body.Arr("detectionAction", "alertTemplate", "tactics").ToText());

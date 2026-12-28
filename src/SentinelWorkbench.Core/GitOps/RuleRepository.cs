@@ -347,7 +347,7 @@ public static partial class RuleRepository
         return parts.Length == 2 && int.TryParse(parts[0], out var line) ? new(true, shown, line, parts[1]) : new(true, shown, 1, message.TrimStart());
     }
 
-    /// <summary>A readable file name, with characters that are unsafe on any platform removed.</summary>
+    /// <summary>A readable file name, with characters that are unsafe on any platform removed. Empty when nothing is left, as for a name in Japanese.</summary>
     public static string Slug(string name)
     {
         var slug = new StringBuilder();
@@ -368,8 +368,7 @@ public static partial class RuleRepository
             }
         }
 
-        var result = slug.ToString().Trim('-');
-        return result.Length == 0 ? "rule" : result;
+        return slug.ToString().Trim('-');
     }
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\z")]

@@ -32,8 +32,7 @@ internal sealed class RuleFiles
     /// <summary>A free YAML path for a new rule, with a free .kql path beside it.</summary>
     public string ForNewRule(string folder, RuleDocument rule)
     {
-        var slug = RuleRepository.Slug(rule.DisplayName) is { Length: > 0 } name ? name : rule.Id;
-        var stem = FreeStem(folder.Length == 0 ? slug : $"{folder}/{slug}", ".yaml", ".kql");
+        var stem = FreeStem(folder.Length == 0 ? rule.FileName : $"{folder}/{rule.FileName}", ".yaml", ".kql");
         return stem + ".yaml";
     }
 

@@ -25,6 +25,9 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
 
     public string DisplayName => Body.Str("displayName") is { Length: > 0 } name ? name : Id;
 
+    /// <summary>What to call its files. The ID can come from the tenant, so it is not safe to use as it is either.</summary>
+    public string FileName => RuleRepository.Slug(DisplayName) is { Length: > 0 } name ? name : RuleRepository.Slug(Id) is { Length: > 0 } id ? id : "rule";
+
     public string? Query => Source == RuleSource.Sentinel ? Body.Str("query") : Body.Str("queryCondition", "queryText");
 
     /// <summary>The same rule with another query.</summary>

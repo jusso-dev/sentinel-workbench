@@ -303,6 +303,30 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal("Rare process on domain controllers", (string)_tenant.AlertRules[Id]["properties"]!["displayName"]!);
     }
 
+    /// <summary>These pairs leave the same letters for a file name, or none at all.</summary>
+    [Theory]
+    [InlineData("\u4E0D\u5BE9\u306A\u30B5\u30A4\u30F3\u30A4\u30F3", "\u7BA1\u7406\u8005\u306E\u8FFD\u52A0", "first-id", "second-id")]
+    [InlineData("Rare login (EU)", "Rare login [EU]", "rare-login-eu", "rare-login-eu-2")]
+    public async Task Rules_with_similar_names_do_not_replace_each_other(string one, string two, string fileOne, string fileTwo)
+    {
+        _tenant.AlertRules.Clear();
+        foreach (var (id, name) in new[] { ("first-id", one), ("second-id", two) })
+        {
+            var rule = Make.Scheduled(id, name, query: $"SigninLogs | where Rule == '{id}'");
+            _tenant.AlertRules[id] = rule;
+            Assert.Equal(0, (await Run("detections", "migrate", "--rule", id, "--scaffold", "detections/defender")).ExitCode);
+            Assert.Equal(0, (await Run("gitops", "apply", "--yes", "--source", "defender")).ExitCode);
+        }
+
+        Assert.Equal([one, two], new[] { "first-id", "second-id" }.Select(id => _tenant.Detections[id].Str("displayName")));
+        Assert.Equal(0, (await Run("gitops", "pull", "--source", "sentinel")).ExitCode);
+        foreach (var (file, id) in new[] { (fileOne, "first-id"), (fileTwo, "second-id") })
+        {
+            Assert.Contains($"id: {id}\n", _repo.Read($"detections/sentinel/{file}.yaml"));
+            Assert.Contains($"id: {id}\n", _repo.Read($"detections/defender/{file}.yaml"));
+        }
+    }
+
     [Fact]
     public async Task Detection_is_scaffolded_from_a_sentinel_rule_and_created()
     {
@@ -312,7 +336,7 @@ public sealed class CliTests : IAsyncLifetime
 
         var create = await Run("detections", "create", "--file", "out/password-spray-against-entra-id-accounts.yaml");
         Assert.Equal((0, ""), (create.ExitCode, create.Error));
-        Assert.Equal("disabled", (string)_tenant.Detections["password-spray-against-entra-id-accounts"]["status"]!);
+        Assert.Equal("disabled", (string)_tenant.Detections["73e01a99-5cd7-4139-a149-9f2736ff2ab5"]["status"]!);
 
         Assert.Equal(1, (await Run("detections", "delete", "lsass-memory-read")).ExitCode);
         Assert.Equal(0, (await Run("detections", "delete", "lsass-memory-read", "--yes")).ExitCode);

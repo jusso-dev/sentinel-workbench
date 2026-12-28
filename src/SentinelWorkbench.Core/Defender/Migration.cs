@@ -237,7 +237,9 @@ public static class Migration
         body["queryCondition"] = new JsonObject { ["queryText"] = rule.Query };
         body["schedule"] = new JsonObject { ["frequency"] = frequency };
         body["detectionAction"] = new JsonObject { ["alertTemplate"] = template };
-        return new RuleDocument(RuleSource.Defender, RuleRepository.Slug(rule.CleanDisplayName), null, body);
+
+        // An ID made from the name is not unique, and then applying one rule replaces the detection that was made from another.
+        return new RuleDocument(RuleSource.Defender, rule.Id, null, body);
     }
 
     private static (string Iso, bool IsExact) Frequency(AlertRule rule, KqlAnalysis analysis)

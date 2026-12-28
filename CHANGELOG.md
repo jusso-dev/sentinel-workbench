@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.2
+
+- Two converted rules no longer replace each other. `detections migrate --scaffold` made the ID of the custom detection from the letters a to z in the rule's name. Every name in Japanese, Arabic or Cyrillic became the ID `rule`, and names such as "Rare login (EU)" and "Rare login [EU]" became the same one. When the second was applied, it replaced the first. The detection now has the ID of its Sentinel rule.
+- If you converted rules before, look for detections that are missing, above all when one has the ID `rule`. Files you have already keep their ID and still work. Converting the same rule again makes a file with the new ID, so delete the old file and its detection first.
+- `gitops pull` names the files of such a rule after its ID, and not `rule`, `rule-2` and so on. Files that are already there keep their name.
+
 ## 0.20.1
 
 - Rules with an emoji in their name or text are saved with the emoji itself. `gitops pull` wrote it as two codes, such as `\uD83D\uDD25`, which nobody can read in a pull request and which YAML does not allow, so linters and other tools refused the file. Files that already have such codes still work here. To rewrite one, delete it and its `.kql` file and run `gitops pull` again.
