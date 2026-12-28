@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.18.3
+
+- The apply pipelines compare with the last commit that was applied, and not with the one before the merge. When a run had failed, was refused approval, or was replaced by a newer one while it waited, its changes were reported in the next run as `drifted`, "Apply undoes a change made in the tenant", although nobody had touched the tenant. What was applied was right.
+- To get this, update your pipelines with `gitops init --provider github --force` or `--provider azdo --force`, and check the difference in Git. The GitHub job now also asks for `actions: read`, to look up its own earlier runs.
+
 ## 0.18.2
 
 - When there is no incident with a number, the message explains the most likely reason: Sentinel numbers incidents by itself, and tickets often have that number. It gives a query that shows the number in Defender. Before, it only said "HTTP 404".

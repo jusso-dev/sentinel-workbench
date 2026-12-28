@@ -21,7 +21,7 @@ pool:
 variables:
   - group: sentinel-workbench
   - name: SENTINEL_WORKBENCH_VERSION
-    value: v0.18.2
+    value: v0.18.3
 
 jobs:
   - deployment: apply
@@ -49,6 +49,24 @@ jobs:
             - bash: sentinel-workbench gitops validate
               displayName: Validate rules
 
+            # The commit before this one may never have been applied: its run can have failed or been refused approval, and one
+            # run can cover several merges. Those changes would then be reported as made in the tenant.
+            - bash: |
+                set -euo pipefail
+                builds="${SYSTEM_COLLECTIONURI}${SYSTEM_TEAMPROJECTID}/_apis/build/builds"
+                base=$(curl -fsS --retry 3 -G -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" "$builds" \
+                  --data-urlencode "definitions=$SYSTEM_DEFINITIONID" --data-urlencode "branchName=$BUILD_SOURCEBRANCH" \
+                  -d statusFilter=completed -d resultFilter=succeeded -d queryOrder=finishTimeDescending -d '$top=1' -d api-version=7.1 \
+                  | jq -r '.value[0].sourceVersion // empty') || base=""
+                if [ -z "$base" ] || ! git merge-base --is-ancestor "$base" HEAD; then
+                  echo "No earlier run that succeeded was found, so the commit before this one is used."
+                  base=$(git rev-parse --verify --quiet HEAD^1 || echo HEAD)
+                fi
+                echo "$base" | tee "$AGENT_TEMPDIRECTORY/base.txt"
+              displayName: Find the last commit that was applied
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
             # Rules that exist only in the tenant are reported and kept. Add --prune to delete them.
             - task: AzureCLI@2
               displayName: Apply
@@ -58,8 +76,6 @@ jobs:
                 scriptLocation: inlineScript
                 inlineScript: |
                   set -euo pipefail
-                  # Compares with the commit before this merge, so changes made in Git are not reported as portal drift.
-                  base=$(git rev-parse --verify --quiet HEAD^1 || echo HEAD)
-                  sentinel-workbench gitops apply --yes --base-ref "$base"
+                  sentinel-workbench gitops apply --yes --base-ref "$(cat "$AGENT_TEMPDIRECTORY/base.txt")"
               env:
                 SENTINEL_WORKBENCH_AUTH: azure-cli

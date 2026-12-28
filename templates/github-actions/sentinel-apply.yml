@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SENTINEL_WORKBENCH_VERSION: v0.18.2
+  SENTINEL_WORKBENCH_VERSION: v0.18.3
 
 jobs:
   apply:
@@ -34,6 +34,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # To look up the last run that succeeded.
+      actions: read
     env:
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       AZURE_CLIENT_ID: ${{ vars.AZURE_APPLY_CLIENT_ID }}
@@ -60,14 +62,29 @@ jobs:
       - name: Validate rules
         run: sentinel-workbench gitops validate
 
+      # The commit before this push may never have been applied: its run can have failed, been refused approval, or been
+      # replaced by this one while it waited. Its changes would then be reported as made in the tenant.
+      - name: Find the last commit that was applied
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before || 'HEAD' }}
+        run: |
+          set -euo pipefail
+          workflow="${GITHUB_WORKFLOW_REF%%@*}"
+          base=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs" \
+            -f branch="$GITHUB_REF_NAME" -f status=success -f per_page=1 --jq '.workflow_runs[0].head_sha // empty') || base=""
+          if [ -z "$base" ] || ! git merge-base --is-ancestor "$base" HEAD; then
+            echo "No earlier run that succeeded was found, so the commit before this push is used."
+            base="$BEFORE_SHA"
+          fi
+          echo "$base" | tee "$RUNNER_TEMP/base.txt"
+
       # Rules that exist only in the tenant are reported and kept. Add --prune to delete them.
       - name: Apply
-        env:
-          BEFORE_SHA: ${{ github.event.before || 'HEAD' }}
         run: |
           set -euo pipefail
           # The summary is written even when a rule fails, because that is when it is needed most.
           status=0
-          sentinel-workbench gitops apply --yes --base-ref "$BEFORE_SHA" 2>&1 | tee "$RUNNER_TEMP/apply.txt" || status=$?
+          sentinel-workbench gitops apply --yes --base-ref "$(cat "$RUNNER_TEMP/base.txt")" 2>&1 | tee "$RUNNER_TEMP/apply.txt" || status=$?
           { echo '```text'; cat "$RUNNER_TEMP/apply.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

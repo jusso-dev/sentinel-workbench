@@ -168,6 +168,35 @@ public sealed partial class TemplateTests : IAsyncLifetime
         Assert.Contains("threshold = 25", _tenant.AlertRules[RuleId].Str("properties", "query"));
     }
 
+    /// <summary>
+    /// The run for the first merge failed, and then came another merge. Compared with the commit before that one, the change that
+    /// is still waiting looks like one that someone made in the tenant.
+    /// </summary>
+    [Theory]
+    [InlineData("github", true)]
+    [InlineData("github", false)]
+    [InlineData("azure", true)]
+    [InlineData("azure", false)]
+    public async Task Apply_compares_with_the_last_commit_that_was_applied(string provider, bool known)
+    {
+        // Without an answer, or with a commit that this branch does not have, the commit before the merge has to do.
+        await File.WriteAllTextAsync(Path.Combine(_runner, "applied"), known ? await ShaAsync("HEAD^1") : new string('a', 40));
+        var before = await ShaAsync("HEAD");
+        _repo.Write("detections/README.md", "Another merge");
+        await CommitAsync("Another merge");
+        var output = "";
+        foreach (var step in provider == "azure" ? AzureSteps("azure-devops/sentinel-apply.yml") : GitHubSteps("github-actions/sentinel-apply.yml", "apply", new() { ["github.event.before || 'HEAD'"] = before }))
+        {
+            var result = await RunAsync(step);
+            Assert.True(result.ExitCode == 0, $"{step.Name}: exit {result.ExitCode}: {result.Output}");
+            output += result.Output;
+        }
+
+        Assert.Matches((known ? "modified" : "drifted") + " +sentinel +Password spray", output);
+        Assert.Equal(!known, output.Contains("No earlier run that succeeded was found"));
+        Assert.Contains("threshold = 25", _tenant.AlertRules[RuleId].Str("properties", "query"));
+    }
+
     private sealed record Step(string Name, string Script, Dictionary<string, string> Environment, string[] Shell);
 
     private sealed record CommandResult(int ExitCode, string Output);
@@ -252,12 +281,16 @@ public sealed partial class TemplateTests : IAsyncLifetime
             ["GITHUB_OUTPUT"] = Path.Combine(_runner, "output"),
             ["GITHUB_STEP_SUMMARY"] = Path.Combine(_runner, "summary"),
             ["GITHUB_REPOSITORY"] = "contoso/detections",
+            ["GITHUB_REF_NAME"] = "main",
+            ["GITHUB_WORKFLOW_REF"] = "contoso/detections/.github/workflows/sentinel-apply.yml@refs/heads/main",
             ["AGENT_TEMPDIRECTORY"] = _runner,
             ["SYSTEM_PULLREQUEST_TARGETBRANCH"] = "refs/heads/main",
             ["SYSTEM_PULLREQUEST_PULLREQUESTID"] = "7",
             ["SYSTEM_COLLECTIONURI"] = "https://dev.azure.example/contoso/",
             ["SYSTEM_TEAMPROJECTID"] = "project",
             ["BUILD_REPOSITORY_ID"] = "repository",
+            ["BUILD_SOURCEBRANCH"] = "refs/heads/main",
+            ["SYSTEM_DEFINITIONID"] = "12",
             ["AZURE_FEDERATED_TOKEN"] = "mock-assertion",
             [Endpoints.TestEndpointVariable] = _tenant.Url,
         }.Concat(step.Environment))
@@ -292,10 +325,16 @@ public sealed partial class TemplateTests : IAsyncLifetime
         Tool("az", """echo '{"accessToken":"e30.e30.x","expires_on":4102444800}'""");
         Tool("gh", """
             if [ "$1" = release ]; then cp "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP"/release/SHA256SUMS .; exit; fi
-            shift; method=GET; state="$RUNNER_TEMP/comments.json"
+            shift; method=GET; state="$RUNNER_TEMP/comments.json"; fields=""
             while [ $# -gt 0 ]; do
-              case "$1" in --method) method=$2; shift 2;; --input) input=$2; shift 2;; --jq) filter=$2; shift 2;; --paginate) shift;; *) path=$1; shift;; esac
+              case "$1" in --method) method=$2; shift 2;; --input) input=$2; shift 2;; --jq) filter=$2; shift 2;; --paginate) shift;; -f) fields="$fields $2"; shift 2;; *) path=$1; shift;; esac
             done
+            if [[ "$path" == */runs ]]; then
+              [ "$path$fields" = "repos/contoso/detections/actions/workflows/sentinel-apply.yml/runs branch=main status=success per_page=1" ]
+              # Like the real one, which prints the answer even when it is an error.
+              [ -f "$RUNNER_TEMP/applied" ] || { echo '{"message":"Not Found"}'; exit 1; }
+              jq -nr --rawfile sha "$RUNNER_TEMP/applied" "{workflow_runs: [{head_sha: \$sha}]} | $filter"; exit
+            fi
             case "$method" in
               GET) jq -r "$filter" "$state"; exit;;
               POST) jq --slurpfile b "$input" '. + [{id: 100, user: {login: "github-actions[bot]"}, body: $b[0].body}]' "$state" > "$state.new";;
@@ -304,11 +343,16 @@ public sealed partial class TemplateTests : IAsyncLifetime
             mv "$state.new" "$state"
             """);
         Tool("curl", """
-            method=GET; state="$AGENT_TEMPDIRECTORY/threads.json"
+            method=GET; state="$AGENT_TEMPDIRECTORY/threads.json"; fields=""
             while [ $# -gt 0 ]; do
-              case "$1" in -O) cp "$AGENT_TEMPDIRECTORY/release/${2##*/}" .; copied=1; shift 2;; -X) method=$2; shift 2;; -H|--retry|--data-binary) shift 2;; http*) url=${1%%\?*}; shift;; *) shift;; esac
+              case "$1" in -O) cp "$AGENT_TEMPDIRECTORY/release/${2##*/}" .; copied=1; shift 2;; -X) method=$2; shift 2;; -d|--data-urlencode) fields="$fields $2"; shift 2;; -H|--retry|--data-binary) shift 2;; http*) url=${1%%\?*}; shift;; *) shift;; esac
             done
             [ -z "${copied:-}" ] || exit 0
+            if [[ "$url" == */_apis/build/builds ]]; then
+              [ "$fields" = ' definitions=12 branchName=refs/heads/main statusFilter=completed resultFilter=succeeded queryOrder=finishTimeDescending $top=1 api-version=7.1' ]
+              [ -f "$AGENT_TEMPDIRECTORY/applied" ] || exit 22
+              jq -n --rawfile sha "$AGENT_TEMPDIRECTORY/applied" '{value: [{sourceVersion: $sha}]}'; exit
+            fi
             case "$method" in
               GET) cat "$state"; exit;;
               POST) jq --slurpfile b /dev/stdin '.value += [{id: 50, status: $b[0].status, comments: [{id: 1, content: $b[0].comments[0].content}]}]' "$state" > "$state.new";;

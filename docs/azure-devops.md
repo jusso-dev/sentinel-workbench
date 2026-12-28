@@ -53,5 +53,6 @@ Commit the result, then:
 - **Code hosted on GitHub:** the plan still runs, but the pull request thread step is skipped because it only supports Azure Repos.
 - **Pinned version:** set `SENTINEL_WORKBENCH_VERSION` in both files. Each download is checked against the release's SHA-256 list. When you run `gitops validate` on your own computer, it says if the pipelines use an older version than you do.
 - **Updating the pipelines themselves:** `gitops init --provider azdo --force` replaces both files with the current ones. It keeps `sentinel-workbench.yaml`. If you have changed the pipelines, look at the difference in Git before you commit.
+- **After a failed run:** the next one compares with the last commit that was applied, so the changes that are still waiting are not mistaken for ones made in the tenant. The build service account needs **View builds** to look that up, which it has by default. Without it, the commit before the merge is used.
 - **Self-hosted agents** need `bash`, `curl`, `jq`, `git` and the Azure CLI.
 - **Deleting rules:** the templates never delete. Add `--prune` to the apply step when you are ready.

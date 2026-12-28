@@ -69,6 +69,7 @@ Commit the result and open a pull request. The plan appears as a comment.
 - **Updating the pipelines themselves:** `gitops init --provider github --force` replaces both files with the current ones. It keeps `sentinel-workbench.yaml`. If you have changed the pipelines, look at the difference in Git before you commit.
 - **Defender only or Sentinel only:** remove the other source from `gitops.sources` in `sentinel-workbench.yaml`. You can then skip its permissions. Keep the Azure role if a custom detection reads Sentinel tables.
 - **Pipelines from before 0.13.1** only ran when a detection changed. If their checks are required, GitHub blocks every other pull request, because it waits for checks that never start. Update the pipelines as described above.
+- **After a failed run:** the next one compares with the last commit that was applied, so the changes that are still waiting are not mistaken for ones made in the tenant. The job needs `actions: read` to look that up. Without it, the commit before the push is used.
 - **Detections in other folders:** if you changed `gitops.sentinelPath` or `gitops.defenderPath`, change `detections` in both files too.
 - **Scheduled health check:** run `rules health --fail-on critical` and `detections health --fail-on critical` on a schedule. They fail when Microsoft has turned a rule off.
 - **Scheduled drift check:** run `gitops plan --detailed-exitcode` on a schedule. It exits with 2 when something has changed.
