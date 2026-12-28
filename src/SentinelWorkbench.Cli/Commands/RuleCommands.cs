@@ -232,12 +232,19 @@ internal static class RuleCommands
     private static Command Health(CommandContext context)
     {
         var runs = new Option<string?>("--runs") { Description = "Also check how the runs of this period went, for example 7d. Finds rules that are on but fail. Needs 'Auditing and health monitoring' in Sentinel's settings, and query access." };
-        var command = Health(context, "Find AUTO DISABLED, disabled and misconfigured rules.", async (workbench, parse, cancellationToken) =>
+        var command = Health(context, "Find AUTO DISABLED, disabled, misconfigured and outdated rules.", async (workbench, parse, cancellationToken) =>
         {
             TimeSpan? period = parse.GetValue(runs) is { } text ? Durations.ParseFlexible(text) : null;
             var history = period is { } wanted ? RuleRuns.ReadAsync(workbench.Kql, wanted, cancellationToken) : null;
+            var templates = workbench.Sentinel.TemplateVersionsAsync(cancellationToken);
             var list = await workbench.Sentinel.ListAsync(cancellationToken);
-            var issues = RuleHealth.Check(list.Rules);
+            if (await templates is not { } versions)
+            {
+                context.Host.Error.WriteLine("note: The installed rule templates could not be read, so rules with an older version are not listed.");
+                versions = new Dictionary<string, string>();
+            }
+
+            var issues = RuleHealth.Sorted([.. RuleHealth.Check(list.Rules), .. RuleTemplates.Check(list.Rules, versions)]);
             if (history is null)
             {
                 return (issues, list.Rules.Count, [list.Warning]);

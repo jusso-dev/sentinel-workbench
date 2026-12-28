@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.21.0
+
+- `rules health` finds rules that were made from a template which Microsoft has changed since. The portal has an "Update" badge for this, which you do not see when you work from Git. A new major version is a warning, because Microsoft says that it can affect what the rule finds. Any other is a note.
+- The Rules page and the page of each rule show the warning too.
+- This compares a rule's `templateVersion` with the templates that are installed from the content hub. It needs no more than read access to Sentinel. Rules from scratch, and those made before Sentinel kept the version, are left out. A check with `--fail-on warning` now also fails for a new major version.
+
 ## 0.20.8
 
 - `kql test` says how many alerts a run would raise when that is not simply one. Sentinel and Defender stop at 150 for each run. A rule that alerts on each event puts the rest into one last alert, and a custom detection leaves some rows without any. Before, 5,000 rows read the same as 3.

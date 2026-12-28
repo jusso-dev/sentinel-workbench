@@ -49,6 +49,32 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
         return new AlertRuleList([.. rules.Values.OrderBy(r => r.CleanDisplayName, StringComparer.OrdinalIgnoreCase)], warning);
     }
 
+    /// <summary>
+    /// The version of each rule template that is installed in the workspace, by its ID. Null when they cannot be read, because
+    /// they are only ever an extra: https://learn.microsoft.com/rest/api/securityinsights/content-templates/list.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, string>?> TemplateVersionsAsync(CancellationToken cancellationToken)
+    {
+        var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            await foreach (var item in api.ListAsync(Operations.ReadTemplates, $"{workspace.ResourcePath}/providers/Microsoft.SecurityInsights/contentTemplates?api-version={workspace.ApiVersion}", cancellationToken))
+            {
+                if ("AnalyticsRule".Equals(item.Str("properties", "contentKind"), StringComparison.OrdinalIgnoreCase)
+                    && item.Str("properties", "contentId") is { } id && item.Str("properties", "version") is { } version)
+                {
+                    versions[id] = version;
+                }
+            }
+        }
+        catch (WorkbenchException)
+        {
+            return null;
+        }
+
+        return versions;
+    }
+
     private async Task<List<AlertRule>> ReadAllAsync(string apiVersion, CancellationToken cancellationToken)
     {
         var rules = new List<AlertRule>();

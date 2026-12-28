@@ -191,6 +191,23 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Health_check_points_out_a_template_that_has_changed()
+    {
+        var rule = _tenant.AlertRules["73e01a99-5cd7-4139-a149-9f2736ff2ab5"]["properties"]!;
+        (rule["alertRuleTemplateName"], rule["templateVersion"]) = ("template-1", "1.0.3");
+        _tenant.Templates!["TEMPLATE-1"] = "2.0.0";
+        Assert.Matches("WARNING +Template updated +Password spray", (await Run("rules", "health")).Out);
+        Assert.Contains("Its template is at version 2.0.0, and this rule was made from 1.0.3. Microsoft changed something essential", (await Run("rules", "health", "-o", "json")).Out);
+
+        // Without access the rest still works, and a scheduled check does not fail for it.
+        _tenant.Templates = null;
+        _tenant.AlertRules.Remove("0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001");
+        var health = await Run("rules", "health", "--fail-on", "critical");
+        Assert.Equal((0, "note: The installed rule templates could not be read, so rules with an older version are not listed."), (health.ExitCode, health.Error.Trim()));
+        Assert.DoesNotContain("Template updated", health.Out);
+    }
+
+    [Fact]
     public async Task Health_check_can_look_at_the_runs_too()
     {
         // The one rule that Sentinel turned off is not what this is about.
@@ -1163,14 +1180,17 @@ public sealed class WebServerTests : IAsyncLifetime
     public async Task Rule_runs_are_checked_apart_from_the_list()
     {
         _tenant.RuleRuns![0] = new(_tenant.RuleRuns[0].Id, LastFailure: 10, Missed: 8, Problem: "The query execution timed out.", Dropped: 4);
+        var changed = _tenant.AlertRules["c9d8e7f6-a5b4-4c3d-8e2f-1a2b3c4d0004"]["properties"]!;
+        (changed["alertRuleTemplateName"], changed["templateVersion"]) = ("template-1", "1.0.3");
+        _tenant.Templates!["template-1"] = "2.0.0";
         var (status, body) = await Send(HttpMethod.Get, "/api/rules/runs");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Null(body["warning"]);
-        Assert.Equal([("Runs are failing", true), ("Missed time windows", false)], body.Arr("issues")!.OrderByDescending(i => i.Bool("stopped")).Select(i => (i.Str("title")!, i.Bool("stopped") == true)));
+        Assert.Equal([("Runs are failing", true), ("Missed time windows", false), ("Template updated", false)], body.Arr("issues")!.OrderByDescending(i => i.Bool("stopped")).Select(i => (i.Str("title")!, i.Bool("stopped") == true)));
 
         _tenant.RuleRuns = null;
         (status, body) = await Send(HttpMethod.Get, "/api/rules/runs");
-        Assert.Equal((HttpStatusCode.OK, 0), (status, body.Arr("issues")!.Count));
+        Assert.Equal((HttpStatusCode.OK, "Template updated"), (status, Assert.Single(body.Arr("issues")!).Str("title")));
         Assert.Contains("'Auditing and health monitoring'", body.Str("warning"));
     }
 

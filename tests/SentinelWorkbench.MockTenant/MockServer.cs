@@ -36,6 +36,9 @@ public sealed class MockServer : IAsyncDisposable
     /// <param name="LastSuccess">In minutes before now, as is LastFailure.</param>
     public sealed record RuleRunRow(string Id, int? LastSuccess = null, int? LastFailure = null, int Missed = 0, string Problem = "", int Dropped = 0);
 
+    /// <summary>Installed rule templates by ID, with their version, or null when they cannot be read.</summary>
+    public Dictionary<string, string>? Templates { get; set; } = new() { ["f71aba3d-28fb-450b-b192-4e76a83015c8"] = "1.0.0" };
+
     /// <summary>Who changed or deleted each rule last, or null when Sentinel keeps no record.</summary>
     public Dictionary<string, (DateTimeOffset At, string By, bool Deleted)>? RuleChanges { get; set; } = new()
     {
@@ -165,6 +168,10 @@ public sealed class MockServer : IAsyncDisposable
             return Json(body);
         });
         _app.MapDelete(Rules + "/{id}", (string id) => AlertRules.Remove(id) ? Results.Ok() : Results.NoContent());
+
+        _app.MapGet(Workspace + "/providers/Microsoft.SecurityInsights/contentTemplates", () => Templates is null ? Error(403, "AuthorizationFailed", "No access.")
+            : Json(List([new JsonObject { ["name"] = "w", ["properties"] = new JsonObject { ["contentId"] = "w", ["contentKind"] = "Workbooks", ["version"] = "9.0.0" } },
+                .. Templates.Select(t => new JsonObject { ["name"] = "t-" + t.Key, ["properties"] = new JsonObject { ["contentId"] = t.Key, ["contentKind"] = "AnalyticsRule", ["version"] = t.Value } })])));
 
         _app.MapPost("/v1/workspaces/{id}/query", async (HttpRequest request) =>
         {

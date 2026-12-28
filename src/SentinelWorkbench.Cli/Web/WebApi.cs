@@ -84,11 +84,13 @@ internal static class WebApi
         {
             var period = TimeSpan.FromDays(7);
             var history = RuleRuns.ReadAsync(workbench.Kql, period, cancellationToken);
+            var templates = workbench.Sentinel.TemplateVersionsAsync(cancellationToken);
             var rules = (await workbench.Sentinel.ListAsync(cancellationToken)).Rules;
             var known = await history;
+            var updated = await templates is { } versions ? RuleTemplates.Check(rules, versions) : [];
             return Json(new JsonObject
             {
-                ["issues"] = CommandContext.ToArray(RuleRuns.Check(rules, known.Runs, period, host.Time.GetUtcNow()).Where(i => i.Level != HealthLevel.Info)
+                ["issues"] = CommandContext.ToArray(RuleRuns.Check(rules, known.Runs, period, host.Time.GetUtcNow()).Concat(updated).Where(i => i.Level != HealthLevel.Info)
                     .Select(i => new JsonObject { ["ruleId"] = i.RuleId, ["title"] = i.Issue, ["detail"] = i.Detail, ["stopped"] = i.Level == HealthLevel.Critical })),
                 ["warning"] = known.Warning,
             });

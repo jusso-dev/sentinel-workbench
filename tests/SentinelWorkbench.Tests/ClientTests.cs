@@ -174,6 +174,27 @@ public sealed class SentinelClientTests
     }
 }
 
+public sealed class RuleTemplateTests
+{
+    [Theory]
+    [InlineData("1.0.2", "2.0.0", HealthLevel.Warning)]
+    [InlineData("1.0.2", "1.1.0", HealthLevel.Info)]
+    [InlineData("1.0.2", "1.0.10", HealthLevel.Info)]
+    [InlineData("1.0", "1.0.0", null)]
+    [InlineData("1", "2", HealthLevel.Warning)]
+    [InlineData("1.0.2", "1.0.2", null)]
+    [InlineData("2.0.0", "1.0.9", null)] // The rule is newer than what is installed.
+    [InlineData(null, "2.0.0", null)] // Made before Sentinel kept the version.
+    [InlineData("1.0.2", "latest", null)]
+    public void Rule_made_from_an_older_template_is_pointed_out(string? own, string installed, HealthLevel? level)
+    {
+        AlertRule Rule(string? template) => new(Make.Scheduled("a", "Rule").With("alertRuleTemplateName", template).With("templateVersion", own));
+        var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["T-1"] = installed };
+        Assert.Equal(level, RuleTemplates.Check([Rule("t-1")], versions).SingleOrDefault()?.Level);
+        Assert.Empty(RuleTemplates.Check([Rule("other"), Rule(null)], versions));
+    }
+}
+
 public sealed class RuleRunTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
