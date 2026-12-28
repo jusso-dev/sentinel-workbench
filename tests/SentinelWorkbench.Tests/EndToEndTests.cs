@@ -636,6 +636,40 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Incident_can_be_started_closed_and_reopened()
+    {
+        string? Saved(string key) => _tenant.Incidents["4821"].Str(key);
+        Assert.Contains("Incident 4821: status inProgress", (await Run("incidents", "start", "#4821")).Out);
+        Assert.Equal("Nothing was changed. Incident 4821 has the status inProgress already.", (await Run("incidents", "start", "4821")).Out.Trim());
+        Assert.Contains("has the status inProgress already", (await Run("incidents", "reopen", "4821")).Out);
+        Assert.Equal("inProgress", Saved("status"));
+
+        // As the Defender portal writes them.
+        Assert.Equal(0, (await Run("incidents", "close", "4821", "--as", "True positive", "--determination", "compromised account")).ExitCode);
+        Assert.Equal(("resolved", "truePositive", "compromisedAccount"), (Saved("status"), Saved("classification"), Saved("determination")));
+        var closed = await Run("incidents", "start", "4821");
+        Assert.Equal((1, "error: Incident 4821 is closed.\nfix:   Open it again with 'incidents reopen' first.\n"), (closed.ExitCode, closed.Error.ReplaceLineEndings("\n")));
+
+        Assert.Contains("status active", (await Run("incidents", "reopen", "4821")).Out);
+        Assert.Equal(("active", "truePositive"), (Saved("status"), Saved("classification")));
+        Assert.Contains("'benign' is not a valid determination. For falsePositive, use one of: notMalicious, notEnoughDataToValidate, other.",
+            (await Run("incidents", "classify", "4821", "--as", "falsePositive", "--determination", "benign")).Error);
+    }
+
+    [Fact]
+    public async Task Incident_is_not_given_to_somebody_called_none()
+    {
+        await Run("incidents", "assign", "4821", "--to", "sam@example.com");
+        var none = await Run("incidents", "assign", "4821", "--to", "None");
+        Assert.Equal((0, "", null), (none.ExitCode, none.Error, _tenant.Incidents["4821"].Str("assignedTo")));
+
+        // It is saved, because a team can have names of its own.
+        var team = await Run("incidents", "assign", "4821", "--to", "Tier 2");
+        Assert.Equal((0, "Tier 2"), (team.ExitCode, _tenant.Incidents["4821"].Str("assignedTo")));
+        Assert.StartsWith("warning: 'Tier 2' does not look like a sign-in name", team.Error);
+    }
+
+    [Fact]
     public async Task Incident_id_that_is_not_a_number_is_not_put_into_a_query()
     {
         var result = await Run("incidents", "show", "1 | union *");

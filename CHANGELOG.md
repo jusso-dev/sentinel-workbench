@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.27.0
+
+- `incidents start <id>` marks an incident as in progress, and `incidents reopen <id>` opens a closed one again. The page of an incident has a button for each. Until now, only reopening was possible, and only on the page.
+- `incidents assign <id> --to none` removes the owner. It gave the incident to somebody called "none", because Defender saves any text as the owner, and then it was in nobody's queue. A name without an `@` is saved with a warning, on the page too.
+- Classifications and determinations can be written as in the Defender portal, such as `--as "True positive"`. For a determination that does not exist, the message only lists those that go with the classification.
+- An incident ID can have a `#` in front, as in many tickets.
+
 ## 0.26.0
 
 - The offline query check finds about 20 more everyday mistakes. Until now they passed `gitops validate` in a pull request, and Microsoft refused the rule after the merge. Among them are a missing pipe after the table, `between (ago(1d) and now())`, `ago(1 d)`, `join kind=iner`, `iff()` with two values, a comparison with `null`, two commas in a row, comments that start with `#`, `--` or `/*`, and SQL.

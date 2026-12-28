@@ -14,12 +14,17 @@ internal static class IncidentCommands
         List(context, alerts: true),
         Show(context),
         Assign(context),
+        Start(context),
         Classify(context),
         Comment(context),
         Close(context),
+        Reopen(context),
     };
 
     private static Argument<string> Id() => new("id") { Description = "Incident ID." };
+
+    /// <summary>People write "#4821" in tickets and chats.</summary>
+    private static string Number(ParseResult parse, Argument<string> id) => parse.GetValue(id)!.TrimStart('#');
 
     private static Option<string?> Choice(string name, string description, string[] values, bool required = false) =>
         new(name) { Description = $"{description} One of: {string.Join(", ", values)}.", Required = required };
@@ -73,7 +78,7 @@ internal static class IncidentCommands
         command.Aliases.Add("get");
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            var incident = await context.Open(parse).Incidents.GetAsync(parse.GetValue(id)!, cancellationToken);
+            var incident = await context.Open(parse).Incidents.GetAsync(Number(parse, id), cancellationToken);
             if (parse.GetValue(format) == "json")
             {
                 context.WriteJson(incident);
@@ -189,7 +194,7 @@ internal static class IncidentCommands
     private static Command Assign(CommandContext context)
     {
         var id = Id();
-        var to = new Option<string?>("--to") { Description = "Who to assign it to: 'me', or someone's sign-in name." };
+        var to = new Option<string?>("--to") { Description = "Who to assign it to: 'me', someone's sign-in name, or 'none' for nobody." };
         var clear = new Option<bool>("--clear") { Description = "Remove the current owner." };
         var yes = Replace();
         var command = new Command("assign", "Set or clear the owner.") { id, to, clear, yes };
@@ -200,9 +205,43 @@ internal static class IncidentCommands
                 throw new WorkbenchException("Use either --to <person> or --clear.");
             }
 
-            return Update(context, parse, id, yes, new IncidentUpdate(AssignedTo: parse.GetValue(to), Unassign: parse.GetValue(clear)), cancellationToken);
+            return Update(context, parse, id, yes, IncidentFilter.Unassigned.Equals(parse.GetValue(to), StringComparison.OrdinalIgnoreCase)
+                ? new IncidentUpdate(Unassign: true) : new IncidentUpdate(AssignedTo: parse.GetValue(to), Unassign: parse.GetValue(clear)), cancellationToken);
         });
         return command;
+    }
+
+    private static Command Start(CommandContext context)
+    {
+        var id = Id();
+        var command = new Command("start", "Mark an incident as in progress.") { id };
+        context.Handle(command, (parse, cancellationToken) => SetStatus(context, parse, id, "inProgress", status => status == "resolved"
+            ? throw new WorkbenchException($"Incident {Text.Printable(Number(parse, id))} is closed.", fix: "Open it again with 'incidents reopen' first.") : status == "inProgress", cancellationToken));
+        return command;
+    }
+
+    private static Command Reopen(CommandContext context)
+    {
+        var id = Id();
+        var command = new Command("reopen", "Open a closed incident again. Its classification stays.") { id };
+        context.Handle(command, (parse, cancellationToken) => SetStatus(context, parse, id, "active", status => status != "resolved", cancellationToken));
+        return command;
+    }
+
+    /// <param name="isDone">Given the status now, says whether there is nothing to do.</param>
+    private static async Task<int> SetStatus(CommandContext context, ParseResult parse, Argument<string> id, string status, Func<string?, bool> isDone, CancellationToken cancellationToken)
+    {
+        var client = context.Open(parse).Incidents;
+        var number = Number(parse, id);
+        var seen = await client.GetStateAsync(number, cancellationToken);
+        if (isDone(seen.Status))
+        {
+            context.Host.Out.WriteLine($"Nothing was changed. Incident {Text.Printable(number)} has the status {Text.Printable(seen.Status ?? "unknown")} already.");
+            return 0;
+        }
+
+        Report(context, await client.UpdateAsync(number, new IncidentUpdate(Status: status), seen, cancellationToken));
+        return 0;
     }
 
     private static Command Classify(CommandContext context)
@@ -224,7 +263,7 @@ internal static class IncidentCommands
         var command = new Command("comment", "Add a comment.") { id, text };
         context.Handle(command, async (parse, cancellationToken) =>
         {
-            await context.Open(parse).Incidents.CommentAsync(parse.GetValue(id)!, parse.GetValue(text)!, cancellationToken);
+            await context.Open(parse).Incidents.CommentAsync(Number(parse, id), parse.GetValue(text)!, cancellationToken);
             context.Host.Out.WriteLine("Comment added.");
             return 0;
         });
@@ -257,16 +296,23 @@ internal static class IncidentCommands
         var client = workbench.Incidents;
         IncidentClient.Check(update);
         update = update with { AssignedTo = await workbench.OwnerAsync(update.AssignedTo, cancellationToken) };
-        var number = parse.GetValue(id)!;
+        var number = Number(parse, id);
         var seen = await client.GetStateAsync(number, cancellationToken);
         if (seen.ReplacedBy(update) is { } decided && !context.Host.Confirm($"Incident {Text.Printable(number)} is {Text.Printable(decided)}. Replace that?", parse.GetValue(yes)))
         {
             return 1;
         }
 
-        JsonObject incident = await client.UpdateAsync(number, update, seen, cancellationToken);
-        context.Host.Out.WriteLine(
-            $"Incident {incident.Str("id")}: status {incident.Str("status")}, owner {Text.Printable(incident.Str("assignedTo") ?? "none")}, classification {incident.Str("classification") ?? "unknown"}, determination {incident.Str("determination") ?? "unknown"}.");
+        Report(context, await client.UpdateAsync(number, update, seen, cancellationToken));
+        if (update.AssignedTo is { } owner && !owner.Contains('@'))
+        {
+            context.Host.Error.WriteLine($"warning: '{Text.Printable(owner)}' does not look like a sign-in name, such as sam@example.com. Defender saves any text as the owner, so check that somebody sees this incident as their own.");
+        }
+
         return 0;
     }
+
+    private static void Report(CommandContext context, JsonObject incident) =>
+        context.Host.Out.WriteLine(
+            $"Incident {incident.Str("id")}: status {incident.Str("status")}, owner {Text.Printable(incident.Str("assignedTo") ?? "none")}, classification {incident.Str("classification") ?? "unknown"}, determination {incident.Str("determination") ?? "unknown"}.");
 }

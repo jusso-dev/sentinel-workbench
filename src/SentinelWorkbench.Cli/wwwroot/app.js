@@ -621,6 +621,9 @@ async function whoAmI() {
   if (me === undefined) me = (await api("/me").catch(() => ({}))).user || null;
 }
 
+// Defender saves any text as the owner, and an incident with a misspelt one is in nobody's queue.
+const ownerSaved = name => name.includes("@") || name.toLowerCase() === "none" ? "Owner saved." : `Owner saved. '${name}' does not look like a sign-in name, such as sam@example.com.`;
+
 async function incidentView(id) {
   const mine = visit;
   render(main, back("incidents", "Incidents"), ghost("the incident", 5));
@@ -700,11 +703,13 @@ async function incidentView(id) {
     const alerts = incident.alerts || [], tags = tagsOf(incident);
     const reopen = h("button", { type: "button" }, "Reopen");
     reopen.addEventListener("click", () => update(reopen, { status: "active" }, "Incident reopened."));
+    const start = h("button", { type: "button" }, "Mark as in progress");
+    start.addEventListener("click", () => update(start, { status: "inProgress" }, "Incident marked as in progress."));
 
     render(main,
       back("incidents", "Incidents"),
       h("div", { class: "head" }, h("h1", {}, incident.displayName || `Incident ${incident.id}`), h("span", { class: "grow" }),
-        closed && reopen,
+        closed ? reopen : !merged && incident.status !== "inProgress" && start,
         link && h("a", { class: "button", href: link, target: "_blank", rel: "noopener noreferrer" }, "Open in Defender")),
       // What is saved. The form beside it can hold choices that are not saved yet, so both are shown.
       h("dl", { class: "facts" },
@@ -737,7 +742,7 @@ async function incidentView(id) {
             busy(send, async () => { incident = await api(`/incidents/${encodeURIComponent(id)}/comments`, { method: "POST", body: { comment: comment.value.trim() } }); comment.value = ""; keep(); draw(); toast("Comment added."); });
           } }, field("New comment", comment), h("div", { class: "row" }, send))),
         !merged && h("div", { class: "panel" },
-          h("form", { class: "form", onsubmit: e => { e.preventDefault(); if (owner.value.trim()) update(assign, { assignedTo: owner.value.trim() }, "Owner saved."); else owner.focus(); } },
+          h("form", { class: "form", onsubmit: e => { e.preventDefault(); if (owner.value.trim()) update(assign, { assignedTo: owner.value.trim() }, ownerSaved(owner.value.trim())); else owner.focus(); } },
             field("Owner", owner), h("div", { class: "row" }, assign, me && me.toLowerCase() !== incident.assignedTo?.toLowerCase() && take, incident.assignedTo && clear)),
           h("form", { class: "form", onsubmit: e => { e.preventDefault(); const c = chosen(); if (c) update(close, { ...c, status: "resolved", resolvingComment: reason.value.trim() || null }, closed ? "Outcome updated." : "Incident closed.", () => { draft = null; reason.value = ""; }); } },
             field("Classification", verdict), hint, field("Determination", outcome), field("Closing note", reason), h("div", { class: "row" }, close, !closed && classify)))));

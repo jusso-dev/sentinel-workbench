@@ -142,6 +142,12 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     /// <summary>Throws when a value is not one that can be set, so that a mistake is reported before anything is read or asked.</summary>
     public static void Check(IncidentUpdate update)
     {
+        // The list of all determinations is long, and most do not go with the classification that was given.
+        if (update.Classification is { } given && Find(given, Classifications) is { } known && update.Determination is { } cause && Find(cause, Determinations) is null)
+        {
+            throw new WorkbenchException($"'{cause}' is not a valid determination. For {known}, use one of: {string.Join(", ", DeterminationsOf[known])}.");
+        }
+
         var body = Body(update);
         if (body.Str("classification") is { } classification && body.Str("determination") is { } determination && !DeterminationsOf[classification].Contains(determination))
         {
@@ -152,8 +158,9 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     private static JsonObject Body(IncidentUpdate update)
     {
         var body = new JsonObject();
-        if (update.Unassign)
+        if (update.Unassign || IncidentFilter.Unassigned.Equals(update.AssignedTo, StringComparison.OrdinalIgnoreCase))
         {
+            // Graph takes any text for an owner, and would give the incident to somebody called "none".
             body["assignedTo"] = null;
         }
         else if (update.AssignedTo is { } owner)
@@ -289,7 +296,11 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         }
     }
 
+    /// <summary>The Defender portal writes "True positive" for truePositive, so only the letters have to be the same.</summary>
+    private static string? Find(string value, string[] allowed) =>
+        allowed.FirstOrDefault(a => a.Equals(string.Concat(value.Where(char.IsLetter)), StringComparison.OrdinalIgnoreCase));
+
     private static string Match(string name, string value, string[] allowed) =>
-        allowed.FirstOrDefault(a => a.Equals(value, StringComparison.OrdinalIgnoreCase))
+        Find(value, allowed)
         ?? throw new WorkbenchException($"'{value}' is not a valid {name}. Use one of: {string.Join(", ", allowed)}.");
 }

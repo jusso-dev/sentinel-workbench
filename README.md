@@ -238,7 +238,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `detections migrate --rule <rule> --scaffold <dir>` | List every gap for one rule and write a disabled draft |
 | `incidents list`, `alerts` | Read the queue. Filter with `--severity`, `--status`, `--owner` and `--since`. `--owner me` shows your own, and `--status open` those that are not finished |
 | `incidents show <id>` | Show one incident with its tags, priority, alerts, evidence and comments |
-| `incidents assign`, `classify`, `comment`, `close` | Triage an incident. `assign <id> --to me` takes it yourself. Asks before it replaces an owner or classification that someone else has set |
+| `incidents assign`, `start`, `classify`, `comment`, `close`, `reopen` | Triage an incident. `assign <id> --to me` takes it yourself, and `start` marks it as in progress. Asks before it replaces an owner or classification that someone else has set |
 | `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
 | `kql validate <files or folders>` | Check rule and query files, such as everything in `hunting`. `--live` also asks Microsoft to compile them, and checks that they return every column the rule uses |
 | `kql test <rule file>` | Run a rule's query over the time the rule reads, say whether it would raise an alert now, and how many when one run cannot raise one for each row. `--since 7d` shows how much it would find |

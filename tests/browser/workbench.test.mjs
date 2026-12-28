@@ -216,6 +216,34 @@ test("an incident can be taken with one click, and found again", async t => {
   assert.deepEqual(await page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash)), [INCIDENT, "#/incidents/4809"]);
 });
 
+test("an incident can be marked as in progress, closed and reopened", async t => {
+  const { page } = await workbench(t);
+  const fact = name => page.run(n => [...document.querySelectorAll("main dt")].find(d => d.textContent === n).nextSibling.textContent, name);
+  const said = text => page.wait(text, t => [...document.querySelectorAll(".toast")].some(n => n.textContent.includes(t)), text);
+  const offered = () => page.run(() => [...document.querySelectorAll("main .head button")].map(b => b.textContent));
+  await page.go(INCIDENT);
+  assert.deepEqual(await offered(), ["Mark as in progress"]);
+  await page.click("Mark as in progress");
+  await said("Incident marked as in progress.");
+  assert.deepEqual([await fact("Status"), await offered()], ["In progress", []]);
+
+  await page.fill("Classification", "falsePositive");
+  await page.click("Classify and close");
+  await said("Incident closed.");
+  assert.deepEqual(await offered(), ["Reopen"]);
+  await page.click("Reopen");
+  await said("Incident reopened.");
+  assert.deepEqual(await offered(), ["Mark as in progress"]);
+
+  await page.fill("Owner", "sam");
+  await page.click("Assign");
+  await said("'sam' does not look like a sign-in name");
+  await page.fill("Owner", "none");
+  await page.click("Assign");
+  await page.wait("no owner", () => [...document.querySelectorAll("main dt")].find(d => d.textContent === "Owner")?.nextSibling.textContent === "Unassigned");
+  assert.deepEqual(page.faults, []);
+});
+
 test("the list starts with every incident that is still open", async t => {
   const { page } = await workbench(t);
   await page.go("#/incidents?since=any");
