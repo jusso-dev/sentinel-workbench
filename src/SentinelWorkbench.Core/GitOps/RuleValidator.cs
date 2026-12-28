@@ -459,6 +459,11 @@ public static partial class RuleValidator
 
                 c.Column(path, field.Str("columnName"), $"the {type} entity", analysis);
             }
+
+            if (EntityTypes.Missing(type, [.. fields.Select(f => f.Str("identifier") ?? "")]) is { } missing)
+            {
+                c.Warn(path, missing);
+            }
         }
 
         foreach (var (name, column) in c.Body.Obj("customDetails") ?? [])
@@ -885,7 +890,7 @@ public static partial class RuleValidator
     private static partial Regex TechniquePattern();
 
     [GeneratedRegex(@"\{\{([^{}]+)\}\}")]
-    private static partial Regex Placeholder();
+    internal static partial Regex Placeholder();
 
     [GeneratedRegex(@"(?<!\{)\{([A-Za-z_]\w*)\}(?!\})")]
     private static partial Regex SingleBracket();

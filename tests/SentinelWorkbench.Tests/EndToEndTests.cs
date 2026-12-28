@@ -1067,6 +1067,12 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("It would not raise an alert now. It alerts on more than 3 rows.", (await Run("kql", "test", "r.yaml")).Out);
         Assert.Contains("3 rows in the last 7 days.\nIt alerts on more than 3 rows. Each run reads the last 5 hours, so this is not one run.", (await Run("kql", "test", "r.yaml", "--since", "7d")).Out.ReplaceLineEndings("\n"));
 
+        // The mock's first row is about this address.
+        Rule("GreaterThan", 0);
+        Assert.DoesNotContain("Alert name", (await Run("kql", "test", "r.yaml")).Out);
+        _repo.Write("r.yaml", _repo.Read("r.yaml") + "alertDetailsOverride:\n  alertDisplayNameFormat: \"Sign-ins from {{IPAddress}}\"\n");
+        Assert.Contains("\nAlert name, from the first row: Sign-ins from 203.0.113.24\n", (await Run("kql", "test", "r.yaml")).Out.ReplaceLineEndings("\n"));
+
         _repo.Write("r.kql", "SigninLogs | wher x\n");
         var broken = await Run("kql", "test", "r.yaml");
         Assert.Equal((1, ""), (broken.ExitCode, broken.Out));

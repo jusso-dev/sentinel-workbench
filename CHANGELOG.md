@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.28.0
+
+- `kql test` shows what an alert would be called when its name has columns in it, such as "Sign-ins from 203.0.113.24" for `Sign-ins from {{IPAddress}}`.
+- It also warns when Sentinel would not use the names or descriptions: with more than 50 different ones from one run, it drops them all, and every alert gets the rule's own name. The same goes for a name of more than 256 bytes and a description of more than 5 KB.
+- `gitops validate` warns about an entity that is only mapped by what many share, such as an account by its domain, or a hash without its algorithm. Microsoft requires an identifier that can tell one from another.
+
 ## 0.27.0
 
 - `incidents start <id>` marks an incident as in progress, and `incidents reopen <id>` opens a closed one again. The page of an incident has a button for each. Until now, only reopening was possible, and only on the page.

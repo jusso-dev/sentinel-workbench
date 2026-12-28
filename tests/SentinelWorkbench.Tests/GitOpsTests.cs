@@ -2,6 +2,7 @@ using SentinelWorkbench.Auth;
 using SentinelWorkbench.Config;
 using SentinelWorkbench.Defender;
 using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Kql;
 using SentinelWorkbench.Output;
 using SentinelWorkbench.Sentinel;
 
@@ -907,6 +908,73 @@ public sealed class DetectionValidationTests
         var findings = Check(query);
         Assert.DoesNotContain(findings, f => f.IsError);
         Assert.Equal(missing is null ? [] : new[] { $"does not return {missing}. " }, findings.Select(f => f.Message[(f.Message.IndexOf("does not", StringComparison.Ordinal))..(f.Message.IndexOf(". ", StringComparison.Ordinal) + 2)]));
+    }
+}
+
+public sealed class AlertPreviewTests
+{
+    private static AlertText Of(JsonObject rule, IEnumerable<string> users) => AlertText.Of(Make.Live(rule).Document,
+        new KqlResult([new("Count", "long"), new("User", "string")], [.. users.Select((u, i) => new JsonNode?[] { i, u })], null));
+
+    private static JsonObject Named(string name, string? description = null) =>
+        Make.Scheduled().With("alertDetailsOverride", new JsonObject { ["alertDisplayNameFormat"] = name, ["alertDescriptionFormat"] = description });
+
+    [Theory]
+    [InlineData(50, 0)]
+    [InlineData(51, 1)]
+    public void Too_many_different_names_are_none(int users, int problems)
+    {
+        // Every user is in two rows, which gives the same name.
+        var text = Of(Named("Spray on {{User}}", "The same for all"), Enumerable.Range(0, users * 2).Select(i => $"user{i / 2}"));
+        Assert.Equal("Spray on user0", text.Name);
+        Assert.Equal(problems, text.Problems.Count);
+        Assert.All(text.Problems, p => Assert.StartsWith("These rows give 51 different alert names. With more than 50 from one run, Sentinel uses none of them", p));
+    }
+
+    [Fact]
+    public void Text_that_is_too_long_is_pointed_out()
+    {
+        // Bytes count, and each of these letters has two.
+        Assert.Empty(Of(Named("{{ User }}"), [new string('\u00FC', 128)]).Problems);
+        Assert.StartsWith("1 row gives an alert name of more than 256 bytes", Assert.Single(Of(Named("{{User}}"), [new string('\u00FC', 129), "short"]).Problems));
+        Assert.StartsWith("2 rows give an alert description of more than 5 KB", Assert.Single(Of(Named("x", "{{User}}"), [new string('a', 5121), new string('b', 5121)]).Problems));
+    }
+
+    [Fact]
+    public void Name_is_only_shown_when_it_depends_on_the_rows()
+    {
+        Assert.Null(Of(Make.Scheduled(), ["a"]).Name);
+        Assert.Null(Of(Named("Always the same"), ["a"]).Name);
+        Assert.Null(Of(Named("{{User}}"), []).Name);
+        Assert.Null(Of(Named("{{Nope}} and {{User}}"), ["a"]).Name);
+
+        var detection = Make.Detection();
+        detection["detectionAction"]!["alertTemplate"]!["title"] = "{{User}} did it {{Count}} times";
+        Assert.Equal("a did it 0 times", Of(detection, ["a"]).Name);
+        Assert.Empty(Of(detection, Enumerable.Range(0, 99).Select(i => $"{i}")).Problems);
+    }
+
+    [Theory]
+    [InlineData("Account", "NTDomain", "NTDomain alone cannot tell one Account from another. Add one of: Name, FullName, AadUserId")]
+    [InlineData("Host", "OSFamily,OSVersion", "OSFamily and OSVersion alone cannot tell one Host from another.")]
+    [InlineData("File", "Directory", "Directory alone cannot tell one File from another. Add Name.")]
+    [InlineData("FileHash", "Value", "A hash needs both Algorithm and Value.")]
+    [InlineData("FileHash", "Algorithm,Value", null)]
+    [InlineData("Account", "NTDomain,Name", null)]
+    [InlineData("Account", "Sid", null)]
+    [InlineData("Process", "CommandLine", null)]
+    [InlineData("IP", "Address", null)]
+    [InlineData("Mailbox", "Upn", null)]
+    public void Entity_needs_something_that_identifies_it(string type, string identifiers, string? message)
+    {
+        var fields = new JsonArray([.. identifiers.Split(',').Select(i => (JsonNode)new JsonObject { ["identifier"] = i, ["columnName"] = "A" })]);
+        var rule = Make.Scheduled(query: "T | project A").With("entityMappings", new JsonArray(new JsonObject { ["entityType"] = type, ["fieldMappings"] = fields }));
+
+        var findings = RuleValidator.Validate(Make.Live(rule).Document);
+
+        Assert.DoesNotContain(findings, f => f.IsError);
+        Assert.Equal(message is null ? 0 : 1, findings.Count);
+        Assert.All(findings, f => Assert.StartsWith(message!, f.Message));
     }
 }
 

@@ -241,7 +241,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `incidents assign`, `start`, `classify`, `comment`, `close`, `reopen` | Triage an incident. `assign <id> --to me` takes it yourself, and `start` marks it as in progress. Asks before it replaces an owner or classification that someone else has set |
 | `kql run "<query>"` | Run a query over the last 24 hours, or longer if the query itself looks back further. Change it with `--since`. `--engine hunting` uses advanced hunting. `-o csv` or `-o json` for files |
 | `kql validate <files or folders>` | Check rule and query files, such as everything in `hunting`. `--live` also asks Microsoft to compile them, and checks that they return every column the rule uses |
-| `kql test <rule file>` | Run a rule's query over the time the rule reads, say whether it would raise an alert now, and how many when one run cannot raise one for each row. `--since 7d` shows how much it would find |
+| `kql test <rule file>` | Run a rule's query over the time the rule reads, say whether it would raise an alert now, and how many when one run cannot raise one for each row. Shows what the alert would be called when its name has columns in it. `--since 7d` shows how much it would find |
 | `library list`, `library show <name>` | Browse published detections and hunting queries |
 | `library import`, `library update` | Save them to your repository, and keep them up to date |
 | `gitops init`, `pull`, `validate`, `plan`, `apply` | Manage detections from Git, described below |

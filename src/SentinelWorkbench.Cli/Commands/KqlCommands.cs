@@ -238,9 +238,21 @@ internal static class KqlCommands
             output.WriteLine(range == own ? $"It {(alerts ? "would" : "would not")} raise an alert now. {reason}{(alerts && RuleTrigger.Volume(document, count) is { } volume ? " " + volume : "")}"
                 : own is { } window ? $"{reason} Each run reads the last {KqlLookback.Describe(window)}, so this is not one run."
                 : $"{reason} " + (RuleTrigger.IsContinuous(document) ? "It looks at events as they arrive, so this is not one run." : "The file does not say how far back it reads, so this may not match one run."));
+            var text = AlertText.Of(document, result);
+            if (text.Name is not null)
+            {
+                output.WriteLine($"Alert name, from the first row: {Text.Printable(text.Name)}");
+            }
+
             if (result.Warning is not null)
             {
                 context.Host.Error.WriteLine($"warning: {Text.Printable(result.Warning)}");
+            }
+
+            // The limits are for one run.
+            foreach (var problem in range == own ? text.Problems : [])
+            {
+                context.Host.Error.WriteLine($"warning: {problem}");
             }
 
             var shown = Math.Clamp(parse.GetValue(rows), 0, count);

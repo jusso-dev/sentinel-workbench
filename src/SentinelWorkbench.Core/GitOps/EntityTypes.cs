@@ -39,6 +39,30 @@ public static class EntityTypes
     };
 
     /// <summary>
+    /// What identifies an entity, for the types that also have identifiers which many share, such as the domain of an account. An
+    /// entity needs at least one of these. A hash is the exception, because it needs both of its identifiers. From
+    /// https://learn.microsoft.com/azure/sentinel/entities-reference.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> Identifying = new()
+    {
+        ["Account"] = ["Name", "FullName", "AadUserId", "Sid", "ObjectGuid", "PUID", "CloudAppAccountId", "DisplayName"],
+        ["Host"] = ["HostName", "FullName", "NetBiosName", "AzureID", "OMSAgentID"],
+        ["IP"] = ["Address"],
+        ["File"] = ["Name"],
+        ["Malware"] = ["Name"],
+        ["CloudApplication"] = ["Name", "AppId"],
+        ["RegistryKey"] = ["Key"],
+        ["RegistryValue"] = ["Name"],
+    };
+
+    /// <summary>Says what a mapping of a Sentinel rule lacks to identify anything, or null.</summary>
+    public static string? Missing(string type, IReadOnlyCollection<string> identifiers) =>
+        identifiers.Count == 0 || !identifiers.All(Sentinel[type].Contains) ? null
+        : type == "FileHash" && identifiers.Distinct().Count() < 2 ? "A hash needs both Algorithm and Value."
+        : Identifying.TryGetValue(type, out var needed) && !identifiers.Any(needed.Contains)
+            ? $"{string.Join(" and ", identifiers)} alone cannot tell one {type} from another. Add {(needed.Length == 1 ? needed[0] : $"one of: {string.Join(", ", needed)}")}." : null;
+
+    /// <summary>
     /// Microsoft's own rules and documentation write both Url and URL, and both SingleAlert and singleAlert. So letter case is not
     /// treated as a difference, in any setting where <see cref="RuleValidator"/> accepts it.
     /// </summary>
