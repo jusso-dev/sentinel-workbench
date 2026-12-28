@@ -2,8 +2,9 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.6
+## 0.29.7
 
+- `gitops apply`, `rules apply` and the other commands that deploy a file say how far they got when they are stopped, by Ctrl+C or because a pipeline job was cancelled. The message was only "Cancelled.", although the change that was on its way may have been made too. It is now named, with what to do next.
 - An answer from Microsoft without a list in it, such as an empty one, is now an error. It was taken for a tenant without rules, so `gitops plan` would have shown every rule as missing and `gitops apply` would have written them all again.
 - A list whose last page has an empty link to the next one is read to its end, instead of failing after 200 pages.
 - When Microsoft limits requests, has a fault or does not answer in time, the message says what to do next. After a change, it also says that the change may have been made all the same.

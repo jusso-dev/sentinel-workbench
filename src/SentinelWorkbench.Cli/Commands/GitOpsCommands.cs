@@ -296,8 +296,25 @@ internal static class GitOpsCommands
     {
         var output = context.Host.Out;
         output.WriteLine(options.DryRun ? "\nDry run, nothing was changed:" : "\nApplying:");
-        var results = await new Applier(workbench.Sentinel, workbench.Defender, (rule, token) => LiveCheck.RequireWorkingAsync(workbench, rule, token)).RunAsync(plan, options, result =>
-            output.WriteLine($"  {result.Outcome.ToString().ToLowerInvariant(),-8} {result.Item.Source.Key(),-9} {Text.Printable(result.Item.DisplayName)}{(result.Detail is null ? "" : ": " + Text.Printable(result.Detail))}"), cancellationToken);
+        var results = new List<ApplyResult>();
+        try
+        {
+            await new Applier(workbench.Sentinel, workbench.Defender, (rule, token) => LiveCheck.RequireWorkingAsync(workbench, rule, token)).RunAsync(plan, options, result =>
+            {
+                results.Add(result);
+                output.WriteLine($"  {result.Outcome.ToString().ToLowerInvariant(),-8} {result.Item.Source.Key(),-9} {Text.Printable(result.Item.DisplayName)}{(result.Detail is null ? "" : ": " + Text.Printable(result.Detail))}");
+            }, cancellationToken);
+        }
+        catch (OperationCanceledException ex) when (!options.DryRun)
+        {
+            // With Ctrl+C, or because the job of a pipeline was cancelled. A request that was sent cannot be taken back.
+            var all = plan.Changes.ToList();
+            var made = results.Count(r => r.Outcome is ApplyOutcome.Created or ApplyOutcome.Updated or ApplyOutcome.Deleted);
+            throw new WorkbenchException($"Stopped after {made:N0} of {all.Count:N0} {(all.Count == 1 ? "change" : "changes")}." +
+                (results.Count < all.Count ? $" The change to '{all[results.Count].DisplayName}' was on its way, and may have been made too." : ""), ex,
+                "Run the same command again. It compares first, and only makes the changes that are left.");
+        }
+
         output.WriteLine(string.Join(", ", Enum.GetValues<ApplyOutcome>().Select(o => $"{results.Count(r => r.Outcome == o)} {o.ToString().ToLowerInvariant()}")) + ".");
         return results.Any(r => r.Outcome == ApplyOutcome.Failed) ? 1 : 0;
     }

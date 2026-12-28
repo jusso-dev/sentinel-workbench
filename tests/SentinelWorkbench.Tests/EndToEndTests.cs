@@ -917,6 +917,50 @@ public sealed class CliTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Stops the command while a request that changes something is on its way, as Ctrl+C does.</summary>
+    private sealed class StopDuringWrite(int write, CancellationTokenSource stop) : DelegatingHandler(new SocketsHttpHandler())
+    {
+        private int _writes;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (request.Method == HttpMethod.Put && ++_writes == write)
+            {
+                await stop.CancelAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            return response;
+        }
+    }
+
+    [Fact]
+    public async Task Apply_that_is_stopped_says_how_far_it_got()
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            _repo.WriteRule(Make.Scheduled($"rule-{i}", $"New {i}"));
+        }
+
+        using var stop = new CancellationTokenSource();
+        using var handler = new StopDuringWrite(3, stop);
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var host = Cli.Host(_repo.Root, handler, new() { [Endpoints.TestEndpointVariable] = _tenant.Url, ["AZURE_CLIENT_ID"] = "client", ["AZURE_CLIENT_SECRET"] = "secret" }, output, error);
+        Assert.Equal(1, await SentinelWorkbench.Cli.CommandLine.RunAsync(["gitops", "apply", "--source", "sentinel", "--yes"], host, stop.Token));
+
+        Assert.Contains("created  sentinel  New 1", output.ToString());
+        Assert.DoesNotContain("created  sentinel  New 2", output.ToString());
+        Assert.Matches(@"error: Stopped after 2 of \d+ changes\. The change to 'New 2' was on its way, and may have been made too\.", error.ToString());
+        Assert.Contains("fix:   Run the same command again.", error.ToString());
+
+        // It was made, so only the last one is left.
+        var again = await Run("gitops", "apply", "--source", "sentinel", "--yes");
+        Assert.DoesNotContain("created  sentinel  New 2", again.Out);
+        Assert.Contains("created  sentinel  New 3", again.Out);
+    }
+
     private Task<CliResult> RunWith(HttpMessageHandler handler, params string[] args) => Cli.RunAsync(_repo.Root, handler, new()
     {
         [Endpoints.TestEndpointVariable] = _tenant.Url,
