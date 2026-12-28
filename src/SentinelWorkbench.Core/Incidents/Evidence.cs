@@ -4,9 +4,13 @@ using SentinelWorkbench.Common;
 namespace SentinelWorkbench.Incidents;
 
 /// <param name="Roles">Part played in the attack, such as attacker or compromised. Empty when Defender does not say.</param>
+/// <param name="Remediation">What Defender did about it, such as blocked or pendingApproval. Null when there was nothing to do, or it does not say.</param>
 /// <param name="Alerts">How many of the incident's alerts include it.</param>
-public sealed record EvidenceItem(string Type, string Name, string? Detail, IReadOnlyList<string> Roles, string Verdict, int Alerts)
+public sealed record EvidenceItem(string Type, string Name, string? Detail, IReadOnlyList<string> Roles, string Verdict, string? Remediation, int Alerts)
 {
+    /// <summary>True when somebody may still have to act, because it was not dealt with, or not completely.</summary>
+    public bool IsOpen => Remediation is not null && Evidence.IsOpen(Remediation);
+
     public JsonObject ToJson() => new()
     {
         ["type"] = Type,
@@ -14,6 +18,8 @@ public sealed record EvidenceItem(string Type, string Name, string? Detail, IRea
         ["detail"] = Detail,
         ["roles"] = Roles.ToJsonArray(),
         ["verdict"] = Verdict,
+        ["remediation"] = Remediation,
+        ["open"] = IsOpen,
         ["alerts"] = Alerts,
     };
 }
@@ -27,11 +33,18 @@ public static class Evidence
     /// <summary>Worst first, so the item that matters most is at the top.</summary>
     private static readonly string[] Verdicts = ["malicious", "suspicious", "unknown", "noThreatsFound"];
 
+    /// <summary>What is still open first. A status that Microsoft adds later counts as open, so that nothing is taken for done.</summary>
+    private static readonly string[] OpenRemediations = ["active", "unremediated", "running", "pendingApproval", "declined", "partiallyRemediated"];
+    private static readonly string[] DoneRemediations = ["notFound", "remediated", "prevented", "blocked"];
+
+    internal static bool IsOpen(string remediation) => !DoneRemediations.Contains(remediation);
+
     /// <summary>Roles that say nothing about the attack.</summary>
     private static readonly string[] QuietRoles = ["unknown", "contextual", "unknownFutureValue"];
 
     private static readonly Dictionary<string, string> TypeNames = new()
     {
+        ["activeDirectoryDomain"] = "Active Directory domain",
         ["ip"] = "IP address",
         ["url"] = "URL",
         ["dns"] = "Domain",
@@ -59,13 +72,21 @@ public static class Evidence
             {
                 Roles = [.. g.SelectMany(f => f.Item.Roles).Distinct()],
                 Verdict = g.Select(f => f.Item.Verdict).MinBy(Rank)!,
+
+                // Blocked in one alert and active in another is not done.
+                Remediation = g.Select(f => f.Item.Remediation).OfType<string>().MinBy(RemediationRank),
                 Alerts = g.Select(f => f.Alert).Distinct().Count(),
             })
-            .OrderBy(i => Rank(i.Verdict)).ThenByDescending(i => i.Alerts).ThenBy(i => i.Type, StringComparer.Ordinal).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)];
+            .OrderBy(i => Rank(i.Verdict)).ThenBy(i => i.Remediation is null ? OpenRemediations.Length + 1 : RemediationRank(i.Remediation)).ThenByDescending(i => i.Alerts).ThenBy(i => i.Type, StringComparer.Ordinal).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
     // A verdict Microsoft adds later sorts with the unknown ones.
     private static int Rank(string verdict) => Array.IndexOf(Verdicts, verdict) is >= 0 and var index ? index : 2;
+
+    private static int RemediationRank(string remediation) =>
+        Array.IndexOf(OpenRemediations, remediation) is >= 0 and var open ? open
+        : Array.IndexOf(DoneRemediations, remediation) is >= 0 and var done ? OpenRemediations.Length + 2 + done
+        : OpenRemediations.Length;
 
     private static EvidenceItem Read(JsonObject item)
     {
@@ -78,6 +99,7 @@ public static class Evidence
             detail is { Length: > 0 } ? detail : null,
             [.. item.Strings("roles").Except(QuietRoles)],
             item.Str("verdict") ?? "unknown",
+            item.Str("remediationStatus") is { } status and not ("none" or "unknown" or "unknownFutureValue" or "") ? status : null,
             1);
     }
 
@@ -106,8 +128,17 @@ public static class Evidence
         "azureResource" or "amazonResource" or "googleCloudResource" =>
             (item.Str("resourceName") ?? item.Str("resourceId") ?? item.Str("amazonResourceId"), item.Str("resourceType")),
         "aiAgent" => (item.Str("agentName"), null),
+        "networkConnection" => (Join(" to ", Address(item, "source"), Address(item, "destination")), item.Str("protocol")),
+        "submissionMail" => (item.Str("subject"), Mail(item.Str("sender"), item.Str("recipient"))),
+        "activeDirectoryDomain" => (item.Str("activeDirectoryDomainName"), null),
+        "mailboxConfiguration" => (item.Str("mailboxPrimaryAddress") ?? item.Str("upn"), item.Str("configurationType") is { } kind ? Words(kind) : null),
+        "hostLogonSession" => (Account(item.Obj("account", "userAccount")), item.Str("host", "deviceDnsName") ?? item.Str("host", "hostName")),
+        "cloudLogonSession" => (Account(item.Obj("account", "userAccount")), Join(", ", item.Str("browser"), item.Str("operatingSystem"), item.Str("deviceName"))),
         _ => (item.Str("displayName") ?? item.Str("name") ?? item.Str("resourceName") ?? item.Str("login"), null),
     };
+
+    private static string? Address(JsonObject connection, string side) =>
+        connection.Str($"{side}Address", "ipAddress") is { } address ? $"{address}{(connection.Int($"{side}Port") is { } port ? $" port {port}" : "")}" : null;
 
     private static string? Account(JsonObject? account) =>
         account.Str("userPrincipalName") ?? (account.Str("accountName") is { } name ? Join("\\", account.Str("domainName"), name) : account.Str("displayName"));

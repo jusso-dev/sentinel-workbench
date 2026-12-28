@@ -35,7 +35,7 @@
             "@odata.type": "#microsoft.graph.security.ipEvidence",
             "createdDateTime": "2026-12-26T01:15:00Z",
             "verdict": "suspicious",
-            "remediationStatus": "none",
+            "remediationStatus": "active",
             "roles": [
               "attacker",
               "source"
@@ -88,7 +88,7 @@
             "@odata.type": "#microsoft.graph.security.ipEvidence",
             "createdDateTime": "2026-12-26T01:15:00Z",
             "verdict": "malicious",
-            "remediationStatus": "none",
+            "remediationStatus": "active",
             "roles": [
               "attacker"
             ],
@@ -169,7 +169,7 @@
             "@odata.type": "#microsoft.graph.security.deviceEvidence",
             "createdDateTime": "2026-12-26T01:15:00Z",
             "verdict": "suspicious",
-            "remediationStatus": "none",
+            "remediationStatus": "active",
             "roles": [],
             "deviceDnsName": "ws-042.example.com",
             "osPlatform": "Windows11",
@@ -179,7 +179,7 @@
             "@odata.type": "#microsoft.graph.security.processEvidence",
             "createdDateTime": "2026-12-26T01:15:00Z",
             "verdict": "malicious",
-            "remediationStatus": "none",
+            "remediationStatus": "pendingApproval",
             "roles": [
               "created"
             ],
@@ -194,7 +194,7 @@
             "@odata.type": "#microsoft.graph.security.fileEvidence",
             "createdDateTime": "2026-12-26T01:15:00Z",
             "verdict": "malicious",
-            "remediationStatus": "none",
+            "remediationStatus": "blocked",
             "roles": [],
             "fileDetails": {
               "fileName": "invoice.docm",

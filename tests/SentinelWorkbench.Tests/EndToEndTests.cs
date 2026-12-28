@@ -318,7 +318,7 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Matches(@"resolvingComment: +Alex was moving the project files", closed);
         Assert.DoesNotContain("tags:", closed);
         Assert.DoesNotContain("priorityScore", (await Run("incidents", "show", "4817")).Out);
-        Assert.Matches(@"IP address +203\.0\.113\.24 +attacker, source +malicious +NL", evidence);
+        Assert.Matches(@"IP address +203\.0\.113\.24 +attacker, source +malicious +active +NL", evidence);
 
         Assert.Equal(0, (await Run("incidents", "assign", "4821", "--to", "sam@example.com")).ExitCode);
         Assert.Equal(0, (await Run("incidents", "comment", "4821", "Reset the password")).ExitCode);

@@ -136,9 +136,9 @@ internal static class IncidentCommands
             {
                 const int Most = 50;
                 output.WriteLine($"\nEvidence ({evidence.Count})");
-                context.WriteTable(["Type", "Name", "Role", "Verdict", "Detail"], evidence.Take(Most).Select(e => new[]
+                context.WriteTable(["Type", "Name", "Role", "Verdict", "Remediation", "Detail"], evidence.Take(Most).Select(e => new[]
                 {
-                    e.Type, e.Name, string.Join(", ", e.Roles), e.Verdict == "unknown" ? "" : e.Verdict, e.Detail,
+                    e.Type, e.Name, string.Join(", ", e.Roles), e.Verdict == "unknown" ? "" : e.Verdict, e.Remediation, e.Detail,
                 }));
                 if (evidence.Count > Most)
                 {

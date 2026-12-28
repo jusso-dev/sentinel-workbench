@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.18.0
+
+- The evidence of an incident says what Defender did about each item, such as blocked, remediated or pending approval. Before, a file was only shown as malicious, whether it had been blocked or was still waiting for someone. Among items with the same verdict, the ones that are not dealt with come first. When alerts disagree, the item counts as open.
+- Network connections, sign-in sessions, reported emails, mailbox settings and Active Directory domains have a name in the evidence. They were listed as "Name not given".
+- `incidents show` has the same.
+
 ## 0.17.0
 
 - An alert on the incident page opens to show what it says: its description, the custom details that the rule attached to it, when the activity started and ended, and the recommended actions. Before, there was only a title, so the custom details you set in a rule could not be seen here. When an incident has one alert, it is open from the start.

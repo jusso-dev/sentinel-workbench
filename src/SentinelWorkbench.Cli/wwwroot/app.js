@@ -678,7 +678,7 @@ async function incidentView(id) {
           incident.evidence?.length > 0 && [h("h2", {}, "Evidence"), capped(incident.evidence, 20, part => h("div", { class: "table" }, h("table", {},
             h("thead", {}, h("tr", {}, ["Type", "Name", "Verdict", "Role", "Details"].map((t, i) => h("th", { class: i > 2 && "more" }, t)))),
             h("tbody", {}, part.map(e => h("tr", {}, h("td", { class: "tight" }, e.type), h("td", { class: "value" }, e.name),
-              h("td", { class: "tight" }, e.verdict !== "unknown" && state(e.verdict)), h("td", { class: "more" }, e.roles.map(words).join(", ")),
+              h("td", { class: "tight" }, e.verdict !== "unknown" && state(e.verdict), e.remediation && h("small", { class: e.open ? "open" : "" }, e.remediation === "active" ? "Not remediated yet" : words(e.remediation))), h("td", { class: "more" }, e.roles.map(words).join(", ")),
               h("td", { class: "value more" }, e.detail && h("span", { class: "clip", title: e.detail }, e.detail))))))))],
           h("h2", {}, "Comments"),
           (incident.comments || []).map(c => h("div", { class: "comment" }, h("small", {}, c.createdByDisplayName || "Unknown", ", ", when(c.createdDateTime)), h("p", {}, c.comment))),

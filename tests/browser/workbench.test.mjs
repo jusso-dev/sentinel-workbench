@@ -284,6 +284,11 @@ test("an alert says what happened and what to do", async t => {
   // With one alert there is nothing to choose, so it is open.
   await page.go("#/incidents/4820");
   assert.match(await detail(), /winword\.exe started PowerShell/);
+
+  // Malicious and blocked is another matter than malicious and waiting for someone.
+  const evidence = await page.run(() => [...document.querySelectorAll("table")].at(-1).innerText);
+  assert.match(evidence, /Malicious\s+Pending approval[\s\S]+Malicious\s+Blocked[\s\S]+Suspicious\s+Not remediated yet/);
+  assert.equal(await page.run(() => document.querySelectorAll("small.open").length), 2);
   assert.deepEqual(page.faults, []);
 });
 

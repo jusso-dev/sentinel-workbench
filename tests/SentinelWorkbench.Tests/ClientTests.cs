@@ -700,11 +700,39 @@ public sealed class EvidenceTests
     [InlineData("""{"@odata.type":"#microsoft.graph.security.mailClusterEvidence","query":"subject:x","emailCount":12}""", "Email cluster", "subject:x", "12 emails")]
     [InlineData("""{"@odata.type":"#microsoft.graph.security.kubernetesPodEvidence","name":"pod-1"}""", "Kubernetes pod", "pod-1", null)]
     [InlineData("""{"@odata.type":"#microsoft.graph.security.brandNewEvidence"}""", "Brand new", "Name not given", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.networkConnectionEvidence","sourceAddress":{"ipAddress":"10.0.0.4"},"sourcePort":50123,"destinationAddress":{"ipAddress":"203.0.113.9"},"destinationPort":443,"protocol":"tcp"}""", "Network connection", "10.0.0.4 port 50123 to 203.0.113.9 port 443", "tcp")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.submissionMailEvidence","subject":"Invoice","sender":"a@evil.example","recipient":"sam@example.com"}""", "Reported email", "Invoice", "From a@evil.example to sam@example.com")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.activeDirectoryDomainEvidence","activeDirectoryDomainName":"corp.example"}""", "Active Directory domain", "corp.example", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.mailboxConfigurationEvidence","mailboxPrimaryAddress":"sam@example.com","configurationType":"mailForwardingRule"}""", "Mailbox configuration", "sam@example.com", "Mail forwarding rule")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.hostLogonSessionEvidence","account":{"userAccount":{"accountName":"sam","domainName":"CORP"}},"host":{"hostName":"ws-1"}}""", "Host logon session", "CORP\\sam", "ws-1")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.cloudLogonSessionEvidence","account":{"userAccount":{"userPrincipalName":"sam@example.com"}},"browser":"Edge","operatingSystem":"Windows 11"}""", "Cloud logon session", "sam@example.com", "Edge, Windows 11")]
     [InlineData("{}", "Other", "Name not given", null)]
     public void Each_type_is_named_by_what_an_analyst_would_recognise(string json, string type, string name, string? detail)
     {
         var item = Assert.Single(Evidence.From(Incident(json)));
         Assert.Equal((type, name, detail), (item.Type, item.Name, item.Detail));
+    }
+
+    [Theory]
+    [InlineData("blocked", "active", "active", true)]
+    [InlineData("remediated", "blocked", "remediated", false)]
+    [InlineData("blocked", "none", "blocked", false)]
+    [InlineData("none", "unknownFutureValue", null, false)]
+    [InlineData("prevented", "somethingNew", "somethingNew", true)]
+    [InlineData("somethingNew", "pendingApproval", "pendingApproval", true)]
+    public void What_is_still_open_in_one_alert_is_open(string first, string second, string? expected, bool open)
+    {
+        static string File(string status) => $$"""{"@odata.type":"#microsoft.graph.security.fileEvidence","fileDetails":{"fileName":"a.exe","sha256":"0f"},"verdict":"malicious","remediationStatus":"{{status}}"}""";
+        var item = Assert.Single(Evidence.From(Incident(File(first), File(second))));
+        Assert.Equal((expected, open), (item.Remediation, item.IsOpen));
+    }
+
+    [Fact]
+    public void Threat_that_is_not_dealt_with_comes_first()
+    {
+        var evidence = Evidence.From(Incident(string.Join(',', new[] { "blocked", "none", "active", "remediated", "pendingApproval" }
+            .Select(s => $$"""{"@odata.type":"#microsoft.graph.security.urlEvidence","url":"{{s}}","verdict":"malicious","remediationStatus":"{{s}}"}"""))));
+        Assert.Equal(["active", "pendingApproval", "none", "remediated", "blocked"], evidence.Select(e => e.Name));
     }
 
     [Fact]
