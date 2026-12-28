@@ -14,6 +14,11 @@ public interface ITokenSource
     string Describe(ApiResource resource);
 
     Task<AccessToken> GetTokenAsync(ApiResource resource, CancellationToken cancellationToken);
+
+    /// <summary>Told when an API refused a token, so that a kept one can be replaced.</summary>
+    void Refused(ApiResource resource)
+    {
+    }
 }
 
 /// <summary>Raised when no usable token could be obtained, as opposed to an API rejecting a token.</summary>

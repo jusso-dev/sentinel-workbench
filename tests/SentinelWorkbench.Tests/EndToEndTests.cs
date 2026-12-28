@@ -1771,6 +1771,20 @@ public sealed class WebServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Access_is_checked_again_with_what_was_granted_since()
+    {
+        var roles = _tenant.GraphRoles.ToList();
+        _tenant.GraphRoles.Clear();
+        async Task<bool> Fails() => (await Send(HttpMethod.Get, "/api/doctor")).Body.Arr("checks")!.Any(c => c.Str("status") == "fail");
+        Assert.True(await Fails());
+
+        _tenant.GraphRoles.AddRange(roles);
+        var before = _tenant.Calls.Count(c => c.EndsWith("/oauth2/v2.0/token", StringComparison.Ordinal));
+        Assert.False(await Fails());
+        Assert.Equal(before + 3, _tenant.Calls.Count(c => c.EndsWith("/oauth2/v2.0/token", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task Incidents_are_triaged()
     {
         Assert.Equal(2, (await Send(HttpMethod.Get, "/api/incidents?status=active")).Body.Arr("incidents")!.Count);

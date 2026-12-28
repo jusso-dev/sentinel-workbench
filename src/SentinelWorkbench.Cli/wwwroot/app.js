@@ -1115,6 +1115,8 @@ async function accessView() {
     if (body.firstChild) body.setAttribute("aria-busy", "true"); else render(body, ghost("access checks", 12));
     try {
       const { checks } = await api("/doctor");
+      // It can be somebody else by now, after a sign-in in a terminal.
+      me = undefined;
       // A check that passed needs no explanation, apart from who is signed in.
       const quiet = c => c.status === "pass" && c.name !== "Sign-in";
       render(body, [...new Set(checks.map(c => c.area))].map(area => h("section", {}, h("h2", {}, area),

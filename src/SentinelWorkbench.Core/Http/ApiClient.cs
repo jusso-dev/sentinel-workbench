@@ -71,6 +71,11 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
                 var text = await response.Content.ReadAsStringAsync(cancellationToken);
                 if (!response.IsSuccessStatusCode)
                 {
+                    if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    {
+                        tokens.Refused(operation.Resource);
+                    }
+
                     throw Failure(operation, method, response, text, token);
                 }
 

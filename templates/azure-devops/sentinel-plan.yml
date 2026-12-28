@@ -21,7 +21,7 @@ pool:
 variables:
   - group: sentinel-workbench
   - name: SENTINEL_WORKBENCH_VERSION
-    value: v0.29.10
+    value: v0.29.11
 
 steps:
   - checkout: self

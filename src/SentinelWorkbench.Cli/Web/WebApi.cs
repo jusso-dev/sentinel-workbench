@@ -77,7 +77,12 @@ internal static class WebApi
             }, cancellationToken), cancellationToken);
             return Json(new JsonObject { ["user"] = TokenClaims.TryParse(token.Value)?.User });
         });
-        api.MapGet("/doctor", async (CancellationToken cancellationToken) => Json(AuthCommands.ToJson(await workbench.Doctor.RunAsync(cancellationToken))));
+        api.MapGet("/doctor", async (CancellationToken cancellationToken) =>
+        {
+            // Whoever checks again has usually just changed something, and a token from before that would hide it.
+            workbench.Tokens.Reset();
+            return Json(AuthCommands.ToJson(await workbench.Doctor.RunAsync(cancellationToken)));
+        });
 
         api.MapGet("/rules", (CancellationToken cancellationToken) => ListRulesAsync(workbench, cancellationToken));
         api.MapGet("/rules/runs", async (CancellationToken cancellationToken) =>

@@ -9,7 +9,10 @@ public sealed class TokenBroker(Func<ApiResource, ITokenSource> choose, TimeProv
 {
     public static readonly string[] Modes = ["auto", "azure-cli", "browser", "device-code", "client-secret", "oidc"];
 
-    private readonly Dictionary<ApiResource, AccessToken> _cache = [];
+    /// <summary>A refused token that is newer than this is kept, or a role that is missing would mean a new token for every call.</summary>
+    private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(1);
+
+    private readonly Dictionary<ApiResource, (AccessToken Token, DateTimeOffset Since)> _cache = [];
     private readonly Dictionary<ApiResource, SemaphoreSlim> _gates = Enum.GetValues<ApiResource>().ToDictionary(r => r, _ => new SemaphoreSlim(1, 1));
 
     private readonly Dictionary<ApiResource, string> _used = [];
@@ -32,6 +35,21 @@ public sealed class TokenBroker(Func<ApiResource, ITokenSource> choose, TimeProv
         }
     }
 
+    /// <summary>
+    /// What a token allows is set when it is issued. After somebody grants a permission, activates a role or signs in again in a
+    /// terminal, only a new one has it, and the old one can be good for more than an hour.
+    /// </summary>
+    public void Refused(ApiResource resource)
+    {
+        lock (_cache)
+        {
+            if (_cache.TryGetValue(resource, out var cached) && time.GetUtcNow() - cached.Since >= Fresh)
+            {
+                _cache.Remove(resource);
+            }
+        }
+    }
+
     public async Task<AccessToken> GetTokenAsync(ApiResource resource, CancellationToken cancellationToken)
     {
         var gate = _gates[resource];
@@ -40,9 +58,9 @@ public sealed class TokenBroker(Func<ApiResource, ITokenSource> choose, TimeProv
         {
             lock (_cache)
             {
-                if (_cache.TryGetValue(resource, out var cached) && cached.ExpiresOn - time.GetUtcNow() > TimeSpan.FromMinutes(2))
+                if (_cache.TryGetValue(resource, out var cached) && cached.Token.ExpiresOn - time.GetUtcNow() > TimeSpan.FromMinutes(2))
                 {
-                    return cached;
+                    return cached.Token;
                 }
             }
 
@@ -51,7 +69,7 @@ public sealed class TokenBroker(Func<ApiResource, ITokenSource> choose, TimeProv
             lock (_cache)
             {
                 _used[resource] = source.Describe(resource);
-                _cache[resource] = token;
+                _cache[resource] = (token, time.GetUtcNow());
             }
 
             return token;

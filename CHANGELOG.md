@@ -2,8 +2,9 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.10
+## 0.29.11
 
+- A running web workbench notices a permission that was granted, a role that was activated or a new sign-in in a terminal. It kept using the token from before for up to an hour or more, so **Check again** on the Access page still showed the old result. Now that always asks for new ones, and a token that an API refuses is replaced for the next try.
 - In the web workbench, a comment, a change to an incident or a saved query is no longer shown as failed when only reading the page again afterwards did not work, such as when Microsoft limits requests. The comment stayed in its box, so adding it again made a second one. The page now says that it was saved, and shows it.
 - The same for turning a rule on or off in the web workbench. The page shows the new state and says that it could not be refreshed, instead of only showing an error.
 - `auth setup` no longer ends with an error when it made the app registration and only the next step got no answer. It says which app it made and saves its ID, as it does when that step is refused.

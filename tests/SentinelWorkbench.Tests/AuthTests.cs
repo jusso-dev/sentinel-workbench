@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using SentinelWorkbench.Auth;
+using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Tests;
 
@@ -35,6 +36,41 @@ public sealed class AuthTests : IDisposable
         Assert.Equal(1900000000, token.ExpiresOn.ToUnixTimeSeconds());
         Assert.Contains("https://api.loganalytics.io", seen!);
         Assert.Equal(["--tenant", "tenant-1"], seen!.TakeLast(2));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, 0, 1)]
+    [InlineData(HttpStatusCode.Forbidden, 2, 2)]
+    [InlineData(HttpStatusCode.Unauthorized, 2, 2)]
+    [InlineData(HttpStatusCode.NotFound, 2, 1)]
+    public async Task Token_that_was_refused_is_replaced_unless_it_is_new(HttpStatusCode status, int minutes, int issued)
+    {
+        var clock = new Clock();
+        var made = 0;
+        var broker = new TokenBroker(_ => new Issuer(() => new AccessToken($"token-{++made}", clock.Now.AddHours(1))), clock);
+        var http = new FakeHttp(r => r.Url.AbsolutePath == "/bad" ? Make.Error(status) : Make.Json("{}"));
+        var api = new ApiClient(new HttpClient(http), broker, Endpoints.Public);
+
+        await api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, "/good", null, default);
+        clock.Now += TimeSpan.FromMinutes(minutes);
+        await Assert.ThrowsAsync<ApiException>(() => api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, "/bad", null, default));
+        await api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, "/good", null, default);
+
+        Assert.Equal($"Bearer token-{issued}", http.Requests[^1].Authorization);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 29, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Issuer(Func<AccessToken> issue) : ITokenSource
+    {
+        public string Describe(ApiResource resource) => "test";
+
+        public Task<AccessToken> GetTokenAsync(ApiResource resource, CancellationToken cancellationToken) => Task.FromResult(issue());
     }
 
     [Fact]
