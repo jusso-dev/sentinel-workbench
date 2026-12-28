@@ -7,6 +7,7 @@ Each release on GitHub uses the matching section below as its notes.
 - `gitops plan`, `gitops apply` and the Drift page no longer report a change that you committed, and did not apply yet, as made in the tenant. Without `--base-ref` they compare with the last commit, which has your change already, so it was `drifted`, "Apply undoes a change made in the tenant". Now it is `modified`, with the day of the commit. When somebody put an old version back in the portal, that still counts as a change in the tenant.
 - The same for a rule whose file you removed in a commit. It was `unmanaged`, with the advice to run `gitops pull`, which would bring the file back. Now it is `deleted`, and the plan says that it stays in the tenant unless you use `--prune`.
 - When a rule was pulled and edited before its first commit, the plan says that it cannot tell whether it was changed here or in the tenant. It said that apply undoes a change made in the tenant, which was mostly not so. Commit right after `gitops pull`, and it can tell.
+- An answer to a query that has no result in it, such as an empty one, is now an error. It was taken for 0 rows, so a hunting query seemed to find nothing, and `kql test` could say that a rule would not raise an alert.
 
 ## 0.29.11
 

@@ -1089,6 +1089,24 @@ public sealed class KqlClientTests
         }
     }
 
+    [Theory]
+    [InlineData(KqlEngine.Hunting, "{}")]
+    [InlineData(KqlEngine.Hunting, "")]
+    [InlineData(KqlEngine.Hunting, """{"schema":[{"name":"A","type":"String"}]}""")]
+    [InlineData(KqlEngine.Hunting, """{"results":[{"A":"x"}]}""")]
+    [InlineData(KqlEngine.LogAnalytics, "{}")]
+    [InlineData(KqlEngine.LogAnalytics, """{"tables":[{"name":"PrimaryResult","columns":[{"name":"A","type":"string"}]}]}""")]
+    public async Task Answer_without_a_result_is_not_taken_for_no_rows(KqlEngine engine, string answer)
+    {
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() => Client(new FakeHttp(_ => Make.Json(answer))).RunAsync(engine, "DeviceEvents", TimeSpan.FromDays(1), default));
+        Assert.Contains("has no result in it", error.Message);
+        Assert.NotNull(error.Fix);
+    }
+
+    [Fact]
+    public async Task Answer_with_an_empty_result_has_no_rows() =>
+        Assert.Empty((await Client(new FakeHttp(_ => Make.Json("""{"results":[]}"""))).RunAsync(KqlEngine.Hunting, "DeviceEvents", TimeSpan.FromDays(1), default)).Rows);
+
     [Fact]
     public async Task Hunting_result_that_was_cut_off_says_so()
     {

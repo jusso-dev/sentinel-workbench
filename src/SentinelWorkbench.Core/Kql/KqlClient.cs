@@ -144,13 +144,13 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         var id = await workspaceId(cancellationToken);
         var response = await SendAsync(Operations.QueryLogs, $"/v1/workspaces/{Uri.EscapeDataString(id)}/query", body, "10 minutes, the most that Log Analytics allows", cancellationToken);
-        if (response.Arr("tables") is not { Count: > 0 } tables)
+        if (response.Arr("tables") is not { Count: > 0 } tables || tables[0].Arr("rows") is not { } found)
         {
-            throw new WorkbenchException("Log Analytics returned no result table.");
+            throw NoResult("Log Analytics");
         }
 
         var columns = Columns(tables[0].Arr("columns"));
-        var rows = (tables[0].Arr("rows") ?? []).OfType<JsonArray>()
+        var rows = found.OfType<JsonArray>()
             .Select(r => r.Select(v => v?.DeepClone()).ToArray()).ToList();
 
         // A query that hits a limit returns 200 with partial rows and an error object.
@@ -168,8 +168,13 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         var response = await SendAsync(Operations.Hunt, "/v1.0/security/runHuntingQuery", body, "3 minutes, the most that Defender allows", cancellationToken);
         var columns = Columns(response.Arr("schema"));
+        if (response.Arr("results") is not { } found || (found.Count > 0 && response.Arr("schema") is null))
+        {
+            throw NoResult("Defender");
+        }
+
         var rows = new List<JsonNode?[]>();
-        foreach (var item in response.Arr("results") ?? [])
+        foreach (var item in found)
         {
             if (item is JsonObject row)
             {
@@ -186,6 +191,10 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         return new KqlResult(columns, rows, null);
     }
+
+    /// <summary>Taken for one without rows, a damaged answer would say that nothing happened, or that a rule raises no alert.</summary>
+    private static WorkbenchException NoResult(string service) =>
+        new($"The answer from {service} has no result in it, so it is not known what the query finds.", fix: "Run it again. If it keeps happening, check whether a proxy changes the answers.");
 
     private async Task<JsonObject> SendAsync(ApiOperation operation, string path, JsonObject body, string limit, CancellationToken cancellationToken)
     {
