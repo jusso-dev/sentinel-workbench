@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.1
+
+- Rules with an emoji in their name or text are saved with the emoji itself. `gitops pull` wrote it as two codes, such as `\uD83D\uDD25`, which nobody can read in a pull request and which YAML does not allow, so linters and other tools refused the file. Files that already have such codes still work here. To rewrite one, delete it and its `.kql` file and run `gitops pull` again.
+
 ## 0.20.0
 
 - `rules health --runs 7d` also checks how the runs of the last days went, and finds rules that are on but detect nothing because every run fails. Sentinel only turns a rule off after many errors of a lasting kind, such as a missing table, and never for a query that times out, so such a rule looked healthy. It also finds rules that missed time windows, because all six tries for them failed, rules that have no record of any run, and entities that are missing from alerts. With `--fail-on critical`, a scheduled check hears about these too.

@@ -280,7 +280,28 @@ public static partial class YamlWriter
     private static string Inline(string text) =>
         (PlainText().IsMatch(text) || Guid.TryParseExact(text, "D", out _)) && !Reserved().IsMatch(text) && !LooksNumeric(text)
             ? text
-            : JsonValue.Create(text).ToText().Replace("\u0085", "\\u0085").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029").Replace("\uFEFF", "\\uFEFF");
+            : JsonEscape().Replace(JsonValue.Create(text).ToText(), WholeCharacter).Replace("\u0085", "\\u0085").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029").Replace("\uFEFF", "\\uFEFF");
+
+    /// <summary>
+    /// JSON writes a character such as an emoji as two escapes, which YAML does not allow. It is written as itself, or with
+    /// YAML's own escape when nobody could see it.
+    /// </summary>
+    private static string WholeCharacter(Match escape)
+    {
+        if (!escape.Groups["high"].Success)
+        {
+            return escape.Value;
+        }
+
+        var character = string.Concat(Unit("high"), Unit("low"));
+        return Output.Text.IsUnseen(character, 0) ? $"\\U{char.ConvertToUtf32(character, 0):X8}" : character;
+
+        char Unit(string name) => (char)int.Parse(escape.Groups[name].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>One escape, or the two that stand for one character. A backslash that is part of the text comes as two, and is passed over.</summary>
+    [GeneratedRegex(@"\\(?:u(?<high>[Dd][89ABab][0-9A-Fa-f]{2})\\u(?<low>[Dd][C-Fc-f][0-9A-Fa-f]{2})|.)")]
+    private static partial Regex JsonEscape();
 
     internal static bool LooksNumeric(string text) => NumberText().IsMatch(text);
 

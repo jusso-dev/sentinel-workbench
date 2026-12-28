@@ -35,12 +35,22 @@ public sealed class YamlTests
     [InlineData("name\n")]
     [InlineData("---")]
     [InlineData("---\n...\n")]
+    [InlineData("\U0001F525 High: spray")]
+    [InlineData("\\uD83D\\uDD25 \\\U0001F525\\\\\U0001F468\u200D\U0001F4BB: \U000E0041")]
     public void Any_text_survives_a_round_trip(string text)
     {
         var root = new JsonObject { ["value"] = text, ["list"] = new JsonArray(text, new JsonObject { ["nested"] = text, ["other"] = 1 }), [text + "k"] = 1 };
         var yaml = YamlWriter.Write(root);
         Assert.True(JsonNode.DeepEquals(root, YamlDocument.Parse(yaml, "test").Root), yaml);
     }
+
+    /// <summary>YAML has no way to write one character as two escapes, and other tools refuse a file that does.</summary>
+    [Theory]
+    [InlineData("\U0001F525 High: spray", "\"\U0001F525 High: spray\"")]
+    [InlineData("a: \U000E0041", "\"a: \\U000E0041\"")] // Cannot be seen, so it stays an escape.
+    [InlineData("a: \\uD83D\\uDD25", "\"a: \\\\uD83D\\\\uDD25\"")] // Text that looks like one.
+    public void Rare_characters_are_written_whole(string text, string written) =>
+        Assert.Equal($"value: {written}\n", YamlWriter.Write(new JsonObject { ["value"] = text }));
 
     [Fact]
     public void Structures_and_scalars_survive_a_round_trip()
