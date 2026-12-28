@@ -521,6 +521,12 @@ public sealed class CliTests : IAsyncLifetime
 
         Assert.Contains("owner sam@example.com, classification falsePositive, determination unknown", (await Run("incidents", "close", "4821", "--as", "falsePositive", "--yes")).Out);
         Assert.Contains("owner none", (await Run("incidents", "assign", "4821", "--clear")).Out);
+        // Nothing is asked of Microsoft for a pair that contradicts itself.
+        _tenant.Calls.Clear();
+        var contradiction = await Run("incidents", "classify", "4821", "--as", "FalsePositive", "--determination", "phishing");
+        Assert.Equal((1, "error: 'phishing' does not go with 'falsePositive'.\nfix:   Use one of: notMalicious, notEnoughDataToValidate, other.\n"), (contradiction.ExitCode, contradiction.Error.ReplaceLineEndings("\n")));
+        Assert.Contains("30,001 characters", (await Run("incidents", "comment", "4821", new string('x', 30_001))).Error);
+        Assert.Empty(_tenant.Calls);
         Assert.Contains("'nope' is not a valid classification", (await Run("incidents", "close", "4821", "--as", "nope")).Error);
         Assert.Contains("Reset the password", (await Run("incidents", "show", "4821")).Out);
     }

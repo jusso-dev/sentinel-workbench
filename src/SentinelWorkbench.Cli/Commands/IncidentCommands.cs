@@ -185,7 +185,7 @@ internal static class IncidentCommands
     {
         var id = Id();
         var classification = Choice("--as", "Classification.", IncidentClient.Classifications, required: true);
-        var determination = Choice("--determination", "What it turned out to be.", IncidentClient.Determinations);
+        var determination = Determination();
         var yes = Replace();
         var command = new Command("classify", "Set the classification and determination.") { id, classification, determination, yes };
         context.Handle(command, (parse, cancellationToken) =>
@@ -211,7 +211,7 @@ internal static class IncidentCommands
     {
         var id = Id();
         var classification = Choice("--as", "Classification.", IncidentClient.Classifications, required: true);
-        var determination = Choice("--determination", "What it turned out to be.", IncidentClient.Determinations);
+        var determination = Determination();
         var comment = new Option<string?>("--comment") { Description = "Why it was closed." };
         var yes = Replace();
         var command = new Command("close", "Resolve an incident with a classification.") { id, classification, determination, comment, yes };
@@ -219,6 +219,11 @@ internal static class IncidentCommands
             Status: "resolved", Classification: parse.GetValue(classification), Determination: parse.GetValue(determination), ResolvingComment: parse.GetValue(comment)), cancellationToken));
         return command;
     }
+
+    private static Option<string?> Determination() => new("--determination")
+    {
+        Description = "What it turned out to be. " + string.Join(" ", IncidentClient.DeterminationsOf.Select(d => $"For {d.Key}: {string.Join(", ", d.Value)}.")),
+    };
 
     private static Option<bool> Replace() => new("--yes", "-y") { Description = "Do not ask before replacing the owner or classification that someone else has set." };
 

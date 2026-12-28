@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.22.3
+
+- `incidents classify` and `incidents close` refuse a determination that contradicts the classification, such as `falsePositive` with `phishing`, and say which ones fit. Such pairs were saved, and then counted in the statistics of your incidents. The help lists the determinations for each classification. The web page always offered only those that fit.
+- A comment that is longer than Defender allows is refused before it is sent.
+
 ## 0.22.2
 
 - The table in a pull request comment, and the Drift page, say that a rule which is removed from Git stays on in the tenant and keeps raising alerts. Apply only deletes rules with `--prune`, and the pipelines do not use that by themselves. Before, this was only in a note that is folded away.

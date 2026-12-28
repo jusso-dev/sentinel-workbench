@@ -174,6 +174,22 @@ public sealed class SentinelClientTests
     }
 }
 
+public sealed class DeterminationTests
+{
+    [Fact]
+    public void Page_and_commands_offer_the_same_determinations()
+    {
+        var script = System.Text.Encoding.UTF8.GetString(SentinelWorkbench.Cli.EmbeddedFiles.Asset("app.js")!);
+        var block = System.Text.RegularExpressions.Regex.Match(script, @"const determinations = \{(.*?)\n\};", System.Text.RegularExpressions.RegexOptions.Singleline).Groups[1].Value;
+        var page = System.Text.RegularExpressions.Regex.Matches(block, @"(\w+): \[(.*?)\]").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value.Split(',').Select(v => v.Trim(' ', '"')).ToHashSet());
+        Assert.Equal(Incidents.IncidentClient.Classifications.Order(), page.Keys.Order());
+
+        // The page still offers "apt", and leaves out "securityPersonnel".
+        Assert.All(page, p => Assert.Subset(Incidents.IncidentClient.DeterminationsOf[p.Key].ToHashSet(), p.Value));
+        Assert.Equal(Incidents.IncidentClient.Determinations.Order(), Incidents.IncidentClient.DeterminationsOf.Values.SelectMany(v => v).Distinct().Order());
+    }
+}
+
 public sealed class RuleTemplateTests
 {
     [Theory]

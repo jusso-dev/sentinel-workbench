@@ -57,6 +57,21 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         "phishing", "maliciousUserActivity", "notMalicious", "notEnoughDataToValidate", "confirmedActivity", "lineOfBusinessApplication",
     ];
 
+    /// <summary>
+    /// What an incident of each classification can have turned out to be, from
+    /// https://learn.microsoft.com/defender-xdr/api-update-incidents. The page of an incident in app.js offers the same. The last
+    /// ones of the first two are older values, which Microsoft no longer offers.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string[]> DeterminationsOf = new Dictionary<string, string[]>
+    {
+        ["truePositive"] = ["multiStagedAttack", "maliciousUserActivity", "compromisedAccount", "phishing", "malware", "unwantedSoftware", "other", "apt"],
+        ["informationalExpectedActivity"] = ["securityTesting", "confirmedActivity", "lineOfBusinessApplication", "other", "securityPersonnel"],
+        ["falsePositive"] = ["notMalicious", "notEnoughDataToValidate", "other"],
+    };
+
+    /// <summary>From https://learn.microsoft.com/defender-xdr/manage-incidents.</summary>
+    private const int MaxCommentLength = 30_000;
+
     public Task<IncidentList> ListAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
         IncidentFilter.Open.Equals(filter.Status, StringComparison.OrdinalIgnoreCase) ? ListOpenAsync(filter, cancellationToken)
         : ReadAsync(Operations.ReadIncidents, IncidentsPath, filter, StatusFilters, 50, cancellationToken);
@@ -119,7 +134,14 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     }
 
     /// <summary>Throws when a value is not one that can be set, so that a mistake is reported before anything is read or asked.</summary>
-    public static void Check(IncidentUpdate update) => Body(update);
+    public static void Check(IncidentUpdate update)
+    {
+        var body = Body(update);
+        if (body.Str("classification") is { } classification && body.Str("determination") is { } determination && !DeterminationsOf[classification].Contains(determination))
+        {
+            throw new WorkbenchException($"'{determination}' does not go with '{classification}'.", fix: $"Use one of: {string.Join(", ", DeterminationsOf[classification])}.");
+        }
+    }
 
     private static JsonObject Body(IncidentUpdate update)
     {
@@ -162,6 +184,11 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         if (string.IsNullOrWhiteSpace(comment))
         {
             throw new WorkbenchException("The comment is empty.");
+        }
+
+        if (comment.Length > MaxCommentLength)
+        {
+            throw new WorkbenchException($"The comment is {comment.Length:N0} characters. Defender allows {MaxCommentLength:N0}.");
         }
 
         return SendAsync(Operations.WriteIncidents, HttpMethod.Post, id, "/comments", new JsonObject
