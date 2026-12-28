@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.24.6
+
+- An incident that Defender merged into another one is no longer changed by mistake. Defender closes it, moves its alerts to the other one and only shows that. `incidents close`, `assign`, `classify` and `comment` still went to the old number and reported success, so an attack could look finished while it was open under another number. They now save nothing and name the incident to use.
+- `incidents show` says so in its first line, and the page of a merged incident has a link to the other one instead of forms. A comment that you had typed stays there to be copied.
+
 ## 0.24.5
 
 - A pipeline outlasts a short outage of the services that sign it in. When GitHub's token service or Entra ID is busy, the request is repeated up to three times, as GitHub's own client does. Before, one such answer ended the whole plan or apply.

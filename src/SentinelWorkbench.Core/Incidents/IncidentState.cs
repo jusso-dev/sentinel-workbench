@@ -7,6 +7,13 @@ namespace SentinelWorkbench.Incidents;
 public sealed class IncidentChangedException(string id, IReadOnlyList<string> changes)
     : WorkbenchException($"Nothing was saved, because incident {id} was changed after you opened it: {string.Join(", ", changes)}.", fix: "Check the latest version, then repeat your change if it is still needed.");
 
+/// <summary>
+/// Defender merged the incident into another one, and closed it. What anybody does to it after that is not seen, because the
+/// portal only shows the other one: https://learn.microsoft.com/defender-xdr/alerts-incidents-correlation.
+/// </summary>
+public sealed class IncidentMergedException(string id, string into)
+    : WorkbenchException($"Nothing was saved, because Defender merged incident {id} into incident {into}.", fix: $"Work on incident {into} instead. It has the alerts of both.");
+
 /// <summary>The parts of an incident that analysts change. New alerts also update an incident, but do not count here.</summary>
 public sealed record IncidentState(string? AssignedTo, string? Status, string? Classification, string? Determination)
 {

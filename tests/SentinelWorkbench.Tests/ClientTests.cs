@@ -829,8 +829,8 @@ public sealed class IncidentClientTests
     {
         var http = new FakeHttp(_ => Make.Json("{}"));
         await Client(http).CommentAsync("7", "Checked", default);
-        Assert.Equal("/v1.0/security/incidents/7/comments", http.Requests[0].Url.AbsolutePath);
-        Assert.Equal("microsoft.graph.security.alertComment", (string)http.Requests[0].Json["@odata.type"]!);
+        Assert.Equal("/v1.0/security/incidents/7/comments", http.Requests[^1].Url.AbsolutePath);
+        Assert.Equal("microsoft.graph.security.alertComment", (string)http.Requests[^1].Json["@odata.type"]!);
     }
 
     [Fact]

@@ -581,6 +581,26 @@ public sealed class CliTests : IAsyncLifetime
         Assert.EndsWith("SecurityIncident | where IncidentNumber == 99999 | summarize arg_max(TimeGenerated, ProviderIncidentId, Title)", result.Error.TrimEnd());
     }
 
+    [Theory]
+    [InlineData("comment", "text")]
+    [InlineData("assign", "--to", "sam@example.com", "--yes")]
+    [InlineData("classify", "--as", "falsePositive", "--yes")]
+    [InlineData("close", "--as", "truePositive", "--yes")]
+    public async Task Merged_incident_is_not_changed_and_the_other_one_is_named(string command, params string[] rest)
+    {
+        // Merged while it was open, which leaves the status that Microsoft gives it.
+        var incident = _tenant.Incidents["4820"];
+        incident["status"] = "redirected";
+        incident["redirectIncidentId"] = "4821";
+        var before = incident.ToText();
+
+        var result = await Run(["incidents", command, "4820", .. rest]);
+
+        Assert.Equal((1, "error: Nothing was saved, because Defender merged incident 4820 into incident 4821.\nfix:   Work on incident 4821 instead. It has the alerts of both.\n"), (result.ExitCode, result.Error.ReplaceLineEndings("\n")));
+        Assert.Equal(before, incident.ToText());
+        Assert.Contains("  Defender merged this incident into incident 4821, which has the alerts of both. Work on that one.", (await Run("incidents", "show", "4820")).Out);
+    }
+
     [Fact]
     public async Task Incident_id_that_is_not_a_number_is_not_put_into_a_query()
     {

@@ -682,6 +682,8 @@ async function incidentView(id) {
     classify.addEventListener("click", () => { const c = chosen(); if (c) update(classify, c, "Classification saved.", () => { draft = null; }); });
     const send = h("button", { type: "submit" }, "Add comment");
     const link = safeLink(incident.incidentWebUrl);
+    // What is done to a merged incident is not seen by anybody, so nothing is offered.
+    const merged = !!incident.redirectIncidentId;
     const alerts = incident.alerts || [], tags = tagsOf(incident);
     const reopen = h("button", { type: "button" }, "Reopen");
     reopen.addEventListener("click", () => update(reopen, { status: "active" }, "Incident reopened."));
@@ -699,8 +701,8 @@ async function incidentView(id) {
         fact(`Created (${zone})`, when(incident.createdDateTime)), fact(`Updated (${zone})`, when(incident.lastUpdateDateTime)), fact("ID", incident.id)),
       incident.description && h("p", { class: "text" }, incident.description),
       incident.resolvingComment && h("p", { class: "text" }, h("strong", {}, "Closing note: "), incident.resolvingComment),
-      incident.redirectIncidentId && h("div", { class: "note warning" }, h("p", {}, "This incident was merged into ", h("a", { href: `#/incidents/${encodeURIComponent(incident.redirectIncidentId)}` }, `incident ${incident.redirectIncidentId}`), ".")),
-      h("div", { class: "split wide" },
+      incident.redirectIncidentId && h("div", { class: "note warning" }, h("p", {}, "Defender merged this incident into ", h("a", { href: `#/incidents/${encodeURIComponent(incident.redirectIncidentId)}` }, `incident ${incident.redirectIncidentId}`), ", which has the alerts of both. Work on that one.")),
+      h("div", { class: !merged && "split wide" },
         h("div", {},
           // Beside the form, because it can be long, and what an analyst does next should stay in sight.
           incident.summary && [h("h2", {}, "Attack summary"), h("p", { class: "text" }, incident.summary)],
@@ -715,12 +717,13 @@ async function incidentView(id) {
               h("td", { class: "value more" }, e.detail && h("span", { class: "clip", title: e.detail }, e.detail))))))))],
           h("h2", {}, "Comments"),
           (incident.comments || []).map(c => h("div", { class: "comment" }, h("small", {}, c.createdByDisplayName || "Unknown", ", ", when(c.createdDateTime)), h("p", {}, c.comment))),
-          h("form", { class: "form", onsubmit: e => {
+          // Text that was not sent stays, so that it can be copied.
+          (!merged || comment.value) && h("form", { class: "form", onsubmit: e => {
             e.preventDefault();
             if (!comment.value.trim()) { comment.focus(); return; }
             busy(send, async () => { incident = await api(`/incidents/${encodeURIComponent(id)}/comments`, { method: "POST", body: { comment: comment.value.trim() } }); comment.value = ""; keep(); draw(); toast("Comment added."); });
           } }, field("New comment", comment), h("div", { class: "row" }, send))),
-        h("div", { class: "panel" },
+        !merged && h("div", { class: "panel" },
           h("form", { class: "form", onsubmit: e => { e.preventDefault(); if (owner.value.trim()) update(assign, { assignedTo: owner.value.trim() }, "Owner saved."); else owner.focus(); } },
             field("Owner", owner), h("div", { class: "row" }, assign, me && me.toLowerCase() !== incident.assignedTo?.toLowerCase() && take, incident.assignedTo && clear)),
           h("form", { class: "form", onsubmit: e => { e.preventDefault(); const c = chosen(); if (c) update(close, { ...c, status: "resolved", resolvingComment: reason.value.trim() || null }, closed ? "Outcome updated." : "Incident closed.", () => { draft = null; reason.value = ""; }); } },

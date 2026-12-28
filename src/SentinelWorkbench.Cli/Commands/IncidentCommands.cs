@@ -82,7 +82,12 @@ internal static class IncidentCommands
 
             var output = context.Host.Out;
             output.WriteLine($"{incident.Str("id")}  {Text.Printable(incident.Str("displayName"))}");
-            foreach (var key in new[] { "status", "severity", "assignedTo", "classification", "determination", "createdDateTime", "lastUpdateDateTime", "incidentWebUrl", "redirectIncidentId", "resolvingComment" })
+            if (incident.Str("redirectIncidentId") is { Length: > 0 } into)
+            {
+                output.WriteLine($"  Defender merged this incident into incident {Text.Printable(into)}, which has the alerts of both. Work on that one.");
+            }
+
+            foreach (var key in new[] { "status", "severity", "assignedTo", "classification", "determination", "createdDateTime", "lastUpdateDateTime", "incidentWebUrl", "resolvingComment" })
             {
                 if (incident.Str(key) is { Length: > 0 } value)
                 {

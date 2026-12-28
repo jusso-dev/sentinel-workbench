@@ -106,9 +106,15 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     public Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken) =>
         SendAsync(Operations.ReadIncidents, HttpMethod.Get, id, "?$expand=alerts", null, cancellationToken);
 
-    /// <summary>The parts that analysts change, without the alerts, which can be large.</summary>
-    public async Task<IncidentState> GetStateAsync(string id, CancellationToken cancellationToken) =>
-        IncidentState.Of(await SendAsync(Operations.ReadIncidents, HttpMethod.Get, id, "", null, cancellationToken));
+    /// <summary>
+    /// The parts that analysts change, without the alerts, which can be large. Asked before each change, so this throws when the
+    /// incident was merged into another one.
+    /// </summary>
+    public async Task<IncidentState> GetStateAsync(string id, CancellationToken cancellationToken)
+    {
+        var incident = await SendAsync(Operations.ReadIncidents, HttpMethod.Get, id, "", null, cancellationToken);
+        return incident.Str("redirectIncidentId") is { Length: > 0 } into ? throw new IncidentMergedException(id, into) : IncidentState.Of(incident);
+    }
 
     /// <param name="seen">
     /// The incident as the user last saw it, or null to skip the check. Graph has no version tag for incidents, so it is read
@@ -179,7 +185,7 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         }
     }
 
-    public Task CommentAsync(string id, string comment, CancellationToken cancellationToken)
+    public async Task CommentAsync(string id, string comment, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(comment))
         {
@@ -191,7 +197,8 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
             throw new WorkbenchException($"The comment is {comment.Length:N0} characters. Defender allows {MaxCommentLength:N0}.");
         }
 
-        return SendAsync(Operations.WriteIncidents, HttpMethod.Post, id, "/comments", new JsonObject
+        await GetStateAsync(id, cancellationToken);
+        await SendAsync(Operations.WriteIncidents, HttpMethod.Post, id, "/comments", new JsonObject
         {
             ["@odata.type"] = "microsoft.graph.security.alertComment",
             ["comment"] = comment,

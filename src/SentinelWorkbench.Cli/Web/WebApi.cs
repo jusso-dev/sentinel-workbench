@@ -198,7 +198,7 @@ internal static class WebApi
             var status = ex switch
             {
                 ApiException { IsAccessDenied: true } or AuthException => StatusCodes.Status403Forbidden,
-                RuleChangedException or IncidentChangedException => StatusCodes.Status409Conflict,
+                RuleChangedException or IncidentChangedException or IncidentMergedException => StatusCodes.Status409Conflict,
                 ApiException api => (int)api.Status is >= 400 and < 500 ? (int)api.Status : StatusCodes.Status502BadGateway,
                 _ => StatusCodes.Status400BadRequest,
             };

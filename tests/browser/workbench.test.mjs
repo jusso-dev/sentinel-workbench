@@ -312,6 +312,37 @@ test("an incident shows its tags, its priority and what others wrote", async t =
   assert.deepEqual(page.faults, []);
 });
 
+test("a merged incident leads to the other one, and offers no changes", async t => {
+  const { page } = await workbench(t);
+  // The mock tenant merges nothing, so the answers say that Defender did.
+  const merge = () => page.run(() => {
+    const real = window.fetch;
+    window.fetch = async (address, options) => {
+      if (!address.startsWith("/api/incidents/4820")) return real(address, options);
+      if (options.method !== "GET") return new Response(JSON.stringify({ error: "Nothing was saved, because Defender merged incident 4820 into incident 4821.", fix: null }), { status: 409 });
+      return new Response(JSON.stringify({ ...await (await real(address, options)).json(), status: "redirected", redirectIncidentId: "4821" }));
+    };
+  });
+  const forms = () => page.run(() => document.querySelectorAll("main form").length);
+
+  // It happens while the page is open. What was typed stays, so that it can be used for the other one.
+  await page.go("#/incidents/4820");
+  assert.equal(await forms(), 3);
+  await merge();
+  await page.fill("New comment", "Asked the user");
+  await page.fill("Owner", "sam@example.com");
+  await page.click("Assign");
+  await page.wait("the note", () => document.querySelector("main .note.warning")?.textContent.startsWith("Defender merged this incident into incident 4821"));
+  assert.deepEqual([await forms(), await page.value("New comment")], [1, "Asked the user"]);
+
+  await page.fill("New comment", "");
+  await page.go("#/kql");
+  await page.go("#/incidents/4820");
+  assert.equal(await forms(), 0);
+  assert.equal(await page.run(() => document.querySelector("main .note.warning a").hash), INCIDENT);
+  assert.deepEqual(page.faults, []);
+});
+
 test("an alert says what happened and what to do", async t => {
   const { page } = await workbench(t);
   await page.go(INCIDENT);
