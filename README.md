@@ -229,7 +229,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `rules enable <rule>`, `rules disable <rule>` | Turn a rule on or off. Says when a custom detection for the same is on too, because then both may raise alerts |
 | `rules diff --file`, `rules apply --file` | Compare or deploy one rule file |
 | `rules export` | Save rules to YAML and KQL files |
-| `rules import <file or folder>` | Convert community rules from Microsoft's Azure-Sentinel repository, described below |
+| `rules import <file or folder>` | Convert community rules from Microsoft's Azure-Sentinel repository, or rules that were exported from the portal, described below |
 | `detections list`, `get`, `status` | Show Defender custom detections |
 | `detections health` | The same as `rules health`, for custom detections |
 | `detections create --file`, `update --file` | Deploy one custom detection. `update` shows the change and asks first |
@@ -300,6 +300,7 @@ This works offline and only writes files in your repository. A rule reaches a te
 - **Rules that would not work are skipped, with the reason.** Some published files have mistakes, such as a misspelt setting. Correct your copy and import it again.
 - **Your edits are kept.** Importing a rule again shows the differences and leaves your file alone, unless you add `--overwrite`. That never turns a rule on or off.
 - **Hunting queries are not imported.** Run one with `kql run`.
+- **Rules exported from the portal work too.** Give the `.json` file that **Export** on the Analytics page saves, such as `rules import Azure_Sentinel_analytic_rules.json`, or a folder with nothing but such files. It can hold many rules. Attached playbooks and rules other than Scheduled and NRT are left out.
 
 ## Detections in Git
 

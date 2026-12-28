@@ -187,11 +187,11 @@ internal static class RuleCommands
 
     private static Command Import(CommandContext context)
     {
-        var files = new Argument<string[]>("files") { Description = "Rule .yaml files in the format of Microsoft's Azure-Sentinel repository, or folders of them.", Arity = ArgumentArity.OneOrMore };
+        var files = new Argument<string[]>("files") { Description = "Rule .yaml files in the format of Microsoft's Azure-Sentinel repository, .json files that Sentinel exported, or folders of either.", Arity = ArgumentArity.OneOrMore };
         var enable = new Option<bool>("--enable") { Description = "Turn the new rules on. By default they are off until you have reviewed them." };
         var overwrite = new Option<bool>("--overwrite") { Description = "Also replace rules that are already here and are different." };
         var dryRun = new Option<bool>("--dry-run") { Description = "Show what would be written without writing it." };
-        var command = new Command("import", "Convert community rules from Microsoft's Azure-Sentinel repository to files in yours. Works offline.") { files, enable, overwrite, dryRun };
+        var command = new Command("import", "Convert community rules, and rules that were exported from the portal, to files in your repository. Works offline.") { files, enable, overwrite, dryRun };
         context.Handle(command, (parse, _) =>
         {
             var config = context.Open(parse).Config;

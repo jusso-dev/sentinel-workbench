@@ -29,7 +29,7 @@ public sealed record RuleImport(string Input, RuleImportOutcome Outcome, string?
     internal RuleDocument? Current { get; init; }
 }
 
-/// <summary>Saves rules in Microsoft's published format as files this tool can deploy. It only reads and writes local files.</summary>
+/// <summary>Saves rules in Microsoft's published format, or in the one the portal exports, as files this tool can deploy. It only reads and writes local files.</summary>
 public sealed class PublishedRuleImporter
 {
     private readonly WorkbenchConfig _config;
@@ -54,7 +54,7 @@ public sealed class PublishedRuleImporter
         _rules = local.Rules.ToDictionary(r => r.Key);
     }
 
-    /// <param name="inputs">Files, or folders to search for .yaml files.</param>
+    /// <param name="inputs">Files, or folders to search for .yaml files. In a folder without any, the .json files that the portal exported.</param>
     public IReadOnlyList<RuleImport> Plan(IEnumerable<string> inputs, string workingDirectory, bool enable, bool overwrite)
     {
         var results = new List<RuleImport>();
@@ -72,6 +72,21 @@ public sealed class PublishedRuleImporter
                 ? [.. new DirectoryInfo(full).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
                     .Where(f => f.Extension.ToLowerInvariant() is ".yaml" or ".yml").OrderBy(f => f.FullName, StringComparer.Ordinal)]
                 : [new FileInfo(full)];
+            if (!isFolder && IsJson(files[0]))
+            {
+                results.AddRange(Exported(input, files[0], seen, enable, overwrite));
+                continue;
+            }
+
+            if (isFolder && files.Count == 0)
+            {
+                // Not beside .yaml files, because the repository of Microsoft has thousands of others there.
+                results.AddRange(new DirectoryInfo(full).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
+                    .Where(IsJson).OrderBy(f => f.FullName, StringComparer.Ordinal)
+                    .SelectMany(f => Exported(Path.GetRelativePath(workingDirectory, f.FullName).Replace('\\', '/'), f, seen, enable, overwrite)));
+                continue;
+            }
+
             var read = RuleRepository.ReadAll(files, isFolder ? full : null);
             for (var i = 0; i < files.Count; i++)
             {
@@ -90,6 +105,40 @@ public sealed class PublishedRuleImporter
         {
             Puller.Write(_config.RootDirectory, import.File!, import.Current is null ? null : _files.ForQuery(import.Current, document), document);
         }
+    }
+
+    private static bool IsJson(FileInfo file) => file.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase);
+
+    private List<RuleImport> Exported(string input, FileInfo file, Dictionary<string, string> seen, bool enable, bool overwrite)
+    {
+        RuleImport None(RuleImportOutcome outcome, string reason) => new(input, outcome, null, [reason], []);
+        if (file.Length > ExportedRules.MaxBytes)
+        {
+            return [None(RuleImportOutcome.Skipped, "The file is larger than 20 MB.")];
+        }
+
+        IReadOnlyList<ExportedRule> rules;
+        try
+        {
+            rules = ExportedRules.Read(TextFile.Read(file.FullName));
+        }
+        catch (NotUtf8Exception ex)
+        {
+            return [None(RuleImportOutcome.Skipped, $"Line {ex.Line}: {NotUtf8Exception.Explanation}")];
+        }
+        catch (WorkbenchException ex)
+        {
+            return [None(RuleImportOutcome.Skipped, ex.Message)];
+        }
+
+        if (rules.Count == 0)
+        {
+            return [None(RuleImportOutcome.NotARule, "It holds no analytics rule. Of JSON files, only those that Sentinel exported from its Analytics page can be imported.")];
+        }
+
+        // Rules of other kinds are often in the same file, and are no reason for the command to fail.
+        return [.. rules.Select(rule => (Name: rules.Count == 1 ? input : $"{input}: {rule.Name}", Rule: rule)).Select(r => r.Rule.Document is { } document
+            ? Add(r.Name, document, r.Rule.Notes, seen, enable, overwrite) : new RuleImport(r.Name, RuleImportOutcome.Skipped, null, [r.Rule.Problem!], []))];
     }
 
     private RuleImport One(string name, string text, Dictionary<string, string> seen, bool enable, bool overwrite)
@@ -112,9 +161,15 @@ public sealed class PublishedRuleImporter
         }
         catch (WorkbenchException ex)
         {
-            return Skip(ex.Message.StartsWith(name + ":", StringComparison.Ordinal) ? ex.Message[(name.Length + 1)..].Trim() : ex.Message);
+            return new(name, RuleImportOutcome.Skipped, null, [ex.Message.StartsWith(name + ":", StringComparison.Ordinal) ? ex.Message[(name.Length + 1)..].Trim() : ex.Message], []);
         }
 
+        return Add(name, document, [], seen, enable, overwrite);
+    }
+
+    /// <summary>Checks a converted rule, and compares it with the one that is here.</summary>
+    private RuleImport Add(string name, RuleDocument document, IReadOnlyList<string> known, Dictionary<string, string> seen, bool enable, bool overwrite)
+    {
         var findings = RuleValidator.Validate(document);
         if (findings.Where(f => f.IsError).Select(f => f.Message).Distinct().ToList() is { Count: > 0 } errors)
         {
@@ -126,7 +181,7 @@ public sealed class PublishedRuleImporter
             return Skip($"It has the same ID as {seen[document.Key]}.");
         }
 
-        List<string> notes = [.. findings.Select(f => f.Message)];
+        List<string> notes = [.. known, .. findings.Select(f => f.Message)];
         if (document.Metadata.Strings("needsData") is { Count: > 0 } tables)
         {
             notes.Insert(0, $"Needs data in {string.Join(", ", tables)}.");

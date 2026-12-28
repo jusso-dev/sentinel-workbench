@@ -120,6 +120,86 @@ public sealed class ImportTests : IDisposable
         Assert.Equal((5L, true), (Rule().Body.Int("triggerThreshold"), Rule().IsEnabled));
     }
 
+    /// <summary>What "Export" on the Analytics page of Sentinel saves, with one resource for each rule.</summary>
+    private static string Exported(params JsonObject[] resources) => new JsonObject
+    {
+        ["$schema"] = "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+        ["contentVersion"] = "1.0.0.0",
+        ["parameters"] = new JsonObject { ["workspace"] = new JsonObject { ["type"] = "String" } },
+        ["resources"] = new JsonArray([.. resources.Select(r => (JsonNode)r)]),
+    }.ToText();
+
+    private static JsonObject Resource(string id, string kind, JsonObject properties, string type = "alertRules") => new()
+    {
+        ["id"] = $"[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/{id}')]",
+        ["name"] = $"[concat(parameters('workspace'),'/Microsoft.SecurityInsights/{id}')]",
+        ["type"] = "Microsoft.OperationalInsights/workspaces/providers/" + type,
+        ["kind"] = kind,
+        ["apiVersion"] = "2023-12-01-preview",
+        ["properties"] = properties,
+    };
+
+    private static JsonObject Properties(string query = "SigninLogs | summarize Failures = count() by IPAddress") =>
+        Make.Scheduled(name: "Many failed sign-ins \U0001F525", query: query)["properties"]!.DeepClone().AsObject();
+
+    [Fact]
+    public async Task Rules_that_the_portal_exported_can_be_imported()
+    {
+        var first = Properties("[['My Table'] | take 1");
+        first["startTimeUtc"] = "2026-01-01T00:00:00Z";
+        first["alertDetailsOverride"] = null;
+        first["customDetails"] = null;
+        var second = Properties();
+        second["displayName"] = "Quiet";
+        foreach (var name in new[] { "queryFrequency", "queryPeriod", "triggerOperator", "triggerThreshold" })
+        {
+            second.Remove(name);
+        }
+
+        _repo.Write("in/Azure_Sentinel_analytic_rules.json", Exported(Resource(Id, "Scheduled", first), Resource(Id + "/abc", "", [], "alertRules/actions"),
+            Resource("22222222-aaaa-4bbb-8ccc-222222222222", "NRT", second), Resource("BuiltInFusion", "Fusion", new() { ["enabled"] = true })));
+
+        // By its name and from its folder.
+        foreach (var input in new[] { "in/Azure_Sentinel_analytic_rules.json", "in" })
+        {
+            var import = await Import(input, "--dry-run");
+            Assert.Equal((0, ""), (import.ExitCode, import.Error));
+            Assert.Contains("Its start time is left out", import.Out);
+            Assert.Contains("The file attaches a playbook to this rule. That is left out.", import.Out);
+            Assert.Contains("skipped   in/Azure_Sentinel_analytic_rules.json: BuiltInFusion\n    It is a Fusion rule. Only Scheduled and NRT rules can be imported.\n", import.Out.ReplaceLineEndings("\n"));
+            Assert.Contains("Dry run: 2 new, 0 replaced, 0 unchanged, 0 kept, 1 skipped", import.Out);
+        }
+
+        await Import("in");
+        var rules = RuleRepository.Load(_repo.Config).Rules.OrderBy(r => r.Id).ToList();
+        Assert.DoesNotContain(RuleValidator.Validate(RuleRepository.Load(_repo.Config)), f => f.IsError);
+        Assert.Equal([(Id, "Scheduled", "Many failed sign-ins \U0001F525", false), ("22222222-aaaa-4bbb-8ccc-222222222222", "NRT", "Quiet", false)], rules.Select(r => (r.Id, r.Kind!, r.DisplayName, r.IsEnabled)));
+        Assert.Equal("['My Table'] | take 1", rules[0].Query);
+        Assert.Contains("2 unchanged", (await Import("in")).Out);
+    }
+
+    [Fact]
+    public async Task Exported_rule_that_cannot_be_used_says_why()
+    {
+        async Task<string> Refused(string text)
+        {
+            _repo.Write("x.json", text);
+            var import = await Import("x.json");
+            Assert.Equal((1, false), (import.ExitCode, _repo.Exists("detections")));
+            return import.Out;
+        }
+
+        var templated = Properties();
+        templated["severity"] = "[parameters('severity')]";
+        Assert.Contains("'severity' is an expression of the template", await Refused(Exported(Resource(Id, "Scheduled", templated))));
+        Assert.Contains("Its 'name' does not end in the ID of a rule.", await Refused(Exported(Resource("' , guid())", "Scheduled", Properties()))));
+        Assert.Contains("'sumarize'", await Refused(Exported(Resource(Id, "Scheduled", Properties("SigninLogs | sumarize count()")))));
+        Assert.Contains("It holds no analytics rule.", await Refused(Exported()));
+        Assert.Contains("It holds no analytics rule.", await Refused("[1]"));
+        Assert.Contains("It is not valid JSON. Look at line 2.", await Refused("{\n\"a\": }"));
+        Assert.Contains("It is not valid JSON.", await Refused("""{"resources":[],"resources":[]}"""));
+    }
+
     [Fact]
     public async Task Dry_run_writes_nothing()
     {

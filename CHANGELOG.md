@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.0
+
+- `rules import` reads the JSON files that **Export** saves on the Analytics page of Sentinel. It answered "It has no query" to them. One file can hold many rules, and each becomes a file in your repository that is off until you turn it on. Give the file, or a folder with nothing but such files. Attached playbooks, and rules other than Scheduled and NRT, are left out with a message.
+- This also works for rules that others share in this format. It was tried on 11 of them. Where the author publishes the same rule as YAML too, both give the same result, apart from what the author changed.
+
 ## 0.28.3
 
 - A second query in a file is found in more cases, and explained. Community files often hold one version for Sentinel and one for advanced hunting. When the first ended in `sort by ... desc`, the file passed the check, and Microsoft refused it. When it ended in another `sort` or `top`, the message was about a missing comma. Now it says that another query starts there.
