@@ -9,8 +9,8 @@ using SentinelWorkbench.Common;
 
 namespace SentinelWorkbench.Http;
 
-public sealed class ApiException(ApiOperation operation, HttpStatusCode status, string? code, string message, string? requestId, TokenClaims? claims)
-    : WorkbenchException($"Could not {operation.Description}: HTTP {(int)status}{(code is null ? "" : " " + code)}: {message}")
+public sealed class ApiException(ApiOperation operation, HttpStatusCode status, string? code, string message, string? requestId, TokenClaims? claims, string? fix = null)
+    : WorkbenchException($"Could not {operation.Description}: HTTP {(int)status}{(code is null ? "" : " " + code)}: {message}", fix: fix)
 {
     public ApiOperation Operation { get; } = operation;
 
@@ -57,7 +57,7 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new WorkbenchException($"Could not {operation.Description}: {url.Host} did not answer in time.", ex);
+                throw new WorkbenchException($"Could not {operation.Description}: {url.Host} did not answer in time.", ex, TryAgain(operation, method));
             }
 
             using (response)
@@ -71,7 +71,7 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
                 var text = await response.Content.ReadAsStringAsync(cancellationToken);
                 if (!response.IsSuccessStatusCode)
                 {
-                    throw Failure(operation, response, text, token);
+                    throw Failure(operation, method, response, text, token);
                 }
 
                 return string.IsNullOrWhiteSpace(text) ? [] : JsonNodes.ParseObject(text, $"The response from {url.Host}");
@@ -122,7 +122,14 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             }
 
             var body = await SendAsync(operation, HttpMethod.Get, next, null, cancellationToken);
-            foreach (var item in body.Arr("value") ?? [])
+            if (body.Arr("value") is not { } items)
+            {
+                // Taken for an empty list, it would look as if the tenant had no rules, and a plan would create all of them again.
+                throw new WorkbenchException($"Could not {operation.Description}: the answer from {endpoints.For(operation.Resource).Host} has no list in it.",
+                    fix: "Try again in a few minutes. If it keeps happening, check whether a proxy changes the answers.");
+            }
+
+            foreach (var item in items)
             {
                 if (item is JsonObject obj && (obj.Str("id") is not { } id || seen.Add(id)))
                 {
@@ -130,7 +137,8 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
                 }
             }
 
-            next = body.Str("nextLink") ?? body.Str("@odata.nextLink");
+            // Some Azure services end a list with an empty link.
+            next = new[] { body.Str("nextLink"), body.Str("@odata.nextLink") }.FirstOrDefault(l => !string.IsNullOrEmpty(l));
         }
     }
 
@@ -162,7 +170,17 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
         return wait < TimeSpan.Zero ? TimeSpan.Zero : wait > MaxRetryDelay ? MaxRetryDelay : wait;
     }
 
-    private static ApiException Failure(ApiOperation operation, HttpResponseMessage response, string text, AccessToken token)
+    /// <summary>What to do after an answer that never came, or one that says the service itself has a fault.</summary>
+    private static string TryAgain(ApiOperation operation, HttpMethod method) =>
+        method == HttpMethod.Get || operation == Operations.QueryLogs || operation == Operations.Hunt
+            ? "Try again in a few minutes."
+            : "The change may have been made all the same. Check that first, then try again in a few minutes if it is still needed.";
+
+    private static string? Advice(ApiOperation operation, HttpMethod method, HttpStatusCode status) =>
+        status == HttpStatusCode.TooManyRequests ? "Microsoft limits how many requests it takes in a short time. Wait a few minutes, then try again."
+        : (int)status >= 500 ? TryAgain(operation, method) : null;
+
+    private static ApiException Failure(ApiOperation operation, HttpMethod method, HttpResponseMessage response, string text, AccessToken token)
     {
         string? code = null;
         string? message = null;
@@ -189,6 +207,7 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             requestId = ids.FirstOrDefault();
         }
 
-        return new ApiException(operation, response.StatusCode, code, message ?? response.ReasonPhrase ?? "no details returned", requestId, TokenClaims.TryParse(token.Value));
+        return new ApiException(operation, response.StatusCode, code, message ?? response.ReasonPhrase ?? "no details returned", requestId, TokenClaims.TryParse(token.Value),
+            Advice(operation, method, response.StatusCode));
     }
 }

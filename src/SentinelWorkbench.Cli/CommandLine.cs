@@ -85,6 +85,10 @@ public sealed class CommandContext(CliHost host)
                     host.Error.WriteLine($"cause: {diagnosis.Summary}");
                     host.Error.WriteLine($"fix:   {diagnosis.Fix}");
                 }
+                else if (ex.Fix is not null)
+                {
+                    host.Error.WriteLine($"fix:   {ex.Fix}");
+                }
 
                 if (ex.RequestId is not null)
                 {

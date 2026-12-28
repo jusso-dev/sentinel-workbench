@@ -2,8 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.5
+## 0.29.6
 
+- An answer from Microsoft without a list in it, such as an empty one, is now an error. It was taken for a tenant without rules, so `gitops plan` would have shown every rule as missing and `gitops apply` would have written them all again.
+- A list whose last page has an empty link to the next one is read to its end, instead of failing after 200 pages.
+- When Microsoft limits requests, has a fault or does not answer in time, the message says what to do next. After a change, it also says that the change may have been made all the same.
 - `gitops validate`, `kql validate`, `kql run` and `rules health` warn about a comparison with a value that Microsoft has renamed, such as the `ActionType` `UsbDriveMount`, which is now `UsbDriveMounted`, or the `DetectionSource` `WindowsDefenderAtp`, which is now `EDR`. Such a query runs without an error and matches nothing. Microsoft changed the queries that are saved in Defender, but cannot change those in Git.
 
 ## 0.29.4

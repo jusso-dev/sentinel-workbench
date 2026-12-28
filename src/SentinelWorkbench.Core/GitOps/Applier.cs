@@ -59,8 +59,8 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender, Fu
             catch (WorkbenchException ex)
             {
                 // Carry on, so one bad rule does not block the others. The command still exits with an error.
-                var detail = ex is ApiException api && AccessDiagnosis.For(api) is { } diagnosis ? $"{ex.Message} {diagnosis.Fix}" : ex.Message;
-                result = new(item, ApplyOutcome.Failed, detail);
+                var fix = ex is ApiException api && AccessDiagnosis.For(api) is { } diagnosis ? diagnosis.Fix : ex.Fix;
+                result = new(item, ApplyOutcome.Failed, fix is null ? ex.Message : $"{ex.Message} {fix}");
             }
 
             results.Add(result);

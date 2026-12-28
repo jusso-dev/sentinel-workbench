@@ -1,6 +1,8 @@
 using System.Net;
 using SentinelWorkbench.Auth;
+using SentinelWorkbench.Common;
 using SentinelWorkbench.Config;
+using SentinelWorkbench.Defender;
 using SentinelWorkbench.Diagnostics;
 using SentinelWorkbench.Http;
 
@@ -117,6 +119,51 @@ public sealed class ApiTests
         }
 
         Assert.Equal(["a", "b", "c", "d", "e"], read);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("")]
+    [InlineData("""{"value":null}""")]
+    [InlineData("""{"id":"a","properties":{}}""")]
+    public async Task Answer_without_a_list_is_not_taken_for_an_empty_one(string answer)
+    {
+        var client = new DefenderClient(Make.Api(new FakeHttp(_ => Make.Json(answer))));
+        var error = await Assert.ThrowsAsync<WorkbenchException>(() => client.ListAsync(default));
+        Assert.Contains("the answer from graph.microsoft.com has no list in it", error.Message);
+        Assert.NotNull(error.Fix);
+
+        // The same on a later page, where the rest would be missing.
+        var later = new DefenderClient(Make.Api(new FakeHttp(r => Make.Json(r.Url.Query.Length > 0 ? answer
+            : """{"value":[{"id":"a"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/security/rules/detectionRules?$skiptoken=2"}"""))));
+        await Assert.ThrowsAsync<WorkbenchException>(() => later.ListAsync(default));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "GET", "Wait a few minutes")]
+    [InlineData(HttpStatusCode.TooManyRequests, "PATCH", "Wait a few minutes")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "GET", "Try again in a few minutes.")]
+    [InlineData(HttpStatusCode.InternalServerError, "PATCH", "The change may have been made")]
+    [InlineData(HttpStatusCode.BadRequest, "PATCH", null)]
+    public async Task Failure_that_may_pass_says_what_to_do_next(HttpStatusCode status, string method, string? fix)
+    {
+        var error = await Assert.ThrowsAsync<ApiException>(() => Make.Api(new FakeHttp(_ => Make.Error(status))).SendAsync(Operations.WriteDetections, new HttpMethod(method), "/x", null, default));
+        Assert.Contains(fix ?? "", error.Fix ?? "");
+        Assert.Equal(fix is null, error.Fix is null);
+
+        // A query changes nothing, although it is sent with POST.
+        var query = await Assert.ThrowsAsync<ApiException>(() => Make.Api(new FakeHttp(_ => Make.Error(HttpStatusCode.BadGateway))).SendAsync(Operations.Hunt, HttpMethod.Post, "/x", null, default));
+        Assert.Equal("Try again in a few minutes.", query.Fix);
+    }
+
+    [Theory]
+    [InlineData("nextLink")]
+    [InlineData("@odata.nextLink")]
+    public async Task Empty_link_to_the_next_page_ends_the_list(string name)
+    {
+        var http = new FakeHttp(_ => Make.Json($$"""{"value":[{"id":"a"}],"{{name}}":""}"""));
+        Assert.Single(await new DefenderClient(Make.Api(http)).ListAsync(default));
+        Assert.Single(http.Requests);
     }
 
     [Fact]

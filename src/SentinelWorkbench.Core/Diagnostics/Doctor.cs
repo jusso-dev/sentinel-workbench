@@ -232,7 +232,7 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
         catch (ApiException ex)
         {
             var fix = ex.Status == System.Net.HttpStatusCode.NotFound && operation.Resource == ApiResource.Arm
-                ? "Check the workspace settings, and that Microsoft Sentinel is enabled on that workspace." : null;
+                ? "Check the workspace settings, and that Microsoft Sentinel is enabled on that workspace." : ex.Fix;
             return new(area, name, CheckStatus.Fail, $"HTTP {(int)ex.Status}: {ex.ApiMessage}", fix);
         }
         catch (WorkbenchException ex)
