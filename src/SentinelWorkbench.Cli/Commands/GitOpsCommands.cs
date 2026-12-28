@@ -68,7 +68,7 @@ internal static class GitOpsCommands
         var subscription = new Option<string?>("--subscription-id") { Description = "Azure subscription ID." };
         var resourceGroup = new Option<string?>("--resource-group") { Description = "Resource group of the workspace." };
         var workspace = new Option<string?>("--workspace") { Description = "Log Analytics workspace name." };
-        var workspaceId = new Option<string?>("--workspace-id") { Description = "Log Analytics Workspace ID (GUID)." };
+        var workspaceId = new Option<string?>("--workspace-id") { Description = "Log Analytics Workspace ID (GUID). Looked up in Azure when you leave it out." };
         var clientId = new Option<string?>("--client-id") { Description = "App registration for desktop sign-in. 'auth setup' creates one." };
         var command = new Command("init", "Create the folder layout, config file and pipelines.") { provider, directory, force, tenant, subscription, resourceGroup, workspace, workspaceId, clientId };
         context.Handle(command, (parse, _) =>

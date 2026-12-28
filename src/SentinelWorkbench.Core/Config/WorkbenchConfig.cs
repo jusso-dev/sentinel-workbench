@@ -127,7 +127,8 @@ public sealed partial record WorkbenchConfig(
                 Setting("SENTINEL_SUBSCRIPTION_ID", "workspace", "subscriptionId"),
                 Setting("SENTINEL_RESOURCE_GROUP", "workspace", "resourceGroup"),
                 Setting("SENTINEL_WORKSPACE_NAME", "workspace", "name"),
-                Setting("SENTINEL_WORKSPACE_ID", "workspace", "workspaceId"),
+                // Until 0.22.1 "gitops init" wrote zeros here. Without a value it is looked up in Azure.
+                Setting("SENTINEL_WORKSPACE_ID", "workspace", "workspaceId") is { } id && id != Guid.Empty.ToString() ? id : null,
                 document.Str("workspace", "apiVersion") ?? StableApiVersion,
                 document.Str("workspace", "previewApiVersion") ?? DefaultPreviewApiVersion),
             Setting("SENTINEL_WORKBENCH_AUTH", "auth", "mode") ?? "auto",
@@ -144,7 +145,7 @@ public sealed partial record WorkbenchConfig(
 
     /// <summary>True while the file still holds the all-zero GUIDs written by "gitops init".</summary>
     public bool HasPlaceholders =>
-        new[] { TenantId, Workspace.SubscriptionId, Workspace.WorkspaceId }.Any(v => v == Guid.Empty.ToString());
+        new[] { TenantId, Workspace.SubscriptionId }.Any(v => v == Guid.Empty.ToString());
 
     private static string RelativePath(string path)
     {

@@ -108,6 +108,30 @@ public sealed class ConfigTests
     public void Settings_that_would_be_passed_over_are_rejected(string yaml, string message) =>
         Assert.StartsWith($"{WorkbenchConfig.FileName}:{message}", Assert.Throws<WorkbenchException>(() => WorkbenchConfig.Parse(yaml, "/r", null, _ => null)).Message);
 
+    [Fact]
+    public void New_config_leaves_the_workspace_id_to_be_looked_up()
+    {
+        WorkbenchConfig Read(string? id) => WorkbenchConfig.Parse(Scaffolder.ConfigTemplate("contoso.example", "sub", "rg", "ws", id), "/r", null, _ => null);
+        Assert.Null(Read(null).Workspace.WorkspaceId);
+        Assert.Equal("11111111-2222-3333-4444-555555555555", Read("11111111-2222-3333-4444-555555555555").Workspace.WorkspaceId);
+
+        // What earlier versions wrote there.
+        Assert.Null(Read(Guid.Empty.ToString()).Workspace.WorkspaceId);
+        Assert.False(Read(Guid.Empty.ToString()).HasPlaceholders);
+        Assert.True(WorkbenchConfig.Parse(Scaffolder.ConfigTemplate(null, null, null, null, null), "/r", null, _ => null).HasPlaceholders);
+    }
+
+    [Theory]
+    [InlineData(true, "It stays on in the tenant and keeps raising alerts, unless apply runs with --prune.")]
+    [InlineData(false, null)]
+    public void Rule_that_is_removed_from_git_goes_on_running(bool enabled, string? expected)
+    {
+        var rule = Make.Live(Make.Scheduled(enabled: enabled));
+        var item = Assert.Single(Planner.Build([], new LiveRules([rule], []), [rule.Document]).Items);
+        Assert.Equal(ChangeKind.Deleted, item.Change);
+        Assert.Equal(expected, item.Consequences.SingleOrDefault());
+    }
+
     [Theory]
     [InlineData("gitops:\n  sources: defender", "Defender")]
     [InlineData("gitops:\n  sources: [Sentinel, sentinel]", "Sentinel")]

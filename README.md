@@ -66,7 +66,7 @@ Two more limits to know about:
    az login
    sentinel-workbench gitops init --provider github \
      --tenant-id <tenant-id> --subscription-id <subscription-id> \
-     --resource-group <resource-group> --workspace <workspace-name> --workspace-id <workspace-guid>
+     --resource-group <resource-group> --workspace <workspace-name>
    ```
 
 3. Check your access, then look around:
@@ -338,7 +338,7 @@ sentinel-workbench gitops apply      # deploy, after asking you to confirm
 | deleted | Removed from Git | Keeps it, unless you add `--prune` |
 | unmanaged | In the tenant, never in Git | Keeps it, unless you add `--prune` |
 
-In a pull request comment, the table also says when a change turns a rule on or off, when a rule acts without an analyst, such as by isolating a device, when it undoes a change made in the tenant, and when it turns on a converted rule while the original in the other product is on too. Those rules come first.
+In a pull request comment, the table also says when a change turns a rule on or off, when a rule acts without an analyst, such as by isolating a device, when it undoes a change made in the tenant, when a rule that is removed from Git stays on in the tenant, and when it turns on a converted rule while the original in the other product is on too. Those rules come first.
 
 For a change made in the tenant, the plan says when that was and who made it. Defender names the person with each detection. For Sentinel rules this needs **Auditing and health monitoring** in Sentinel's settings, and access to query the workspace. Without them, the plan only has the time.
 

@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.22.2
+
+- The table in a pull request comment, and the Drift page, say that a rule which is removed from Git stays on in the tenant and keeps raising alerts. Apply only deletes rules with `--prune`, and the pipelines do not use that by themselves. Before, this was only in a note that is folded away.
+- `gitops init` no longer writes a Workspace ID of zeros when you do not give one. Queries went to a workspace that does not exist. The ID is now looked up in Azure, also when your file still has the zeros.
+
 ## 0.22.1
 
 - `gitops validate`, `gitops plan` and the pull request comment say so when a folder for rules does not exist. With a typing mistake in `gitops.sentinelPath`, there were no rules to deploy, and the pipeline reported success. If you only use one of the two products, leave the other out of `gitops.sources`.

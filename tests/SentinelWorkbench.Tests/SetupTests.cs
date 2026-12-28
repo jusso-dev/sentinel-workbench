@@ -56,7 +56,7 @@ public sealed class SetupTests : IAsyncLifetime
 
         // The placeholder tenant is filled in too, and the comments survive.
         Assert.Equal((Tenant, app.Str("appId")), (_repo.Config.TenantId, _repo.Config.ClientId));
-        Assert.Contains("# The Workspace ID (a GUID)", _repo.Read("sentinel-workbench.yaml"));
+        Assert.Contains("# Queries find the Workspace ID by themselves.", _repo.Read("sentinel-workbench.yaml"));
         Assert.Contains($"https://login.microsoftonline.com/{Tenant}/adminconsent?client_id={app.Str("appId")}", result.Out);
         Assert.DoesNotContain("--tenant", _azArguments);
     }

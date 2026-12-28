@@ -66,6 +66,12 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
         get
         {
             var found = new List<string>();
+            if (Change == ChangeKind.Deleted && Live?.Document.IsEnabled == true)
+            {
+                // Whoever removes the file mostly thinks that this is the end of the rule.
+                found.Add("It stays on in the tenant and keeps raising alerts, unless apply runs with --prune.");
+            }
+
             if (Desired is null || Change == ChangeKind.InSync || (Change == ChangeKind.AutoDisabled && !CanBeRepair))
             {
                 return found;

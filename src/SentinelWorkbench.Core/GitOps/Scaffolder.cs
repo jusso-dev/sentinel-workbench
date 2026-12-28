@@ -55,8 +55,7 @@ public static class Scaffolder
               subscriptionId: {Value(subscriptionId, none)}
               resourceGroup: {Value(resourceGroup, "my-resource-group")}
               name: {Value(workspace, "my-sentinel-workspace")}
-              # The Workspace ID (a GUID) from the Log Analytics workspace overview page.
-              workspaceId: {Value(workspaceId, none)}
+              {(workspaceId is { Length: > 0 } ? $"workspaceId: {Value(workspaceId, "")}" : "# Queries find the Workspace ID by themselves. Set workspaceId only if you may query the workspace but not read it in Azure.")}
 
             auth:
               # auto, azure-cli, browser, device-code, client-secret or oidc
