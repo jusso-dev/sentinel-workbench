@@ -224,7 +224,10 @@ async function readRuns(force, then) {
   if (runs !== before) then();
 }
 
-const problemsOf = rule => rule.source === "sentinel" ? [...runs.issues.filter(i => i.ruleId === rule.id), ...rule.problems] : rule.problems;
+const problemsOf = rule => [...(rule.source === "sentinel" ? runs.issues.filter(i => i.ruleId === rule.id) : []), ...rule.problems, ...(twinIsOn(rule) ? [{ title: "On in both products", detail: rule.alsoOn.note }] : [])];
+
+// The other one may have been turned off here since.
+const twinIsOn = ({ alsoOn }) => !!alsoOn && (ruleData?.rules.find(r => r.source === alsoOn.source && r.id === alsoOn.id)?.status ?? "enabled") === "enabled";
 
 async function rulesView() {
   const filters = readFilters(ruleDefaults);
@@ -319,7 +322,7 @@ async function setEnabled(rule, enabled, after) {
   const cached = ruleData?.rules.find(r => r.source === rule.source && r.id === rule.id);
   if (cached) Object.assign(cached, updated);
   await after(rule);
-  toast(`${rule.name} is ${words(rule.status).toLowerCase()}.`, {
+  toast(`${rule.name} is ${words(rule.status).toLowerCase()}.${updated.alsoOn ? " " + updated.alsoOn.note : ""}`, {
     label: "Undo",
     run: () => setEnabled(rule, !enabled, after).catch(toastError),
   });
@@ -398,9 +401,19 @@ async function ruleView(source, id) {
     if (mine !== visit) return;
     Object.assign(rule, latest);
     show();
+    findTwin();
+  }
+
+  // Reads every rule of the other product, so the page does not wait for it.
+  async function findTwin() {
+    const { alsoOn } = rule.status === "enabled" ? await api(`/rules/${source}/${encodeURIComponent(id)}/twin`).catch(() => ({})) : {};
+    if (mine !== visit) return;
+    rule.alsoOn = alsoOn;
+    showProblems();
   }
 
   show();
+  findTwin();
   if (source === "sentinel") readRuns(false, () => { if (mine === visit) showProblems(); });
   if (kql) {
     kql.input.addEventListener("input", changed);

@@ -127,6 +127,31 @@ internal static class LiveCheck
         return await workbench.Defender.SetEnabledAsync(id, enabled, cancellationToken);
     }
 
+    /// <summary>
+    /// The rule of the other product that looks for the same as this one and is on as well, or null. This is only advice, so
+    /// nobody has to wait long for it, and nothing fails without access to the other product.
+    /// </summary>
+    public static async Task<RuleDocument?> AlsoOnAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
+    {
+        if (!rule.IsEnabled)
+        {
+            return null;
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            return new Twins(rule.Source == RuleSource.Sentinel
+                ? [.. (await workbench.Defender.ListAsync(deadline.Token)).Select(RuleDocument.From)]
+                : [.. (await workbench.Sentinel.ListAsync(deadline.Token)).Rules.Select(RuleDocument.From)]).Of(rule);
+        }
+        catch (Exception ex) when (ex is WorkbenchException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return null;
+        }
+    }
+
     /// <summary>A rule that was turned off for failing would only fail again, while its status says that it is detecting.</summary>
     public static async Task RequireWorkingAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
     {

@@ -71,6 +71,36 @@ test("a query that a colleague changed is not replaced", async t => {
   assert.equal(await page.asksBeforeClosing(), false);
 });
 
+test("a rule that is on in both products says so, until one is turned off", async t => {
+  const { page, rule } = await workbench(t);
+  const DEFENDER = "#/rules/defender/office-encoded-powershell";
+  await rule(SPRAY, { displayName: "Encoded PowerShell launched by Office" });
+  await page.go("#/rules?status=attention");
+  const names = () => page.run(() => [...document.querySelectorAll("tbody .name")].filter(n => n.textContent.includes("On in both products")).map(n => n.querySelector("a").hash).sort());
+  // The list was read before the rule got this name.
+  await page.click("Refresh");
+  await page.wait("both rules", () => [...document.querySelectorAll("tbody .name")].filter(n => n.textContent.includes("On in both products")).length === 2);
+  assert.deepEqual(await names(), [DEFENDER, RULE]);
+
+  await page.go(DEFENDER);
+  await page.wait("the note", () => document.querySelector("main .note.warning")?.textContent.includes("The Sentinel rule 'Encoded PowerShell launched by Office' is on too"));
+  await page.click("Disable rule");
+  await page.wait("the note to go", () => !document.querySelector("main .note.warning"));
+
+  // Turning it back on is when it matters most.
+  await page.click("Enable rule");
+  await page.wait("the message", () => [...document.querySelectorAll(".toast")].some(n => n.textContent.includes("is enabled. The Sentinel rule")));
+  await page.wait("the note", () => document.querySelector("main .note.warning")?.textContent.startsWith("On in both products."));
+
+  await page.go(RULE);
+  await page.wait("the note", () => document.querySelector("main .note.warning")?.textContent.includes("The custom detection"));
+  await page.click("Disable rule");
+  await page.wait("the change", () => [...document.querySelectorAll("button")].some(b => b.textContent === "Enable rule"));
+  await page.go("#/rules?status=attention");
+  assert.deepEqual(await names(), []);
+  assert.deepEqual(page.faults, []);
+});
+
 test("a colleague's change to another setting does not cost the edit", async t => {
   const { page, rule } = await workbench(t);
   await page.go(RULE);

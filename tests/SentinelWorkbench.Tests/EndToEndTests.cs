@@ -346,6 +346,40 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains("Both are on, so both raise alerts. Turn one of them off.", (await Run("detections", "migrate", "--rule", Spray)).Out);
     }
 
+    [Fact]
+    public async Task Turning_on_a_rule_that_is_on_in_the_other_product_is_pointed_out()
+    {
+        const string Spray = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        const string SentinelIsOn = "warning: The Sentinel rule 'Password spray against Entra ID accounts' is on too, so both may raise alerts for the same events. Turn one of them off.";
+        const string DefenderIsOn = "warning: The custom detection 'Renamed since' is on too, so both may raise alerts for the same events. Turn one of them off.";
+        _tenant.Detections[Spray] = Make.Detection(Spray, "Renamed since", status: "disabled");
+
+        var on = await Run("detections", "enable", Spray);
+        Assert.Equal((0, "Renamed since is enabled.", SentinelIsOn), (on.ExitCode, on.Out.Trim(), on.Error.Trim()));
+        Assert.Equal("", (await Run("rules", "disable", Spray)).Error);
+        Assert.Equal(DefenderIsOn, (await Run("rules", "enable", Spray)).Error.Trim());
+
+        // From a file. One that was on before is not news.
+        await Run("rules", "export", "--id", Spray, "--dir", "x");
+        const string File = "x/password-spray-against-entra-id-accounts.yaml";
+        _repo.Write(File, _repo.Read(File).Replace("severity: High", "severity: Low"));
+        Assert.Equal("", (await Run("rules", "apply", "--file", File, "--yes")).Error);
+        await Run("rules", "disable", Spray);
+        Assert.Equal(DefenderIsOn, (await Run("rules", "apply", "--file", File, "--yes")).Error.Trim());
+
+        // A new one that is made from a file which has it on.
+        _tenant.Detections.Remove(Spray);
+        var made = Make.Live(Make.Detection(Spray, "Made by hand")).Document;
+        _repo.Write("made.yaml", made.ToYaml(null));
+        Assert.Contains(SentinelIsOn, (await Run("detections", "create", "--file", "made.yaml", "--yes")).Error);
+
+        // It is only advice, so nothing fails without access to the other product.
+        await Run("rules", "disable", Spray);
+        _tenant.GraphRoles.Clear();
+        var alone = await Run("rules", "enable", Spray);
+        Assert.Equal((0, ""), (alone.ExitCode, alone.Error));
+    }
+
     [Theory]
     [InlineData("origin/HEAD")] // On a branch for a pull request.
     [InlineData("@{upstream}")] // On main.
@@ -1394,6 +1428,25 @@ public sealed class WebServerTests : IAsyncLifetime
         var (status, updated) = await Send(HttpMethod.Post, "/api/rules/defender/office-encoded-powershell/enabled", """{"enabled":false}""");
         Assert.Equal((HttpStatusCode.OK, "disabled"), (status, updated.Str("status")));
         Assert.Equal("disabled", (string)_tenant.Detections["office-encoded-powershell"]["status"]!);
+    }
+
+    [Fact]
+    public async Task Rule_that_is_on_in_both_products_says_so()
+    {
+        const string Spray = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        _tenant.Detections[Spray] = Make.Detection(Spray, "Renamed since");
+        async Task<Dictionary<string, string?>> Twins() => (await Send(HttpMethod.Get, "/api/rules")).Body.Arr("rules")!
+            .Where(r => r.Obj("alsoOn") is not null).ToDictionary(r => $"{r.Str("source")}/{r.Str("id")}", r => r.Str("alsoOn", "note"));
+
+        var twins = await Twins();
+        Assert.Equal([$"defender/{Spray}", $"sentinel/{Spray}"], twins.Keys.Order());
+        Assert.StartsWith("The custom detection 'Renamed since' is on too", twins[$"sentinel/{Spray}"]);
+        Assert.Equal(twins[$"defender/{Spray}"], (await Send(HttpMethod.Get, $"/api/rules/defender/{Spray}/twin")).Body.Str("alsoOn", "note"));
+
+        Assert.Null((await Send(HttpMethod.Post, $"/api/rules/sentinel/{Spray}/enabled", """{"enabled":false}""")).Body["alsoOn"]);
+        Assert.Empty(await Twins());
+        Assert.Null((await Send(HttpMethod.Get, $"/api/rules/defender/{Spray}/twin")).Body["alsoOn"]);
+        Assert.Equal(("defender", Spray), (await Send(HttpMethod.Post, $"/api/rules/sentinel/{Spray}/enabled", """{"enabled":true}""")).Body.Obj("alsoOn") is { } on ? (on.Str("source")!, on.Str("id")!) : default);
     }
 
     [Fact]

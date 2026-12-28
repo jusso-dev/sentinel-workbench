@@ -279,7 +279,17 @@ internal static class GitOpsCommands
         var question = (actions.Count == 0 ? "" : $"This rule acts without an analyst ({string.Join(", ", actions)}). ") + "Apply this change?";
 
         // Naming one rule on the command line is an explicit request, so an auto-disabled rule is turned back on.
-        return context.Host.Confirm(question, yes) ? await ApplyPlan(context, workbench, plan, new ApplyOptions(ReenableAutoDisabled: true), cancellationToken) : 1;
+        if (!context.Host.Confirm(question, yes) || await ApplyPlan(context, workbench, plan, new ApplyOptions(ReenableAutoDisabled: true), cancellationToken) != 0)
+        {
+            return 1;
+        }
+
+        foreach (var turnedOn in plan.Items.Where(i => i.Desired is { IsEnabled: true } && i.Live?.Document.IsEnabled != true))
+        {
+            await RuleCommands.WarnAlsoOn(context, workbench, turnedOn.Desired!, cancellationToken);
+        }
+
+        return 0;
     }
 
     public static async Task<int> ApplyPlan(CommandContext context, Workbench workbench, Plan plan, ApplyOptions options, CancellationToken cancellationToken)

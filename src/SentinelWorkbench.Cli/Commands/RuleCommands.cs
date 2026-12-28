@@ -104,10 +104,15 @@ internal static class RuleCommands
             var found = await RuleLookup.SentinelAsync(workbench, parse.GetValue(id)!, cancellationToken);
             var rule = await LiveCheck.SetSentinelAsync(workbench, found.Id, enabled, cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.CleanDisplayName)} is {Status(rule)}.");
+            await WarnAlsoOn(context, workbench, RuleDocument.From(rule), cancellationToken);
             return 0;
         });
         return command;
     }
+
+    /// <summary>Says when a rule that was just turned on has a twin in the other product that is on too.</summary>
+    public static async Task WarnAlsoOn(CommandContext context, Workbench workbench, RuleDocument rule, CancellationToken cancellationToken) =>
+        Warn(context, await LiveCheck.AlsoOnAsync(workbench, rule, cancellationToken) is { } twin ? Text.Printable(Twins.Note(twin)) : null);
 
     private static Option<string> FileOption() => new("--file", "-f") { Description = "Rule YAML file.", Required = true };
 

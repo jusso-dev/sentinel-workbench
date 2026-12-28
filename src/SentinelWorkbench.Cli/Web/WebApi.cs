@@ -106,9 +106,20 @@ internal static class WebApi
             return Json(Detail(Row(rule), RuleDocument.From(rule)));
         });
         api.MapPost("/rules/sentinel/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
-            Json(Row(await LiveCheck.SetSentinelAsync(workbench, id, body.Enabled, cancellationToken))));
+        {
+            var rule = await LiveCheck.SetSentinelAsync(workbench, id, body.Enabled, cancellationToken);
+            return Json(WithTwin(Row(rule), await LiveCheck.AlsoOnAsync(workbench, RuleDocument.From(rule), cancellationToken)));
+        });
         api.MapPost("/rules/defender/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
-            Json(Row(await LiveCheck.SetDefenderAsync(workbench, id, body.Enabled, cancellationToken))));
+        {
+            var rule = await LiveCheck.SetDefenderAsync(workbench, id, body.Enabled, cancellationToken);
+            return Json(WithTwin(Row(rule), await LiveCheck.AlsoOnAsync(workbench, RuleDocument.From(rule), cancellationToken)));
+        });
+
+        // Apart from the rule itself, because it reads every rule of the other product, and the page should not wait for that.
+        api.MapGet("/rules/{source}/{id}/twin", async (string source, string id, CancellationToken cancellationToken) =>
+            Json(WithTwin([], await LiveCheck.AlsoOnAsync(workbench, RuleSources.Parse(source) == RuleSource.Sentinel
+                ? RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)) : RuleDocument.From(await workbench.Defender.GetAsync(id, cancellationToken)), cancellationToken))));
         api.MapPut("/rules/sentinel/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
         {
             await CheckAsync(workbench, RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
@@ -224,13 +235,11 @@ internal static class WebApi
         var problems = new JsonArray();
         var sentinel = workbench.Sentinel.ListAsync(cancellationToken);
         var defender = workbench.Defender.ListAsync(cancellationToken);
+        var read = new List<(JsonObject Row, RuleDocument Rule)>();
         try
         {
             var list = await sentinel;
-            foreach (var rule in list.Rules)
-            {
-                rules.Add((JsonNode)Row(rule));
-            }
+            read.AddRange(list.Rules.Select(r => (Row(r), RuleDocument.From(r))));
 
             if (list.Warning is not null)
             {
@@ -244,19 +253,30 @@ internal static class WebApi
 
         try
         {
-            foreach (var rule in await defender)
-            {
-                rules.Add((JsonNode)Row(rule));
-            }
+            read.AddRange((await defender).Select(r => (Row(r), RuleDocument.From(r))));
         }
         catch (WorkbenchException ex)
         {
             problems.Add((JsonNode)Problem("defender", Describe(ex)));
         }
 
+        var bySource = read.ToLookup(r => r.Rule.Source, r => r.Rule);
+        var (inSentinel, inDefender) = (new Twins([.. bySource[RuleSource.Sentinel]]), new Twins([.. bySource[RuleSource.Defender]]));
+        foreach (var (row, rule) in read)
+        {
+            rules.Add((JsonNode)WithTwin(row, rule.IsEnabled ? (rule.Source == RuleSource.Sentinel ? inDefender : inSentinel).Of(rule) : null));
+        }
+
         return Json(new JsonObject { ["rules"] = rules, ["problems"] = problems });
 
         static JsonObject Problem(string source, ErrorResponse error) => new() { ["source"] = source, ["error"] = error.Error, ["fix"] = error.Fix };
+    }
+
+    /// <summary>Adds the rule of the other product that is on as well, so that both may raise alerts.</summary>
+    private static JsonObject WithTwin(JsonObject row, RuleDocument? twin)
+    {
+        row["alsoOn"] = twin is null ? null : new JsonObject { ["source"] = twin.Source.Key(), ["id"] = twin.Id, ["note"] = Twins.Note(twin) };
+        return row;
     }
 
     private static JsonObject Row(AlertRule rule) => new()
