@@ -2,8 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.24.4
+## 0.24.5
 
+- A pipeline outlasts a short outage of the services that sign it in. When GitHub's token service or Entra ID is busy, the request is repeated up to three times, as GitHub's own client does. Before, one such answer ended the whole plan or apply.
+- When a sign-in service stays unavailable, the message says that. A fault at GitHub was reported as a missing `id-token: write` permission, a dropped connection to it as a fault in this program, and a sign-in without an answer only as "Cancelled".
 - `kql run` searches far enough back for a query that writes its time as `now(-5d)`, `now() - 5d` or `ago(period + delay)`. Before, only a plain `ago(5d)` or a name for one counted, so such a query was run over the last 24 hours, and nothing said that older events were left out.
 - `gitops validate` and `rules health` read the same forms, and `startofday(ago(14d))`, when they check whether a rule is given all the data that its query looks for.
 - A rule that already reads 14 days, the most that Sentinel allows, is no longer told to raise `queryPeriod`.

@@ -152,7 +152,7 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
         || (status is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
             && (method == HttpMethod.Get || method == HttpMethod.Put || method == HttpMethod.Delete));
 
-    private static TimeSpan RetryDelay(HttpResponseMessage response, int attempt)
+    internal static TimeSpan RetryDelay(HttpResponseMessage response, int attempt)
     {
         // Microsoft counts most requests by the minute, such as 10 new detections. So without a time to wait, the
         // attempts have to stretch over more than one.

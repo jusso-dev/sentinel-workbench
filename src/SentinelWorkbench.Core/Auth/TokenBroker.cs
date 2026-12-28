@@ -74,7 +74,7 @@ public sealed class TokenBroker(Func<ApiResource, ITokenSource> choose, TimeProv
         ITokenSource Secret() => new ClientSecretTokenSource(Entra(), Client(),
             env("AZURE_CLIENT_SECRET") ?? throw new AuthException("AZURE_CLIENT_SECRET is not set."));
         ITokenSource Oidc() => new FederatedTokenSource(Entra(), Client(),
-            Assertion(http, env) ?? throw new AuthException(
+            Assertion(http, env, time) ?? throw new AuthException(
                 "No workload identity token is available.",
                 "On GitHub Actions add 'permissions: id-token: write' to the job. Elsewhere set AZURE_FEDERATED_TOKEN_FILE."));
 
@@ -94,7 +94,7 @@ public sealed class TokenBroker(Func<ApiResource, ITokenSource> choose, TimeProv
                         return Secret();
                     }
 
-                    if (Assertion(http, env) is not null)
+                    if (Assertion(http, env, time) is not null)
                     {
                         return Oidc();
                     }
@@ -114,11 +114,11 @@ public sealed class TokenBroker(Func<ApiResource, ITokenSource> choose, TimeProv
         return new TokenBroker(choose, time);
     }
 
-    private static IFederatedAssertion? Assertion(HttpClient http, Func<string, string?> env)
+    private static IFederatedAssertion? Assertion(HttpClient http, Func<string, string?> env, TimeProvider time)
     {
         if (env("ACTIONS_ID_TOKEN_REQUEST_URL") is { Length: > 0 } url && env("ACTIONS_ID_TOKEN_REQUEST_TOKEN") is { Length: > 0 } token)
         {
-            return new GitHubActionsAssertion(http, url, token);
+            return new GitHubActionsAssertion(http, url, token, time);
         }
 
         if (env("AZURE_FEDERATED_TOKEN_FILE") is { Length: > 0 } file)

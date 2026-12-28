@@ -42,25 +42,30 @@ public interface IFederatedAssertion
 }
 
 /// <summary>Asks the GitHub Actions runner for a fresh ID token. Needs "id-token: write" on the job.</summary>
-public sealed class GitHubActionsAssertion(HttpClient http, string requestUrl, string requestToken) : IFederatedAssertion
+public sealed class GitHubActionsAssertion(HttpClient http, string requestUrl, string requestToken, TimeProvider time) : IFederatedAssertion
 {
     public string Name => "GitHub Actions OIDC";
 
     public async Task<string> GetAsync(CancellationToken cancellationToken)
     {
-        var separator = requestUrl.Contains('?') ? '&' : '?';
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{requestUrl}{separator}audience={Uri.EscapeDataString("api://AzureADTokenExchange")}");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", requestToken);
-        using var response = await http.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        var url = new Uri($"{requestUrl}{(requestUrl.Contains('?') ? '&' : '?')}audience={Uri.EscapeDataString("api://AzureADTokenExchange")}");
+        var (status, text) = await TokenRequest.SendAsync(url.Host, SendAsync, repeatable: true, time, cancellationToken);
+        if ((int)status is < 200 or >= 300)
         {
             throw new AuthException(
-                $"GitHub Actions did not issue an ID token (HTTP {(int)response.StatusCode}).",
+                $"GitHub Actions did not issue an ID token (HTTP {(int)status}).",
                 "Add 'permissions: id-token: write' to the job. Pull requests from forks never receive one.");
         }
 
-        var body = JsonNodes.ParseObject(await response.Content.ReadAsStringAsync(cancellationToken), "The GitHub ID token response");
+        var body = JsonNodes.ParseObject(text, "The GitHub ID token response");
         return body.Str("value") ?? throw new AuthException("The GitHub ID token response had no value.");
+
+        async Task<HttpResponseMessage> SendAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", requestToken);
+            return await http.SendAsync(request, cancellationToken);
+        }
     }
 }
 

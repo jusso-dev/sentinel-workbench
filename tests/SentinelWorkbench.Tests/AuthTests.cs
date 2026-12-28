@@ -102,6 +102,96 @@ public sealed class AuthTests : IDisposable
         Assert.Equal("https://graph.microsoft.com/.default", http.Requests[1].Form["scope"]);
     }
 
+    private const string BusyJson = """{"error":"temporarily_unavailable","error_description":"AADSTS90033: The service is temporarily unavailable.\r\nTrace ID: 1"}""";
+
+    /// <summary>Signs in the way a GitHub pipeline does. Each service gives the next of its answers, and the last one again and again.</summary>
+    private async Task<(AccessToken? Token, AuthException? Error, List<SentRequest> Requests, List<double> Waits)> PipelineAsync(Func<HttpResponseMessage>[] github, Func<HttpResponseMessage>[] entra)
+    {
+        var (g, e) = (0, 0);
+        var http = new FakeHttp(r => r.Url.Host == "actions.example" ? github[Math.Min(g++, github.Length - 1)]() : entra[Math.Min(e++, entra.Length - 1)]());
+        var time = new NoWaiting();
+        var env = new Dictionary<string, string> { ["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://actions.example/token?v=1", ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "runner" };
+        var broker = TokenBroker.Create(new AuthSettings("oidc", "tenant-1", "client-1"), new HttpClient(http), Endpoints.Public, new FakeProcesses((_, _) => null), new SessionStore(_home), env.GetValueOrDefault, time);
+        try
+        {
+            return (await broker.GetTokenAsync(ApiResource.Graph, default), null, http.Requests, time.Seconds.Where(s => s > 0).ToList());
+        }
+        catch (AuthException ex)
+        {
+            return (null, ex, http.Requests, time.Seconds.Where(s => s > 0).ToList());
+        }
+    }
+
+    private static readonly Func<HttpResponseMessage> GitHubToken = () => Make.Json("""{"value":"github-jwt"}""");
+    private static readonly Func<HttpResponseMessage> EntraToken = () => Make.Json(TokenJson);
+    private static readonly Func<HttpResponseMessage> Gateway = () => new(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("<html>Service unavailable</html>") };
+
+    [Fact]
+    public async Task Pipeline_sign_in_outlasts_a_short_outage()
+    {
+        var limited = () =>
+        {
+            var response = Make.Json("{}", HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(TimeSpan.FromSeconds(7));
+            return response;
+        };
+
+        var (token, _, requests, waits) = await PipelineAsync([Gateway, () => throw new HttpRequestException(HttpRequestError.ResponseEnded), GitHubToken],
+            [() => Make.Json(BusyJson, HttpStatusCode.BadRequest), limited, EntraToken]);
+
+        Assert.Equal("at", token!.Value);
+        Assert.Equal(6, requests.Count);
+        Assert.Equal([2, 0.5, 2, 7], waits);
+    }
+
+    [Fact]
+    public async Task Outage_of_a_token_service_is_not_blamed_on_the_settings()
+    {
+        var github = await PipelineAsync([Gateway], [EntraToken]);
+        Assert.Equal("Could not sign in: actions.example is not available at the moment (HTTP 503, 4 attempts).", github.Error!.Message);
+        Assert.DoesNotContain("id-token", github.Error.Fix);
+        Assert.Equal(4, github.Requests.Count);
+
+        var entra = await PipelineAsync([GitHubToken], [() => Make.Json(BusyJson, HttpStatusCode.BadRequest)]);
+        Assert.Equal("Could not sign in: login.microsoftonline.com is not available at the moment (HTTP 400, 4 attempts). AADSTS90033: The service is temporarily unavailable.", entra.Error!.Message);
+    }
+
+    [Fact]
+    public async Task Refusal_by_a_token_service_is_final()
+    {
+        var github = await PipelineAsync([() => Make.Json("{}", HttpStatusCode.Forbidden)], [EntraToken]);
+        Assert.Contains("id-token: write", github.Error!.Fix);
+        Assert.Single(github.Requests);
+
+        var entra = await PipelineAsync([GitHubToken], [() => Make.Json("""{"error":"invalid_client","error_description":"AADSTS700213: No matching federated identity."}""", HttpStatusCode.BadRequest)]);
+        Assert.Contains("federated credential", entra.Error!.Fix);
+        Assert.Equal(2, entra.Requests.Count);
+        Assert.Empty(entra.Waits);
+    }
+
+    [Fact]
+    public async Task Token_service_that_cannot_be_reached_is_named()
+    {
+        var unreachable = await PipelineAsync([() => throw new HttpRequestException(HttpRequestError.NameResolutionError)], [EntraToken]);
+        Assert.Equal("Could not reach actions.example to sign in: a host name could not be found.", unreachable.Error!.Message);
+
+        var silent = await PipelineAsync([GitHubToken], [() => throw new TaskCanceledException("", new TimeoutException())]);
+        Assert.Equal("Could not sign in: login.microsoftonline.com did not answer in time.", silent.Error!.Message);
+    }
+
+    [Fact]
+    public async Task Sign_in_code_that_may_have_arrived_is_not_sent_again()
+    {
+        var http = new FakeHttp(_ => throw new HttpRequestException(HttpRequestError.ResponseEnded));
+        var entra = new EntraTokenClient(new HttpClient(http), Endpoints.Public, "tenant-1", new NoWaiting());
+
+        await Assert.ThrowsAsync<AuthException>(() => entra.RequestTokenAsync(new() { ["grant_type"] = "authorization_code", ["code"] = "c" }, default));
+        Assert.Single(http.Requests);
+
+        await Assert.ThrowsAsync<AuthException>(() => entra.RequestTokenAsync(new() { ["grant_type"] = "refresh_token" }, default));
+        Assert.Equal(4, http.Requests.Count);
+    }
+
     [Fact]
     public async Task Federated_token_file_is_read_again_for_each_exchange()
     {

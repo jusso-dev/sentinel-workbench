@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
-using SentinelWorkbench.Http;
 
 namespace SentinelWorkbench.Auth;
 
@@ -18,19 +17,10 @@ public sealed class EntraTokenClient(HttpClient http, Endpoints endpoints, strin
 
     public async Task<(JsonObject Body, bool Success)> PostAsync(string path, Dictionary<string, string> form, CancellationToken cancellationToken)
     {
-        try
-        {
-            // A sign-in code works once, so a request that may have arrived is not sent again.
-            using var response = await ConnectionRetry.SendAsync(() => http.PostAsync(Url(path), new FormUrlEncodedContent(form), cancellationToken), onlyReads: false,
-                (wait, token) => Task.Delay(wait, time, token), cancellationToken);
-            var body = JsonNodes.ParseObject(await response.Content.ReadAsStringAsync(cancellationToken), "The Entra ID response");
-            return (body, response.IsSuccessStatusCode);
-        }
-        catch (HttpRequestException ex)
-        {
-            var (reason, fix) = ConnectionFailure.Explain(ex);
-            throw new AuthException($"Could not reach {endpoints.Login.Host} to sign in: {reason}.", fix, ex);
-        }
+        // A sign-in code works once, so a request with one is not sent again when it may have arrived.
+        var repeatable = form.GetValueOrDefault("grant_type") is "client_credentials" or "refresh_token";
+        var (status, text) = await TokenRequest.SendAsync(endpoints.Login.Host, () => http.PostAsync(Url(path), new FormUrlEncodedContent(form), cancellationToken), repeatable, time, cancellationToken);
+        return (JsonNodes.ParseObject(text, "The Entra ID response"), (int)status is >= 200 and < 300);
     }
 
     public async Task<JsonObject> RequestTokenAsync(Dictionary<string, string> form, CancellationToken cancellationToken)

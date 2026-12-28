@@ -44,6 +44,18 @@ internal sealed class FakeHttp(Func<SentRequest, HttpResponseMessage> respond) :
     }
 }
 
+/// <summary>Remembers how long the program wanted to wait, and does not wait.</summary>
+internal sealed class NoWaiting : TimeProvider
+{
+    public List<double> Seconds { get; } = [];
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        Seconds.Add(dueTime.TotalSeconds);
+        return System.CreateTimer(callback, state, TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+    }
+}
+
 internal sealed class FakeTokens(string? token = null) : ITokenSource
 {
     public string Describe(ApiResource resource) => "test token";
