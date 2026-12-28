@@ -298,3 +298,61 @@ public sealed class KqlTests
         Assert.DoesNotContain(LineDiff.Between("same", "same"), l => l[0] != ' ');
     }
 }
+
+public sealed class TableTests
+{
+    private const string Id = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+
+    private static (string[] Lines, string? LeftOut) Print(int width, params string[][] rows)
+    {
+        var output = new StringWriter();
+        var left = Table.Write(output, ["Status", "Name", "Detail", "ID"], rows, width);
+        return (output.ToString().ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'), left);
+    }
+
+    [Fact]
+    public void Wide_window_shows_all_on_one_line() =>
+        Assert.Equal(["Status  Name   Detail  ID", $"------  -----  ------  {new string('-', 36)}", $"on      Spray  Fine    {Id}"], Print(100, ["on", "Spray", "Fine", Id]).Lines);
+
+    [Theory]
+    [InlineData(120, true)]
+    [InlineData(100, true)]
+    [InlineData(90, false)]
+    [InlineData(60, false)]
+    public void Narrow_window_loses_no_text_and_never_shows_half_an_id(int width, bool showsId)
+    {
+        const string Name = "Password spray against Entra ID accounts", Detail = "The query looks back 14 days, but the rule only gives it the last hour, so its result is wrong.";
+        var (lines, left) = Print(width, ["on", Name, Detail, Id], ["off", "Short", "Fine", Id]);
+        Assert.All(lines, l => Assert.True(l.Length <= width, l));
+        Assert.Equal((showsId, showsId ? null : "ID"), (lines.Any(l => l.Contains(Id)), left));
+        Assert.DoesNotContain(lines, l => l.Contains("..."));
+        Assert.True(showsId || !lines.Any(l => l.Contains(Id[..8])));
+
+        // Reading a column from top to bottom gives the text back.
+        var starts = lines[1].Select((c, i) => (c, i)).Where(p => p.c == '-' && (p.i == 0 || lines[1][p.i - 1] == ' ')).Select(p => p.i).Append(width).ToList();
+        var row = lines.Skip(2).TakeWhile(l => !l.StartsWith("off", StringComparison.Ordinal)).Select(l => l.PadRight(width)).ToList();
+        string Column(int c) => string.Join(' ', row.Select(l => l[starts[c]..starts[c + 1]].Trim())).Trim();
+        Assert.Equal((Name, Detail), (Column(1), Column(2)));
+    }
+
+    [Theory]
+    [InlineData("one two three", 7, "one two|three")]
+    [InlineData("one two three", 8, "one two|three")]
+    [InlineData("abcdefghij", 4, "abcd|efgh|ij")]
+    [InlineData("ab\U0001F525cd", 3, "ab|\U0001F525c|d")]
+    [InlineData("", 5, "")]
+    [InlineData("fits", 4, "fits")]
+    public void Text_is_wrapped_between_words_and_never_inside_a_character(string text, int width, string expected) =>
+        Assert.Equal(expected, string.Join('|', Text.Wrap(text, width)));
+
+    [Fact]
+    public void Query_results_stay_on_one_line_for_each_row()
+    {
+        var output = new StringWriter();
+        Table.WriteData(output, ["ID", "Command"], [["1", new string('x', 60) + "\U0001F525"], ["2", "short"]], 30);
+        var lines = output.ToString().ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+        Assert.Equal(4, lines.Length);
+        Assert.EndsWith("xxx...", lines[2]);
+        Assert.Equal("ab...", Text.Shorten("ab\U0001F525cdef", 6));
+    }
+}

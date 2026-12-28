@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.24.1
+
+- Lists are readable in a terminal of normal width. At 100 columns, names, IDs and explanations were all cut off, so `rules health` ended after a few words and neither the name nor the ID could be copied into the next command. Long texts now go on in the next line. An ID is shown as a whole, or left out when there is no room, because the name in quotes works just as well.
+- `kql run` still has one line for each row. An emoji at the end of a text that is cut off is no longer broken.
+
 ## 0.24.0
 
 - `detections migrate` names the Sentinel automation rules that stop working when you convert a rule. An automation rule can be limited to certain analytics rules, and none of them supports custom detections yet. So what it did for this rule, such as running a playbook, ends without a message when you turn the rule off. A rule that has one now "needs changes", and was called ready before.

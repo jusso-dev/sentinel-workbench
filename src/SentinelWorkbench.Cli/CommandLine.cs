@@ -130,7 +130,16 @@ public sealed class CommandContext(CliHost host)
         host.Out.WriteLine(host.Out is PipelineLog ? PipelineLog.Json(json) : json);
     }
 
-    public void WriteTable(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string?>> rows) => Table.Write(host.Out, headers, rows, host.Width);
+    public void WriteTable(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string?>> rows)
+    {
+        if (Table.Write(host.Out, headers, rows, host.Width) is { } left)
+        {
+            host.Out.WriteLine($"'{left}' does not fit in this window. Use a name in quotes instead, or add -o json.");
+        }
+    }
+
+    /// <summary>Prints what a query returned.</summary>
+    public void WriteData(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string?>> rows) => Table.WriteData(host.Out, headers, rows, host.Width);
 
     public static JsonArray ToArray(IEnumerable<JsonObject> items)
     {

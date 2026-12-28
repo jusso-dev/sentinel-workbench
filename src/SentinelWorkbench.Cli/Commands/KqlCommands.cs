@@ -50,7 +50,7 @@ internal static class KqlCommands
                     Csv.Write(context.Host.Out, headers, result.Rows.Select(r => r.Select(v => (KqlCells.Text(v), v?.GetValueKind() is not JsonValueKind.Number)).ToList()));
                     break;
                 default:
-                    context.WriteTable(headers, result.Rows.Select(r => r.Select(KqlCells.Text).ToArray()));
+                    context.WriteData(headers, result.Rows.Select(r => r.Select(KqlCells.Text).ToArray()));
                     context.Host.Out.WriteLine($"{result.Rows.Count} rows.");
                     break;
             }
@@ -247,7 +247,7 @@ internal static class KqlCommands
             if (shown > 0)
             {
                 output.WriteLine();
-                context.WriteTable([.. result.Columns.Select(c => c.Name)], result.Rows.Take(shown).Select(r => r.Select(KqlCells.Text).ToArray()));
+                context.WriteData([.. result.Columns.Select(c => c.Name)], result.Rows.Take(shown).Select(r => r.Select(KqlCells.Text).ToArray()));
                 if (count > shown)
                 {
                     output.WriteLine($"{count - shown:N0} more. Use --rows to see them.");

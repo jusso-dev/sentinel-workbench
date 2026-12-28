@@ -84,40 +84,111 @@ public static class Text
         return output.ToString();
     }
 
-    public static string Shorten(string value, int width) => value.Length <= width ? value : value[..Math.Max(1, width - 3)] + "...";
+    public static string Shorten(string value, int width) => value.Length <= width ? value : value[..Whole(value, Math.Max(1, width - 3))] + "...";
+
+    /// <summary>Breaks a text into lines, between words where that is possible.</summary>
+    public static IReadOnlyList<string> Wrap(string value, int width)
+    {
+        var lines = new List<string>();
+        var rest = value.AsSpan().TrimEnd();
+        while (rest.Length > width)
+        {
+            var space = rest[..(width + 1)].LastIndexOf(' ');
+            var end = space > 0 ? space : Whole(rest, width);
+            lines.Add(rest[..end].TrimEnd().ToString());
+            rest = rest[end..].TrimStart();
+        }
+
+        lines.Add(rest.ToString());
+        return lines;
+    }
+
+    /// <summary>One less when a character such as an emoji, which takes two places, would be cut in half there.</summary>
+    private static int Whole(ReadOnlySpan<char> value, int length) => length > 1 && char.IsHighSurrogate(value[length - 1]) ? length - 1 : length;
 }
 
 public static class Table
 {
-    /// <summary>Prints aligned columns. The widest columns shrink first when the terminal is narrow.</summary>
-    public static void Write(TextWriter output, IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string?>> rows, int width)
+    private const int Gap = 2;
+
+    /// <summary>What people copy into the next command. Half of it is of no use, so it is shown as a whole or not at all.</summary>
+    private static readonly string[] Identifiers = ["ID", "Short name"];
+
+    /// <summary>
+    /// Prints aligned columns. When the terminal is narrow, long texts go on in the next line and nothing is lost. If that is not
+    /// enough, the identifiers are left out.
+    /// </summary>
+    /// <returns>The heading of the column that was left out, or null.</returns>
+    public static string? Write(TextWriter output, IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string?>> rows, int width)
     {
-        var cells = rows.Select(r => r.Select(c => Text.Printable(c)).ToArray()).ToList();
-        var widths = headers.Select((h, i) => Math.Max(h.Length, cells.Count == 0 ? 0 : cells.Max(r => i < r.Length ? r[i].Length : 0))).ToArray();
-        const int Gap = 2;
+        const int Readable = 24;
+        var cells = Cells(rows);
+        var columns = Enumerable.Range(0, headers.Count).ToList();
+        var widths = Natural(headers, cells);
+        string? left = null;
+        if (!Shrink(columns.Where(c => !Identifiers.Contains(headers[c])), Readable))
+        {
+            left = headers.FirstOrDefault(Identifiers.Contains);
+            columns.RemoveAll(c => Identifiers.Contains(headers[c]));
+            widths = Natural(headers, cells);
+            Shrink(columns, 12);
+        }
+
+        Line(output, columns.Select(c => (Text.Shorten(headers[c], widths[c]), widths[c])));
+        Line(output, columns.Select(c => (new string('-', widths[c]), widths[c])));
+        foreach (var row in cells)
+        {
+            var lines = columns.Select(c => Text.Wrap(c < row.Length ? row[c] : "", widths[c])).ToList();
+            for (var i = 0; i < lines.Max(l => l.Count); i++)
+            {
+                Line(output, columns.Select((c, at) => (i < lines[at].Count ? lines[at][i] : "", widths[c])));
+            }
+        }
+
+        return left;
+
+        bool Shrink(IEnumerable<int> which, int least)
+        {
+            var list = which.ToList();
+            while (columns.Sum(c => widths[c]) + (Gap * (columns.Count - 1)) > width)
+            {
+                var widest = list.MaxBy(c => widths[c]);
+                if (list.Count == 0 || widths[widest] <= least)
+                {
+                    return false;
+                }
+
+                widths[widest]--;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>The same for the result of a query, which can hold anything. Each row stays on one line, and what does not fit is cut off.</summary>
+    public static void WriteData(TextWriter output, IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string?>> rows, int width)
+    {
+        var cells = Cells(rows);
+        var widths = Natural(headers, cells);
         while (widths.Sum() + (Gap * (widths.Length - 1)) > width && widths.Max() > 12)
         {
             widths[Array.IndexOf(widths, widths.Max())]--;
         }
 
-        WriteRow(headers);
-        WriteRow([.. widths.Select(w => new string('-', w))]);
-        foreach (var row in cells)
-        {
-            WriteRow(row);
-        }
+        Row([.. headers]);
+        Row([.. widths.Select(w => new string('-', w))]);
+        cells.ForEach(Row);
 
-        void WriteRow(IReadOnlyList<string> row)
-        {
-            var line = new StringBuilder();
-            for (var i = 0; i < widths.Length; i++)
-            {
-                line.Append(Text.Shorten(i < row.Count ? row[i] : "", widths[i]).PadRight(widths[i] + Gap));
-            }
-
-            output.WriteLine(line.ToString().TrimEnd());
-        }
+        void Row(string[] row) => Line(output, widths.Select((w, i) => (Text.Shorten(i < row.Length ? row[i] : "", w), w)));
     }
+
+    private static List<string[]> Cells(IEnumerable<IReadOnlyList<string?>> rows) => [.. rows.Select(r => r.Select(c => Text.Printable(c)).ToArray())];
+
+    private static int[] Natural(IReadOnlyList<string> headers, List<string[]> cells) =>
+        [.. headers.Select((h, i) => Math.Max(h.Length, cells.Count == 0 ? 0 : cells.Max(r => i < r.Length ? r[i].Length : 0)))];
+
+    private static void Line(TextWriter output, IEnumerable<(string Text, int Width)> cells) =>
+        output.WriteLine(string.Concat(cells.Select(c => c.Text.PadRight(c.Width + Gap))).TrimEnd());
 }
 
 public static class Csv
