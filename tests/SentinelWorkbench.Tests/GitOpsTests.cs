@@ -210,6 +210,36 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public async Task Links_that_lead_back_to_their_own_folder_do_not_keep_it_busy()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled(), "folder/r");
+        repo.Write("detections/sentinel/folder/r.yaml", repo.Read("detections/sentinel/folder/r.yaml").Replace("folder/", ""));
+        repo.Write("community/rule.yaml", "name: A\nquery: T\n");
+        foreach (var link in new[] { "detections/sentinel/a", "detections/sentinel/b", "community/a", "community/b" })
+        {
+            Directory.CreateSymbolicLink(Path.Combine(repo.Root, link), ".");
+        }
+
+        // Each level has twice as many folders as the one above, so following them would not end in time.
+        var set = await Task.Run(() => RuleRepository.Load(repo.Config)).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Single(set.Rules);
+        Assert.Equal(["detections/sentinel/a", "detections/sentinel/b"], set.Findings.Where(f => f.IsError).Select(f => f.File));
+        Assert.All(set.Findings.Where(f => f.IsError), f => Assert.Contains("Symbolic links are not allowed", f.Message));
+
+        Directory.Delete(Path.Combine(repo.Root, "detections/sentinel/a"));
+        Directory.Delete(Path.Combine(repo.Root, "detections/sentinel/b"));
+        var importer = new Library.PublishedRuleImporter(repo.Config);
+        var imports = await Task.Run(() => importer.Plan(["community"], repo.Root, enable: false, overwrite: false)).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(["community/a", "community/b", "community/rule.yaml"], imports.Select(i => i.Input).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void Many_files_are_read_together_and_none_is_mixed_up()
     {
         using var repo = new TempRepo();

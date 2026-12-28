@@ -8,9 +8,7 @@ Each release on GitHub uses the matching section below as its notes.
 - The same for a rule whose file you removed in a commit. It was `unmanaged`, with the advice to run `gitops pull`, which would bring the file back. Now it is `deleted`, and the plan says that it stays in the tenant unless you use `--prune`.
 - When a rule was pulled and edited before its first commit, the plan says that it cannot tell whether it was changed here or in the tenant. It said that apply undoes a change made in the tenant, which was mostly not so. Commit right after `gitops pull`, and it can tell.
 - An answer to a query that has no result in it, such as an empty one, is now an error. It was taken for 0 rows, so a hunting query seemed to find nothing, and `kql test` could say that a rule would not raise an alert.
-
-## 0.29.11
-
+- Commands that read a folder of rules, such as `gitops validate` and `rules import`, no longer go into linked folders. Two links that led back to their own folder kept them busy without end, so a pull request could block a pipeline until it was stopped. Each linked folder is now one error. Before, it was one for each rule file in it.
 - A running web workbench notices a permission that was granted, a role that was activated or a new sign-in in a terminal. It kept using the token from before for up to an hour or more, so **Check again** on the Access page still showed the old result. Now that always asks for new ones, and a token that an API refuses is replaced for the next try.
 - In the web workbench, a comment, a change to an incident or a saved query is no longer shown as failed when only reading the page again afterwards did not work, such as when Microsoft limits requests. The comment stayed in its box, so adding it again made a second one. The page now says that it was saved, and shows it.
 - The same for turning a rule on or off in the web workbench. The page shows the new state and says that it could not be refreshed, instead of only showing an error.

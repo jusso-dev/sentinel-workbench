@@ -68,10 +68,9 @@ public sealed class PublishedRuleImporter
                 throw new WorkbenchException($"Not found: {input}");
             }
 
-            List<FileInfo> files = isFolder
-                ? [.. new DirectoryInfo(full).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
-                    .Where(f => f.Extension.ToLowerInvariant() is ".yaml" or ".yml").OrderBy(f => f.FullName, StringComparer.Ordinal)]
-                : [new FileInfo(full)];
+            var (files, links) = isFolder ? RuleRepository.Find(full, f => Path.GetExtension(f).ToLowerInvariant() is ".yaml" or ".yml") : ([new FileInfo(full)], []);
+            files.Sort((a, b) => string.CompareOrdinal(a.FullName, b.FullName));
+            results.AddRange(links.Select(l => new RuleImport(Path.GetRelativePath(workingDirectory, l.FullName).Replace('\\', '/'), RuleImportOutcome.Skipped, null, [RuleRepository.LinkedFolder], [])));
             if (!isFolder && IsJson(files[0]))
             {
                 results.AddRange(Exported(input, files[0], seen, enable, overwrite));

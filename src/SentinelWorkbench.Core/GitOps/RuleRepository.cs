@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -34,7 +35,8 @@ public static partial class RuleRepository
                 continue;
             }
 
-            var found = new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Where(f => IsRuleFile(f.Name)).ToList();
+            var (found, links) = Find(folder, IsRuleFile);
+            findings.AddRange(links.Select(l => new Finding(true, Path.GetRelativePath(config.RootDirectory, l.FullName).Replace('\\', '/'), 1, LinkedFolder)));
             var read = ReadAll(found, folder);
             for (var i = 0; i < found.Count; i++)
             {
@@ -52,6 +54,23 @@ public static partial class RuleRepository
         }
 
         return files;
+    }
+
+    internal const string LinkedFolder = "This is a link to another folder. Symbolic links are not allowed for rules, so nothing in it was read.";
+
+    /// <summary>
+    /// Finds files in a folder and below it, hidden ones too. It never goes into a link: two that lead back to their own folder
+    /// double the work at each level, so a pull request could keep a pipeline busy until it is stopped.
+    /// </summary>
+    internal static (List<FileInfo> Files, List<DirectoryInfo> Links) Find(string folder, Func<string, bool> wanted)
+    {
+        static bool IsLink(ref FileSystemEntry entry) => entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.ToFileSystemInfo().LinkTarget is not null;
+        var found = new FileSystemEnumerable<FileSystemInfo>(folder, (ref FileSystemEntry entry) => entry.ToFileSystemInfo(), new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
+        {
+            ShouldRecursePredicate = (ref FileSystemEntry entry) => !IsLink(ref entry),
+            ShouldIncludePredicate = (ref FileSystemEntry entry) => entry.IsDirectory ? IsLink(ref entry) : wanted(entry.FileName.ToString()),
+        }.ToList();
+        return ([.. found.OfType<FileInfo>()], [.. found.OfType<DirectoryInfo>().OrderBy(d => d.FullName, StringComparer.Ordinal)]);
     }
 
     /// <summary>Reads files side by side. Security software scans each one as it is opened, which can take longer than all the other work together.</summary>
