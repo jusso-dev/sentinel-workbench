@@ -117,6 +117,26 @@ test("a rule whose runs failed is pointed out while it is on", async t => {
   assert.deepEqual(page.faults, []);
 });
 
+test("an answer that comes late does not undo a click", async t => {
+  const { page } = await workbench(t);
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = (url, options) => !String(url).endsWith("/rules/runs") ? real(url, options)
+      : new Promise(resolve => { window.answer = () => resolve({ ok: true, status: 200, text: async () => JSON.stringify({ issues: [], warning: "Late" }) }); });
+  });
+  await page.click("Refresh");
+  await page.wait("the question", () => window.answer);
+  await page.loaded();
+
+  // The answer is there before the browser tells the page that its address changed.
+  await page.run(() => { location.hash = "#/incidents?status=any&since=any"; window.answer(); });
+  await page.wait("the incidents", () => document.querySelector("h1")?.textContent === "Incidents");
+  assert.equal(await page.run(() => location.hash), "#/incidents?status=any&since=any");
+  await page.go("#/rules?source=sentinel");
+  await page.wait("the late answer", () => document.querySelector("main .aside")?.textContent.includes("Late"));
+  assert.equal(await page.run(() => location.hash), "#/rules?source=sentinel");
+});
+
 test("line endings alone are not a change", async t => {
   const { page, rule } = await workbench(t);
   await rule(SPRAY, { query: "SigninLogs\r\n| summarize count() by IPAddress" });
@@ -375,6 +395,15 @@ test("a new tab works while another one is open", async t => {
   for (const tab of [page, second, third]) await tab.run(() => sessionStorage.clear());
   const last = await newTab("#/rules");
   assert.match(await until("the refusal", () => last.text("main .note.error")), /no valid session key/);
+});
+
+test("a new tab waits for one that is busy", async t => {
+  const { page, newTab } = await workbench(t);
+  // Nothing in the first tab can answer for a while, as on a computer with too much to do.
+  await page.run(() => { setTimeout(() => { const end = Date.now() + 2500; while (Date.now() < end); }); });
+  const second = await newTab(RULE);
+  await second.loaded();
+  assert.equal(await second.text("h1"), "Password spray against Entra ID accounts");
 });
 
 test("a folded change still says what it does", async t => {

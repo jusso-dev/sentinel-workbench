@@ -33,7 +33,7 @@ public static class RuleRuns
         _SentinelHealth()
         | where SentinelResourceType =~ "Analytics Rule"
         | where Reason != "The analytics rule is disabled and was not executed."
-        | extend RuleId = tostring(split(SentinelResourceId, "/")[-1]), Window = tostring(ExtendedProperties["QueryStartTimeUTC"]), Worked = Status =~ "Success"
+        | extend RuleId = tolower(tostring(split(SentinelResourceId, "/")[-1])), Window = tostring(ExtendedProperties["QueryStartTimeUTC"]), Worked = Status =~ "Success"
         | extend FailedAt = iff(Worked, datetime(null), TimeGenerated)
         | summarize First = min(TimeGenerated), Successes = countif(Worked), Failures = countif(not(Worked)), LastSuccess = maxif(TimeGenerated, Worked), arg_max(FailedAt, Description), Dropped = sum(tolong(ExtendedProperties["EntitiesDroppedDueToMappingIssuesAmount"])) by RuleId, Window
         | extend IsMissed = Successes == 0 and Failures >= {Tries}
@@ -87,8 +87,9 @@ public static class RuleRuns
             }
             else if (rule.Kind == RuleKinds.Scheduled && run.Missed > 0)
             {
+                var since = run.LastSuccess > run.LastMissed ? "Its runs work again." : "The rule was changed after that and has not run without an error yet.";
                 Add(HealthLevel.Warning, "Missed time windows",
-                    $"{(run.Missed == 1 ? "1 time window was" : $"{run.Missed:N0} time windows were")} never searched in the last {KqlLookback.Describe(period)}, because all {Tries} tries failed. The last one was at {Time(run.LastMissed!.Value)}. Its runs work again.{reason}");
+                    $"{(run.Missed == 1 ? "1 time window was" : $"{run.Missed:N0} time windows were")} never searched in the last {KqlLookback.Describe(period)}, because all {Tries} tries failed. The last one was at {Time(run.LastMissed!.Value)}. {since}{reason}");
             }
 
             if (run.Dropped > 0)
@@ -102,9 +103,10 @@ public static class RuleRuns
         static string Time(DateTimeOffset time) => time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC";
     }
 
-    private static bool HasStopped(AlertRule rule, RuleRun run) => rule.Kind == RuleKinds.Nrt
+    /// <summary>Not when somebody changed the rule after its last error, because that may have been the repair.</summary>
+    private static bool HasStopped(AlertRule rule, RuleRun run) => !(rule.LastModified > run.LastFailure) && (rule.Kind == RuleKinds.Nrt
         ? run.LastFailure - (run.LastSuccess ?? run.First) >= NrtRetries
-        : run.LastMissed is { } missed && !(run.LastSuccess > missed);
+        : run.LastMissed is { } missed && !(run.LastSuccess > missed));
 
     /// <summary>Only when it had the time for two runs since the first record and since its last change, because it may have been off until then.</summary>
     private static bool ShouldHaveRun(AlertRule rule, IReadOnlyList<RuleRun> runs, DateTimeOffset now)

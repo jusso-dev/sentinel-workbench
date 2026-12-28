@@ -2,23 +2,18 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.20.1
-
-- `auth doctor` and the Access page say whether Sentinel keeps records of how rules run and who changes them. `rules health --runs` and the names in `gitops plan` need these, and they are off until someone turns on **Auditing and health monitoring**.
-- After signing in on the Access page, the Rules page checks the rule runs again. It kept the answer from before.
-
 ## 0.20.0
-
-- The plan says when a rule was changed in the tenant, and who did it, so you know whom to ask before you overwrite it. This covers rules that drifted and rules that are only in the tenant. For a Sentinel rule that is gone from the tenant, it says who deleted it. `gitops plan`, the pull request comment and the Drift page all have this.
-- Defender names the person with each detection. For Sentinel rules the name comes from the `SentinelAudit` table, which Sentinel fills once **Auditing and health monitoring** is turned on in its settings. Without it, the plan only has the time. A name is left out when the record does not match the rule's last change.
-
-## 0.19.0
 
 - `rules health --runs 7d` also checks how the runs of the last days went, and finds rules that are on but detect nothing because every run fails. Sentinel only turns a rule off after many errors of a lasting kind, such as a missing table, and never for a query that times out, so such a rule looked healthy. It also finds rules that missed time windows, because all six tries for them failed, rules that have no record of any run, and entities that are missing from alerts. With `--fail-on critical`, a scheduled check hears about these too.
 - The Rules page and the page of each rule show the same for the last 7 days.
 - This reads the `SentinelHealth` table. Sentinel only fills it once **Auditing and health monitoring** is turned on in its settings. When it is not, the tool says so, and a check with `--fail-on` fails, because it cannot tell.
 - A Sentinel rule whose query has more than one result is an error, such as two queries with a `;` between them, or one that ends in `fork`. Sentinel fails every run of such a rule. So is a query that only declares names with `let` and returns nothing, for Defender rules too.
 - `kql run` and the KQL page say so when a query has more results than the one they show.
+- The plan says when a rule was changed in the tenant, and who did it, so you know whom to ask before you overwrite it. This covers rules that drifted and rules that are only in the tenant. For a Sentinel rule that is gone from the tenant, it says who deleted it. `gitops plan`, the pull request comment and the Drift page all have this.
+- Defender names the person with each detection. For Sentinel rules the name comes from the `SentinelAudit` table, which Sentinel fills once **Auditing and health monitoring** is turned on in its settings. Without it, the plan only has the time. A name is left out when the record does not match the rule's last change.
+- `auth doctor` and the Access page say whether Sentinel keeps records of how rules run and who changes them. `rules health --runs` and the names in `gitops plan` need these, and they are off until someone turns on **Auditing and health monitoring**.
+- Clicking another page at the moment a list finished loading could send you back to that list.
+- A new tab waits longer for the key from the tab it came from, so it also opens on a computer that is busy.
 
 ## 0.18.3
 

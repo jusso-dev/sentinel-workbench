@@ -28,7 +28,7 @@ public static class RuleAudit
     private const string Query = $"""
         _SentinelAudit()
         | where OperationName in~ ("Microsoft.SecurityInsights/alertRules/Write", "{Delete}") and Status =~ "Success"
-        | extend RuleId = tostring(split(SentinelResourceId, "/")[-1]), Caller = tostring(ExtendedProperties["CallerName"])
+        | extend RuleId = tolower(tostring(split(SentinelResourceId, "/")[-1])), Caller = tostring(ExtendedProperties["CallerName"])
         | summarize arg_max(TimeGenerated, OperationName, Caller) by RuleId
         """;
 

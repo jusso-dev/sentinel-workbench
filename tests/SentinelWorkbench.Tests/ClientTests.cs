@@ -202,6 +202,20 @@ public sealed class RuleRunTests
     }
 
     [Theory]
+    [InlineData("Scheduled", 5.0, "Runs are failing", "No run has worked since 2026-12-26 02:00 UTC")]
+    [InlineData("Scheduled", 0.5, "Missed time windows", "The rule was changed after that and has not run without an error yet.")]
+    [InlineData("NRT", 5.0, "Runs are failing", "No run has worked since")]
+    [InlineData("NRT", 0.5, null, "")]
+    public void Rule_that_was_changed_after_its_last_error_may_be_repaired(string kind, double changed, string? issue, string detail)
+    {
+        var rule = Make.Scheduled("a", "Rule").With("lastModifiedUtc", Ago(changed)!.Value.ToString("O"));
+        rule["kind"] = kind;
+        var found = RuleRuns.Check([new(rule)], [new("a", Now.AddDays(-7), Ago(10), Ago(1), Ago(1), 3, null, 0)], TimeSpan.FromDays(7), Now);
+        Assert.Equal(issue, found.SingleOrDefault()?.Issue);
+        Assert.All(found, i => Assert.Contains(detail, i.Detail));
+    }
+
+    [Theory]
     [InlineData("PT1H", 48, true, 1)]
     [InlineData("PT1H", 48, false, 0)] // It is off.
     [InlineData("PT1H", 2, true, 0)] // Changed, and perhaps turned on, only just now.

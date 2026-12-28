@@ -120,10 +120,17 @@ function readFilters(defaults) {
   return Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, query.get(key) ?? value]));
 }
 
+// The address that is on the screen. A click changes location.hash at once, and the page follows a moment later.
+let address = null;
+
 function writeFilters(page, filters, defaults) {
   const query = new URLSearchParams(Object.entries(filters).filter(([key, value]) => value !== defaults[key])).toString();
   lists[page] = `#/${page}${query ? "?" + query : ""}`;
+
+  // Someone who has just clicked a link would be sent back.
+  if (location.hash !== address) return;
   history.replaceState(null, "", lists[page]);
+  address = location.hash;
 }
 
 // A drop-down for one filter. A value in the address that is not an option falls back to the first one.
@@ -1063,6 +1070,7 @@ const decode = text => { try { return decodeURIComponent(text); } catch { return
 
 function route() {
   visit++;
+  address = location.hash;
   for (const old of toasts.querySelectorAll(".toast:not(.error)")) old.remove();
   const parts = location.hash.replace(/^#\/?/, "").split("?")[0].split("/").map(decode);
   const [page, a, b] = parts;
@@ -1114,7 +1122,8 @@ function askOtherTabs() {
       const status = await api("/status", { key: data.key }).catch(() => null);
       if (status) { sessionStorage.setItem(KEY, data.key); finish(status); }
     };
-    const limit = setTimeout(() => finish(null), 1500);
+    // Long enough for a computer that is busy. Only someone whose link is no longer good has to wait for it.
+    const limit = setTimeout(() => finish(null), 5000);
     tabs.addEventListener("message", hear);
     tabs.postMessage("ask");
   });
