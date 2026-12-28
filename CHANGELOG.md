@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.22.5
+
+- The headings that sort the list of rules are easier to hit on a phone. They were only as high as their text.
+
 ## 0.22.4
 
 - `gitops validate`, `gitops plan` and the pull request comment say so when a folder for rules does not exist. With a typing mistake in `gitops.sentinelPath`, there were no rules to deploy, and the pipeline reported success. If you only use one of the two products, leave the other out of `gitops.sources`.

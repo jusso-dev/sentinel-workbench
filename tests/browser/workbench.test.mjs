@@ -26,6 +26,10 @@ test("every page loads, is named after what it shows, and fits a phone", async t
       assert.equal(await page.text("main .note.error[role=alert]"), null, hash);
       const [content, screen] = await page.run(() => [document.documentElement.scrollWidth, window.innerWidth]);
       assert.ok(content <= screen, `${hash} is ${content} wide on a screen of ${screen}`);
+
+      // The least that https://www.w3.org/TR/WCAG22/#target-size-minimum asks for, so that a finger hits it.
+      const small = await page.run(() => [...document.querySelectorAll("button")].map(b => [b.textContent, b.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && Math.min(r.width, r.height) < 24).map(([name]) => name));
+      assert.deepEqual(small, [], hash);
     }
   }
   assert.deepEqual(page.faults, []);
