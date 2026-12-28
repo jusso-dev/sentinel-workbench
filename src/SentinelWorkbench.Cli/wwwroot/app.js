@@ -823,7 +823,7 @@ function kqlView() {
     const isNumber = (value, i) => typeof value === "number" || (/^(long|int64|uint64)$/i.test(result.columns[i].type) && /^-?\d+$/.test(value));
     render(output, 
       h("div", { class: "head" }, h("strong", { title: `Took ${(result.milliseconds / 1000).toFixed(1)} seconds` }, `${result.rows.length} ${result.rows.length === 1 ? "row" : "rows"}`), result.rows.length > limit && h("span", { class: "count" }, `Showing the first ${limit}`), h("span", { class: "grow" }),
-        h("button", { type: "button", onclick: () => download("results.csv", "text/csv", toCsv(result, show, isNumber)) }, "Export CSV"),
+        h("button", { type: "button", onclick: () => download("results.csv", "text/csv", forExcel(toCsv(result, show, isNumber))) }, "Export CSV"),
         h("button", { type: "button", onclick: () => download("results.json", "application/json", JSON.stringify(result.rows.map(r => Object.fromEntries(result.columns.map((c, i) => [c.name, r[i]]))), null, 2)) }, "Export JSON")),
       result.warning ? h("div", { class: "note warning" }, h("p", {}, result.warning)) : "",
       result.rows.length === 0 ? h("p", { class: "empty" }, "The query ran and returned no rows.") :
@@ -864,6 +864,9 @@ function toCsv(result, show, isNumber) {
   };
   return [result.columns.map(c => cell(c.name, true)), ...result.rows.map(r => r.map((v, i) => cell(v, !isNumber(v, i))))].map(r => r.join(",")).join("\r\n") + "\r\n";
 }
+
+// Excel on Windows takes a CSV file for an old encoding, unless it starts with this mark. It is left out where it changes nothing.
+const forExcel = csv => (/[^\0-\x7F]/.test(csv) ? "\uFEFF" : "") + csv;
 
 /* ---------- library ---------- */
 

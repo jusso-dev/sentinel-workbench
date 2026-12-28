@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.28.2
+
+- `kql run -` reads what is piped in as UTF-8 on every system. Windows took it for the old encoding of its console, so each letter with an accent became two others, and a user name with one matched nobody. Text that is not UTF-8 is refused.
+- **Export CSV** in the web workbench can be opened in Excel on Windows when the results have accents or other scripts in them. The file now says that it is UTF-8. `kql run -o csv` is unchanged, because other programs read that.
+- A detection of the library that is not saved as UTF-8 is left out with a message, instead of losing characters.
+
 ## 0.28.1
 
 - A rule or query file that is not saved as UTF-8 is an error, with the line. Such a file was read without a word, and each character that did not fit was lost. `müller@example.com` was then deployed as `m�ller@example.com`, and the rule never matched that user. Files that PowerShell on Windows writes as UTF-16 still work.

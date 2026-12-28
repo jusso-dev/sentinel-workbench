@@ -589,6 +589,30 @@ test("a large number keeps all of its digits", async t => {
   assert.equal(JSON.parse(files[1])[0].ProcessId, 4242);
 });
 
+test("an exported file with accents can be opened in Excel", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/kql");
+  // The first bytes of the file. Reading it as text would leave the mark out.
+  const start = async user => {
+    await page.run(u => {
+      window.real ??= window.fetch;
+      window.fetch = async (a, o) => a === "/api/kql" ? new Response(JSON.stringify({ columns: [{ name: "User", type: "string" }], rows: [[u]], warning: null, milliseconds: 5 })) : window.real(a, o);
+    }, user);
+    await page.click("Run query");
+    await page.wait(user, u => document.querySelector("main .results td")?.textContent === u, user);
+    return page.run(async () => {
+      let saved;
+      URL.createObjectURL = blob => { saved = blob; return "#/kql"; };
+      HTMLAnchorElement.prototype.click = () => {};
+      [...document.querySelectorAll("button")].find(b => b.textContent === "Export CSV").click();
+      return [...new Uint8Array(await saved.arrayBuffer())].slice(0, 5);
+    });
+  };
+  assert.deepEqual(await start("m\u00FCller@example.com"), [0xEF, 0xBB, 0xBF, 0x55, 0x73]);
+  assert.deepEqual(await start("miller@example.com"), [0x55, 0x73, 0x65, 0x72, 0x0D]);
+  assert.deepEqual(page.faults, []);
+});
+
 test("a character that cannot be seen is shown", async t => {
   const { page } = await workbench(t);
   await page.go("#/kql");

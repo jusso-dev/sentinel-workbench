@@ -34,6 +34,11 @@ printf 'T | wher x' > bad.kql
 if "$binary" kql validate bad.kql 2> /dev/null; then fail "kql validate accepted a broken query"; fi
 pass "gitops validate and kql validate"
 
+# A pipe has to be read as UTF-8 on every system, whatever the console uses. The query is refused before anything is sent.
+printf 'T | where a == \302\2531\n' | "$binary" kql run - > piped.txt 2>&1 && fail "kql run accepted a broken query"
+grep -qF "column 16: '$(printf '\302\253')' is not valid" piped.txt || { cat piped.txt >&2; fail "kql run read piped text in the wrong encoding"; }
+pass "piped query"
+
 library="$root/tests/SentinelWorkbench.MockTenant/Data/library"
 "$binary" library list --path "$library" > library.txt
 grep -q "4 rules and 2 hunting queries" library.txt || fail "library list"

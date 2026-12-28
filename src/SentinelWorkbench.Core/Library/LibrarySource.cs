@@ -117,8 +117,15 @@ public static partial class LibrarySource
                 throw new WorkbenchException($"The library has more than {MaxFiles} files, which is not expected.");
             }
 
-            using var reader = new StreamReader(data, Encoding.UTF8);
-            files.Add((path, await reader.ReadToEndAsync(cancellationToken)));
+            using var reader = TextFile.Piped(data);
+            try
+            {
+                files.Add((path, await reader.ReadToEndAsync(cancellationToken)));
+            }
+            catch (DecoderFallbackException)
+            {
+                problems.Add($"{path}: the file is not saved as UTF-8.");
+            }
         }
 
         return Read(files, reference, commit, problems);
@@ -153,7 +160,14 @@ public static partial class LibrarySource
                     continue;
                 }
 
-                files.Add((path, await File.ReadAllTextAsync(file.FullName, cancellationToken)));
+                try
+                {
+                    files.Add((path, TextFile.Read(file.FullName, path)));
+                }
+                catch (NotUtf8Exception ex)
+                {
+                    problems.Add(ex.Message);
+                }
             }
         }
 

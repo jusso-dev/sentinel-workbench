@@ -33,6 +33,25 @@ public static class TextFile
         }
     }
 
+    /// <summary>
+    /// Reads what another program pipes in. Windows would take it for the old encoding of its console, and turn each letter with an
+    /// accent into two others.
+    /// </summary>
+    public static TextReader Piped(Stream input) => new StreamReader(input, Strict, detectEncodingFromByteOrderMarks: true);
+
+    /// <summary>Reads the whole of what <see cref="Piped"/> gives.</summary>
+    public static async Task<string> ReadPipedAsync(TextReader input, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await input.ReadToEndAsync(cancellationToken);
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new WorkbenchException("What was piped in is not UTF-8, so characters in it would get lost.", ex, "Save it as a UTF-8 file, and use --file.");
+        }
+    }
+
     private static int LineOfFirst(ReadOnlySpan<byte> bytes)
     {
         var line = 1;

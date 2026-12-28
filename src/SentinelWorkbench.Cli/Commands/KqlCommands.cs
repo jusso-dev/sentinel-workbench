@@ -31,7 +31,7 @@ internal static class KqlCommands
         {
             var text = parse.GetValue(file) is { } path
                 ? TextFile.Read(Path.GetFullPath(path, context.Host.WorkingDirectory), path)
-                : parse.GetValue(query) == "-" ? await context.Host.In.ReadToEndAsync(cancellationToken) : parse.GetValue(query);
+                : parse.GetValue(query) == "-" ? await TextFile.ReadPipedAsync(context.Host.In, cancellationToken) : parse.GetValue(query);
             if (parse.GetValue(file) is null && text is not null && !text.Any(char.IsWhiteSpace) && text.EndsWith(".kql", StringComparison.OrdinalIgnoreCase))
             {
                 throw new WorkbenchException($"'{Text.Printable(text)}' is the name of a file, and not a query.", fix: $"Run it with 'kql run --file {Text.Printable(text)}'.");

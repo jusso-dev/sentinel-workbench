@@ -1085,6 +1085,25 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Contains($"{Folder}r.yaml:{line}: error: {Lost}", (await Run("rules", "diff", "--file", Folder + "r.yaml")).Error);
     }
 
+    [Theory]
+    [InlineData("utf-8", true)]
+    [InlineData("utf-16", true)]
+    [InlineData("iso-8859-1", false)]
+    public async Task Piped_text_is_read_as_utf8_or_refused(string encoding, bool works)
+    {
+        const string Query = "T | where User == 'm\u00FCller'";
+        var piped = Encoding.GetEncoding(encoding);
+        using var reader = TextFile.Piped(new MemoryStream([.. piped.GetPreamble(), .. piped.GetBytes(Query)]));
+        var read = TextFile.ReadPipedAsync(reader, default);
+        if (works)
+        {
+            Assert.Equal(Query, await read);
+            return;
+        }
+
+        Assert.Equal("Save it as a UTF-8 file, and use --file.", (await Assert.ThrowsAsync<WorkbenchException>(() => read)).Fix);
+    }
+
     [Fact]
     public async Task Name_of_a_file_is_not_run_as_a_query()
     {

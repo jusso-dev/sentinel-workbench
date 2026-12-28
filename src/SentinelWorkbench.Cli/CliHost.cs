@@ -32,7 +32,7 @@ public sealed record CliHost(
     public static CliHost System() => new(
         Console.Out,
         Console.Error,
-        Console.In,
+        Console.IsInputRedirected ? Common.TextFile.Piped(Console.OpenStandardInput()) : Console.In,
         !Console.IsInputRedirected && !Console.IsOutputRedirected,
         Console.IsOutputRedirected ? 400 : Math.Max(60, Console.WindowWidth),
         Directory.GetCurrentDirectory(),
