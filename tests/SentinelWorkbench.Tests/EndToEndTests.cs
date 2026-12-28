@@ -1783,7 +1783,8 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":true}""")).Status);
 
         await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"resolved","classification":"truePositive","determination":"phishing","seen":{"assignedTo":"sam@example.com","status":"active"}}""");
-        var (_, incident) = await Send(HttpMethod.Post, "/api/incidents/4821/comments", """{"comment":"Done"}""");
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "/api/incidents/4821/comments", """{"comment":"Done"}""")).Status);
+        var (_, incident) = await Send(HttpMethod.Get, "/api/incidents/4821");
         Assert.Equal(("resolved", "sam@example.com", "phishing"), (incident.Str("status"), incident.Str("assignedTo"), incident.Str("determination")));
         Assert.Equal("Done", incident.Arr("comments")![0].Str("comment"));
         Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"nope","seen":{}}""")).Status);

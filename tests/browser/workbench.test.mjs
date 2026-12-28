@@ -202,6 +202,50 @@ test("what was written on an incident is kept until it is sent", async t => {
   assert.equal(await page.asksBeforeClosing(), false);
 });
 
+test("a change that was saved is never shown as failed", async t => {
+  const { page, rule } = await workbench(t, { person: true });
+  // Reading fails from the first change on, as it does when Microsoft starts to limit requests.
+  const failReads = () => page.run(() => {
+    const real = window.fetch;
+    window.changed = false;
+    window.sent = [];
+    window.fetch = (url, options) => {
+      if (options.method !== "GET" && !url.endsWith("/validate")) { window.changed = true; window.sent.push(options.method); }
+      return window.changed && options.method === "GET" && /^\/api\/(incidents|rules)\//.test(url)
+        ? Promise.resolve(new Response(JSON.stringify({ error: "HTTP 429" }), { status: 429 })) : real(url, options);
+    };
+  });
+  const message = async () => { await page.wait("the message", () => document.querySelector(".toast")); return page.text(".toast"); };
+
+  await page.go(INCIDENT);
+  await failReads();
+  await page.fill("New comment", "Asked the user");
+  await page.click("Add comment");
+  assert.match(await message(), /^Comment added\. This page could not be refreshed/);
+  assert.equal(await page.value("New comment"), "");
+  assert.match(await page.text("main .comment"), /alex@example\.com[^]*Asked the user/);
+
+  await page.click("Dismiss");
+  await page.click("Assign to me");
+  assert.match(await message(), /^Incident assigned to you\. This page could not be refreshed/);
+  assert.equal(await page.enabled("Assign to me"), false);
+
+  // The page knows its own change, so the next one is not refused as if a colleague had made it.
+  await page.click("Dismiss");
+  await page.click("Unassign");
+  assert.match(await message(), /^Incident unassigned\. This page could not be refreshed/);
+  assert.deepEqual(await page.run(() => window.sent), ["POST", "PATCH", "PATCH"]);
+
+  await page.run(() => { window.changed = false; });
+  await page.go(RULE);
+  const query = `${normal((await rule(SPRAY)).query)}\n| where Mine == 1`;
+  await page.fill(null, query);
+  await page.click("Save query to tenant");
+  assert.match(await message(), /^Query saved\. .*This page could not be refreshed/);
+  assert.equal(normal((await rule(SPRAY)).query), query);
+  assert.deepEqual(page.faults, []);
+});
+
 test("an incident can be taken with one click, and found again", async t => {
   const { page } = await workbench(t, { person: true });
   const owner = () => page.run(() => [...document.querySelectorAll("main dt")].find(d => d.textContent === "Owner").nextSibling.textContent);

@@ -145,8 +145,9 @@ internal static class WebApi
                 body.Seen ?? throw new WorkbenchException("The request did not say which version of the incident was changed."), cancellationToken)));
         api.MapPost("/incidents/{id}/comments", async (string id, CommentRequest body, CancellationToken cancellationToken) =>
         {
+            // The page reads the incident again by itself. When that failed in here, a comment that was added looked as if it was not.
             await workbench.Incidents.CommentAsync(id, body.Comment, cancellationToken);
-            return Json(WithEvidence(await workbench.Incidents.GetAsync(id, cancellationToken)));
+            return Json(new JsonObject());
         });
 
         // Kept in memory while the server runs, so moving between pages does not download the library again.

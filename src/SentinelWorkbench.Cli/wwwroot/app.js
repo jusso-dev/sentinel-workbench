@@ -74,6 +74,13 @@ function toastError(error) {
   toasts.append(node);
 }
 
+// The change was made, and only reading it back failed. An error would look as if it has to be made again.
+function toastUnread(message) {
+  const node = h("div", { class: "toast" }, h("span", { class: "grow" }, `${message} This page could not be refreshed after that, so other parts of it may be out of date. Reload it in a moment.`),
+    h("button", { type: "button", onclick: () => node.remove() }, "Dismiss"));
+  toasts.append(node);
+}
+
 function problem(error, title) {
   return h("div", { class: "note error", role: "alert" },
     h("p", {}, h("strong", {}, title ? title + " " : ""), error.message || error.error),
@@ -429,8 +436,8 @@ async function ruleView(source, id) {
         // Anything typed in the meantime stays, as an edit of what was just saved.
         if (kql.input.value === query) kql.set(base.query);
         render(messages);
-        await reload();
-        toast("Query saved. Run 'gitops pull' to bring this change into Git.");
+        const message = "Query saved. Run 'gitops pull' to bring this change into Git.";
+        await reload().then(() => toast(message), () => toastUnread(message));
       } catch (error) {
         render(messages, problem(error));
         if (error.status === 409) {
@@ -644,8 +651,9 @@ async function incidentView(id) {
   async function update(button, change, message, saved) {
     const { assignedTo, status, classification, determination } = incident;
     await busy(button, async () => {
+      let answer;
       try {
-        await api(`/incidents/${encodeURIComponent(id)}`, { method: "PATCH", body: { unassign: false, ...change, seen: { assignedTo, status, classification, determination } } });
+        answer = await api(`/incidents/${encodeURIComponent(id)}`, { method: "PATCH", body: { unassign: false, ...change, seen: { assignedTo, status, classification, determination } } });
       } catch (error) {
         // Someone else got there first, so show what they did next to the message.
         if (error.status === 409) { incident = await api(`/incidents/${encodeURIComponent(id)}`).catch(() => incident); draw(); }
@@ -653,10 +661,18 @@ async function incidentView(id) {
       }
       saved?.();
       keep();
-      incident = await api(`/incidents/${encodeURIComponent(id)}`);
-      draw();
-      toast(message);
+      // The answer has the incident as it is now, but not its alerts and comments.
+      const { alerts, evidence, comments } = incident;
+      await reread({ ...incident, ...answer, alerts, evidence, comments }, message);
     });
+  }
+
+  // Shows the incident after a change, or what is known of it when it cannot be read.
+  async function reread(known, message) {
+    const fresh = await api(`/incidents/${encodeURIComponent(id)}`).catch(() => null);
+    incident = fresh || known;
+    draw();
+    if (fresh) toast(message); else toastUnread(message);
   }
 
   function draw() {
@@ -739,7 +755,13 @@ async function incidentView(id) {
           (!merged || comment.value) && h("form", { class: "form", onsubmit: e => {
             e.preventDefault();
             if (!comment.value.trim()) { comment.focus(); return; }
-            busy(send, async () => { incident = await api(`/incidents/${encodeURIComponent(id)}/comments`, { method: "POST", body: { comment: comment.value.trim() } }); comment.value = ""; keep(); draw(); toast("Comment added."); });
+            busy(send, async () => {
+              const text = comment.value.trim();
+              await api(`/incidents/${encodeURIComponent(id)}/comments`, { method: "POST", body: { comment: text } });
+              comment.value = "";
+              keep();
+              await reread({ ...incident, comments: [...(incident.comments || []), { comment: text, createdByDisplayName: me, createdDateTime: new Date().toISOString() }] }, "Comment added.");
+            });
           } }, field("New comment", comment), h("div", { class: "row" }, send))),
         !merged && h("div", { class: "panel" },
           h("form", { class: "form", onsubmit: e => { e.preventDefault(); if (owner.value.trim()) update(assign, { assignedTo: owner.value.trim() }, ownerSaved(owner.value.trim())); else owner.focus(); } },
