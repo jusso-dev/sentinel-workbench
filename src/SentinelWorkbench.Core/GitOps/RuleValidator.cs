@@ -227,7 +227,7 @@ public static partial class RuleValidator
         SentinelColumns(c, analysis);
         if (kind == RuleKinds.Scheduled && c.Rule.Query is { } text && Durations.TryParseIso(c.Body.Str("queryPeriod"), out var period) && KqlLookback.BeyondRule(text, period) is { } back)
         {
-            c.Warn("queryPeriod", $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(period)}. Raise 'queryPeriod', up to 14 days, or shorten the query.");
+            c.Warn("queryPeriod", $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(period)}. {(period < TimeSpan.FromDays(14) ? "Raise 'queryPeriod', up to 14 days, or shorten the query." : "That is the most a rule can read, so shorten the query.")}");
         }
     }
 

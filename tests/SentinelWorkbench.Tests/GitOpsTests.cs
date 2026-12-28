@@ -382,6 +382,15 @@ public sealed class RepositoryTests
     [InlineData("T | where TimeGenerated > ago(1d) and AccountCreated between (ago(90d) .. ago(30d))", null)]
     [InlineData("let a = ago(9d);\nlet b = ago(2d);\nT | where TimeGenerated between (a .. b)", "9 days")]
     [InlineData("T | where Name has 'TimeGenerated > ago(14d)' // TimeGenerated > ago(30d)", null)]
+    [InlineData("T | where TimeGenerated >= now(-5d) | summarize count() by User", "5 days")]
+    [InlineData("T | where TimeGenerated > now() - 72h | summarize count() by User", "3 days")]
+    [InlineData("let frame = 1d;\nlet lookback = 6d;\nT | where TimeGenerated between (ago(frame + lookback) .. ago(frame))", "7 days")]
+    [InlineData("let start = 7d;\nlet end = 1d;\nT | where TimeGenerated between (startofday(ago(start)) .. startofday(ago(end)))", "7 days")]
+    [InlineData("let lookback = totimespan(2 * 2d);\nlet start = startofday(ago(lookback), -1);\nT | where TimeGenerated > start | distinct User", "4 days")]
+    [InlineData("T | where TimeGenerated > startofday(ago(1d)) | summarize count() by User", null)]
+    [InlineData("T | where TimeGenerated between (ago(1d) .. now()) | extend Age = now() - TimeGenerated", null)]
+    [InlineData("T | where now() - TimeGenerated < 1h | extend Due = now() + 90d | distinct Due", null)]
+    [InlineData("let lookback = 9d;\nT | where TimeGenerated > ago(lookback - Delay) | distinct User", null)]
     public void Rule_that_reads_less_than_its_query_needs_is_a_warning(string query, string? needs)
     {
         // Each of these reads one day.
@@ -393,6 +402,12 @@ public sealed class RepositoryTests
         Assert.Equal(expected, findings.Select(f => f.Message));
         Assert.Equal(needs is not null, RuleHealth.Check([new AlertRule(rule)]).Any(i => i.Issue == "Lookback too short"));
     }
+
+    [Theory]
+    [InlineData("ago(14d + 1h)", null)]
+    [InlineData("ago(30d)", "The query looks back 30 days, but the rule only gives it the last 14 days. That is the most a rule can read, so shorten the query.")]
+    public void Rule_that_reads_the_most_it_can_is_not_told_to_read_more(string since, string? message) =>
+        Assert.Equal(message is null ? [] : new[] { message }, RuleValidator.Validate(Make.Live(Make.Scheduled(query: $"T | where TimeGenerated > {since} | summarize count() by User").With("queryPeriod", "P14D")).Document).Select(f => f.Message));
 
     [Theory]
     [InlineData("PT1H", "DeviceEvents | where Timestamp > ago(7d) | summarize count() by DeviceId", "The query looks back 7 days, but at this frequency Defender only gives it the last 4 hours.")]

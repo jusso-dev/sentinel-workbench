@@ -939,6 +939,11 @@ public sealed class KqlClientTests
     [InlineData("T | extend Epoch = datetime(1970-01-01) + 1s * Seconds", "P1D")]
     [InlineData("T | where Name == 'ago(90d)' // ago(60d)", "P1D")]
     [InlineData("T | where TimeGenerated > ago(", "P1D")]
+    [InlineData("T | where TimeGenerated >= now(-5d)", "P5D")]
+    [InlineData("let days = 2d; let delay = 12h; T | where TimeGenerated > ago(2 * days + delay)", "P4DT12H")]
+    [InlineData("let start = now() - 1d * 3; T | where TimeGenerated > start - 1d", "P4D")]
+    [InlineData("T | where Expires < now(30d) and Due < now() + 60d and Old > ago(-90d)", "P1D")]
+    [InlineData("T | where TimeGenerated > ago(100000d * 100000d) or TimeGenerated > ago(99999d * 99999)", "P1D")]
     public void Range_covers_what_the_query_itself_looks_back(string query, string range) =>
         Assert.Equal(range, Durations.ToIso(Client(new FakeHttp(_ => Make.Json("{}"))).RangeFor(query)));
 

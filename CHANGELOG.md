@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.24.4
+
+- `kql run` searches far enough back for a query that writes its time as `now(-5d)`, `now() - 5d` or `ago(period + delay)`. Before, only a plain `ago(5d)` or a name for one counted, so such a query was run over the last 24 hours, and nothing said that older events were left out.
+- `gitops validate` and `rules health` read the same forms, and `startofday(ago(14d))`, when they check whether a rule is given all the data that its query looks for.
+- A rule that already reads 14 days, the most that Sentinel allows, is no longer told to raise `queryPeriod`.
+
 ## 0.24.3
 
 - A query that reads `AIAgentsInfo` gets a warning that names `AgentsInfo`, its replacement. Microsoft kept the old table until 1 July 2026. It changed the queries saved in the tenant, but not those in files, so a detection in Git could still have the old name and put it back. `gitops validate`, `kql run` and `rules health` all say so. The new table has other columns, so check those as well.
