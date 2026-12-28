@@ -18,7 +18,10 @@ public static class DefenderSchema
         (["DeviceNetworkInfo"], ["IPAddresses", "DnsAddresses", "ConnectedNetworks", "DefaultGateways"]),
     ];
 
-    /// <summary>Columns that Defender does not have, and what to use. Null when nothing takes their place.</summary>
+    /// <summary>
+    /// Columns that Defender does not have, and what to use. Null when nothing takes their place. The reference pages of the tables in
+    /// <see cref="Disputed"/> do list them. The page above says that it shows what Defender returns, and how to make sure.
+    /// </summary>
     private static readonly (string Table, string Column, string? Instead)[] Missing =
     [
         ("AlertEvidence", "AzureResourceId", "ResourceID"),
@@ -29,12 +32,13 @@ public static class DefenderSchema
         ("DeviceInfo", "DeviceObjectId", null),
         ("DisruptionAndResponseEvents", "DataSources", "DataSource"),
         ("EmailEvents", "LastEventExecutionTime", null),
-        ("EmailPostDeliveryEvents", "ApproverUpn", null),
         ("MessageEvents", "MessageFormatSubtype", null),
         ("MessageEvents", "MessageFormatType", null),
         ("MessageEvents", "MessageSubject", "Subject"),
         ("MessageUrlInfo", "ThreatTypes", "a join with MessageEvents on TeamsMessageId"),
     ];
+
+    private static readonly string[] Disputed = ["MessageEvents", "MessageUrlInfo"];
 
     /// <summary>Tables that do have ThreatTypes, so that it is from there when one of them is read too.</summary>
     private static readonly string[] WithThreatTypes = ["MessageEvents", "EmailEvents", "EmailPostDeliveryEvents", "UrlClickEvents"];
@@ -59,7 +63,12 @@ public static class DefenderSchema
         }
 
         found.AddRange(Missing.Where(m => words.Contains(m.Table) && words.Contains(m.Column) && !(m.Column == "ThreatTypes" && words.Overlaps(WithThreatTypes)))
-            .Select(m => $"{m.Table} has no {m.Column} there. {(m.Instead is null ? "Take it out" : $"Use {m.Instead}")}."));
+            .Select(m => $"{m.Table} has no {m.Column} there. {(m.Instead is null ? "Take it out" : $"Use {m.Instead}")}.{(Disputed.Contains(m.Table) ? $" Microsoft's pages disagree about this column, so check with: {m.Table} | getschema." : "")}"));
+        if (words.Contains("EmailPostDeliveryEvents") && words.Contains("ApproverUpn") && !words.Contains("column_ifexists"))
+        {
+            found.Add("EmailPostDeliveryEvents has no ApproverUpn there in most tenants. Take it out, or use column_ifexists(\"ApproverUpn\", \"\").");
+        }
+
         // A data collection rule adds these to the copy in Sentinel. SentinelScope_CF is the one that Defender knows itself.
         if (words.FirstOrDefault(KqlTables.Defender.Contains) is { } any && words.Where(w => w.EndsWith("_CF", StringComparison.Ordinal) && w != "SentinelScope_CF").Order(StringComparer.Ordinal).ToList() is { Count: > 0 } custom)
         {

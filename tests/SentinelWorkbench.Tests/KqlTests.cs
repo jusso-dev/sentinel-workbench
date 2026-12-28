@@ -294,6 +294,8 @@ public sealed class KqlTests
     [InlineData("IdentityLogonEvents | where Port == '3389'", "Port in IdentityLogonEvents is a number there.")]
     [InlineData("IdentityQueryEvents | where DestinationPort in ('445', '139')", "DestinationPort in IdentityQueryEvents")]
     [InlineData("MessageUrlInfo | where ThreatTypes has 'Phish'", "MessageUrlInfo has no ThreatTypes there. Use a join with MessageEvents on TeamsMessageId.")]
+    [InlineData("MessageEvents | project MessageSubject", "MessageEvents has no MessageSubject there. Use Subject. Microsoft's pages disagree about this column, so check with: MessageEvents | getschema.")]
+    [InlineData("EmailPostDeliveryEvents | project ApproverUpn", "EmailPostDeliveryEvents has no ApproverUpn there in most tenants.")]
     [InlineData("AlertEvidence | project AzureResourceId", "AlertEvidence has no AzureResourceId there. Use ResourceID.")]
     [InlineData("EmailEvents | project LastEventExecutionTime", "EmailEvents has no LastEventExecutionTime there. Take it out.")]
     [InlineData("DeviceEvents | project Site_CF, SentinelScope_CF", "DeviceEvents has no custom columns there, so Site_CF cannot come from it.")]
@@ -309,6 +311,7 @@ public sealed class KqlTests
     [InlineData("MessageUrlInfo | join MessageEvents on TeamsMessageId | where ThreatTypes has 'Phish'")]
     [InlineData("CloudAppEvents | extend A = RawEventData.UserId, B = AdditionalFields.x")]
     [InlineData("IdentityLogonEvents | where Port == 3389 or toint(DestinationPort) in (445) or Protocol == 'Ntlm'")]
+    [InlineData("EmailPostDeliveryEvents | extend A = column_ifexists('ApproverUpn', '')")]
     [InlineData("SigninLogs | project AzureResourceId | where Port == '1'")]
     [InlineData("DeviceEvents | where A == 'AdditionalFields.Name' // AdditionalFields.Name")]
     public void Query_that_works_in_both_places_is_left_alone(string query) => Assert.Empty(DefenderSchema.Differences(query));

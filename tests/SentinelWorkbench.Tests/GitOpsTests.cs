@@ -903,6 +903,12 @@ public sealed class DetectionValidationTests
     [InlineData("AlertInfo | project Timestamp, AlertId", null)]
     [InlineData("SigninLogs | project TimeGenerated, UserPrincipalName", null)]
     [InlineData("DeviceEvents | where ActionType == 'x'", null)]
+    [InlineData("MessageEvents | project Timestamp, SenderEmailAddress", "ReportId")]
+    [InlineData("CloudProcessEvents | project Timestamp, ProcessName", null)]
+    [InlineData("IdentityInfo | project AccountUpn", "TimeGenerated")]
+    [InlineData("IdentityInfo | project TimeGenerated, AccountUpn", null)]
+    [InlineData("DeviceTvmSoftwareVulnerabilities | project DeviceId, CveId", null)]
+    [InlineData("DeviceTvmSoftwareVulnerabilities | join kind=inner DeviceInfo on DeviceId | project DeviceId, ReportId, CveId", "Timestamp")]
     public void Missing_event_columns_are_a_warning(string query, string? missing)
     {
         var findings = Check(query);

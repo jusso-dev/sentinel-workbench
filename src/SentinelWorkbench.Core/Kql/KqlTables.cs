@@ -23,15 +23,33 @@ public static class KqlTables
     ];
 
     /// <summary>
-    /// Defender tables known to have a ReportId, which ties an alert to its event. Many others describe alerts, assets or known
-    /// vulnerabilities instead of single events, so nothing is said about a table that is not here.
+    /// Defender tables with a ReportId, which ties an alert to its event, as of December 2026. IdentityAccountInfo and OAuthAppInfo
+    /// have one too, but describe accounts and apps instead of events.
     /// </summary>
     public static readonly HashSet<string> WithReportId =
     [
-        "CloudAppEvents", "CloudAuditEvents", "CloudProcessEvents", "DeviceEvents", "DeviceFileCertificateInfo", "DeviceFileEvents", "DeviceImageLoadEvents", "DeviceInfo",
-        "DeviceLogonEvents", "DeviceNetworkEvents", "DeviceNetworkInfo", "DeviceProcessEvents", "DeviceRegistryEvents", "EmailAttachmentInfo", "EmailEvents", "EmailPostDeliveryEvents",
-        "EmailUrlInfo", "EntraIdSignInEvents", "IdentityDirectoryEvents", "IdentityInfo", "IdentityLogonEvents", "IdentityQueryEvents", "UrlClickEvents",
+        "AADSignInEventsBeta", "AADSpnSignInEventsBeta", "CampaignInfo", "CloudAppEvents", "CloudAuditEvents", "CloudDnsEvents", "CloudKeyVaultEvents",
+        "CloudPolicyEnforcementEvents", "CloudStorageAggregatedEvents", "DeviceEvents", "DeviceFileCertificateInfo", "DeviceFileEvents", "DeviceImageLoadEvents", "DeviceInfo",
+        "DeviceLogonEvents", "DeviceNetworkEvents", "DeviceNetworkInfo", "DeviceProcessEvents", "DeviceRegistryEvents", "EmailAttachmentInfo", "EmailEvents",
+        "EmailPostDeliveryEvents", "EmailUrlInfo", "EntraIdSignInEvents", "EntraIdSpnSignInEvents", "FileMaliciousContentInfo", "GraphAPIAuditEvents", "GraphApiAuditEvents",
+        "IdentityDirectoryEvents", "IdentityEvents", "IdentityLogonEvents", "IdentityQueryEvents", "MessageEvents", "MessagePostDeliveryEvents", "MessageUrlInfo",
+        "UrlClickEvents",
     ];
+
+    /// <summary>
+    /// Defender tables without a Timestamp. They describe how something is now, so there is no time to return. The three in
+    /// <see cref="WithTimeGenerated"/> have one under another name.
+    /// </summary>
+    public static readonly HashSet<string> WithoutTime =
+    [
+        "DeviceBaselineComplianceAssessment", "DeviceBaselineComplianceAssessmentKB", "DeviceBaselineComplianceProfiles", "DeviceTvmBrowserExtensions",
+        "DeviceTvmBrowserExtensionsKB", "DeviceTvmCertificateInfo", "DeviceTvmHardwareFirmware", "DeviceTvmInfoGatheringKB", "DeviceTvmSecureConfigurationAssessmentKB",
+        "DeviceTvmSoftwareEvidenceBeta", "DeviceTvmSoftwareInventory", "DeviceTvmSoftwareVulnerabilities", "DeviceTvmSoftwareVulnerabilitiesKB", "ExposureGraphEdges",
+        "ExposureGraphNodes",
+    ];
+
+    /// <summary>From the pages of these tables and https://learn.microsoft.com/azure/sentinel/transition-advanced-hunting-tables.</summary>
+    public static readonly HashSet<string> WithTimeGenerated = ["CallActivityEvents", "IdentityInfo", "SOCHealth"];
 
     /// <summary>
     /// Tables that Microsoft has replaced. A query on one can still run, and then nothing else says that it stopped finding things.

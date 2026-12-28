@@ -2,8 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.3
+## 0.29.4
 
+- Rule checks no longer ask for a column that the table does not have. Defender tables that describe how something is now, such as `DeviceTvmSoftwareVulnerabilities` and `ExposureGraphNodes`, have no `Timestamp`. `IdentityInfo` has `TimeGenerated` instead, and neither it nor `CloudProcessEvents` has a `ReportId`.
+- Rule checks now do ask for `ReportId` with 14 more tables that have one, such as `MessageEvents`, `CloudDnsEvents`, `GraphApiAuditEvents` and `EntraIdSpnSignInEvents`.
+- The advice for a query that moves from Sentinel to Defender says when Microsoft's pages disagree about a column of `MessageEvents` or `MessageUrlInfo`, and how to check it in your tenant. For `ApproverUpn` in `EmailPostDeliveryEvents` it gives the form that works with and without the column.
 - When Azure lets you read the rules and not the workspace itself, `auth doctor` and queries say what helps: set `workspace.workspaceId`, or get the role Log Analytics Reader. They asked for Microsoft Sentinel Reader, also when you had it. That role lists what is inside a workspace, and Microsoft does not say whether it includes the workspace.
 - `auth doctor` no longer fails over this when `workspace.workspaceId` is set, because nothing else needs that access.
 - The evidence of an incident names more kinds of things: IoT devices, network adapters, container images and registries, SAS tokens, sign-in requests and some Google Cloud resources. They all showed as "Name not given", and because equal lines are put together, several devices looked like one.

@@ -693,9 +693,11 @@ public static partial class RuleValidator
         }
 
         var missing = new List<string>();
-        if (!columns.Names.Overlaps(["Timestamp", "TimeGenerated"]))
+        // A column that none of the tables has cannot be returned.
+        var tables = analysis.Words.Where(KqlTables.Defender.Contains).ToList();
+        if (!columns.Names.Overlaps(["Timestamp", "TimeGenerated"]) && (tables.Count == 0 || !tables.All(KqlTables.WithoutTime.Contains)))
         {
-            missing.Add("Timestamp");
+            missing.Add(tables.Count > 0 && tables.All(t => KqlTables.WithTimeGenerated.Contains(t) || KqlTables.WithoutTime.Contains(t)) ? "TimeGenerated" : "Timestamp");
         }
 
         if (analysis.Words.Overlaps(KqlTables.WithReportId) && !columns.Names.Contains("ReportId"))
