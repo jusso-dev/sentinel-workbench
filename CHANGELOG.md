@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.24.8
+
+- The Drift page marks the part of a long setting that changed. It showed both versions of a list of entity mappings or a description in full, and you had to find the one word that was different by yourself. Whole words are marked, in the colours of the query comparison, and nothing is left out.
+- Characters that cannot be seen are written out in settings there too, such as `[U+200B]`.
+
 ## 0.24.7
 
 - A plan shows what changed in a long setting. Entity mappings, response actions and descriptions were cut off after 120 characters, so when the change came later, a reviewer saw the same text for the tenant and for Git. The part that differs is now shown on both sides, with a little of what is around it. This is so in the comment on a pull request and in the output of `gitops plan`, `rules import` and `library update`.

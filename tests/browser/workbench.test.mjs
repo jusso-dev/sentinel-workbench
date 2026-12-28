@@ -484,6 +484,30 @@ test("a folded change still says what it does", async t => {
   assert.deepEqual(page.faults, []);
 });
 
+test("the part of a long setting that changed is marked", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/rules");
+  await page.run(() => {
+    const real = window.fetch;
+    const map = column => JSON.stringify(["Account", "Host", "IP"].map(entityType => ({ entityType, fieldMappings: [{ columnName: entityType === "Host" ? column : "Name", identifier: "Name" }] })));
+    const long = "Finds accounts that download far more files than before, which can be theft";
+    const fields = [["entityMappings", map("DeviceId"), map("DeviceName")], ["description", `${long}.`, `${long}. Ask first.`], ["note", `${long} \u{1F525}!`, `${long} \u{1F527}!`], ["severity", "High", "Low"], ["tactics", null, long], ["name", "Pay\u200Bload", "Payload"]]
+      .map(([path, live, desired]) => ({ path, live, desired }));
+    const changes = [{ change: "drifted", source: "sentinel", id: "A", displayName: "A", file: null, note: null, automatedActions: [], consequences: ["Apply undoes a change made in the tenant."], fields }];
+    window.fetch = (address, options) => address === "/api/plan" ? Promise.resolve(new Response(JSON.stringify({ hasChanges: true, summary: { inSync: 0 }, changes, warnings: [] }))) : real(address, options);
+  });
+  await page.go("#/drift");
+  await page.wait("the settings", () => document.querySelectorAll(".change tbody tr").length === 6);
+  const marks = await page.run(() => [...document.querySelectorAll(".change tbody tr")].map(r => [...r.querySelectorAll("span")].map(s => [s.className, s.textContent])));
+  assert.deepEqual(marks, [[["del", "DeviceId"], ["add", "DeviceName"]], [["add", " Ask first."]], [["del", "\u{1F525}"], ["add", "\u{1F527}"]], [], [], []]);
+
+  // Nothing is left out of a value, and nothing in it is hidden.
+  const cells = await page.run(() => [...document.querySelectorAll(".change tbody tr")].map(r => [r.cells[1].textContent, r.cells[2].textContent]));
+  assert.deepEqual(JSON.parse(cells[0][0]).map(m => m.fieldMappings[0].columnName), ["Name", "DeviceId", "Name"]);
+  assert.deepEqual([cells[3], cells[4][0], cells[5]], [["High", "Low"], "not set", ["Pay[U+200B]load", "Payload"]]);
+  assert.deepEqual(page.faults, []);
+});
+
 test("a large number keeps all of its digits", async t => {
   const { page } = await workbench(t);
   await page.go("#/kql");

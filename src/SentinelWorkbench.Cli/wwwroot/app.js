@@ -1006,17 +1006,35 @@ async function driftView() {
         item.note && h("p", {}, item.note),
         item.changed && h("p", {}, `${item.changed.deleted ? "Deleted" : "Last changed"} in the tenant on `, when(item.changed.at), item.changed.by ? ` by ${item.changed.by}.` : "."),
         fields.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Setting", "Tenant", "Git"].map(t => h("th", {}, t)))),
-          h("tbody", {}, fields.map(f => h("tr", {}, h("td", { class: "tight" }, h("code", {}, f.path)), h("td", {}, f.live ?? "not set"), h("td", {}, f.desired ?? "not set")))))) : null,
+          h("tbody", {}, fields.map(f => h("tr", {}, h("td", { class: "tight" }, h("code", {}, f.path)), h("td", {}, marked(f.live, f.desired, "del")), h("td", {}, marked(f.desired, f.live, "add"))))))) : null,
         item.fields.filter(isQuery).map(f => [h("p", { class: "legend" }, h("span", { class: "del" }, "Query in the tenant"), h("span", { class: "add" }, "Query in Git")), diff(f.live || "", f.desired || "")]),
         !item.note && !item.changed && !item.fields.length && h("p", {}, "The whole rule is new.")));
   }
 }
 
+// Characters that cannot be seen are shown, so a rule cannot look different from what runs. As in Text.cs.
+function reveal(text) {
+  return text.replace(/[\u202A-\u202E\u2066-\u2069\u00AD\u115F\u1160\u180E\u200B\u2060-\u2064\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]|(?<![^\0-\x7F])[\u061C\u200C-\u200F](?![^\0-\x7F])/gu,
+    c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`);
+}
+
+// One side of a setting that changed. In a long value, such as a list of entity mappings, the part that is different is marked.
+function marked(value, other, kind) {
+  if (value === null || value === undefined) return "not set";
+  const text = reveal(value), against = reveal(other ?? "");
+  if (!other || Math.max(text.length, against.length) <= 60) return text;
+  let start = 0, end = 0;
+  const shorter = Math.min(text.length, against.length);
+  while (start < shorter && text[start] === against[start]) start++;
+  while (end < shorter - start && text.at(-1 - end) === against.at(-1 - end)) end++;
+  // Whole words are easier to read, and an emoji is never cut in half.
+  while (start > 0 && /[\w\uD800-\uDFFF]/.test(text[start - 1])) start--;
+  while (end > 0 && /[\w\uD800-\uDFFF]/.test(text.at(-end))) end--;
+  return [text.slice(0, start), start < text.length - end && h("span", { class: kind }, text.slice(start, text.length - end)), text.slice(text.length - end)];
+}
+
 function diff(before, after) {
-  // Characters that cannot be seen are shown, so a query cannot look different from what runs. As in Text.cs.
-  const shown = text => text.replace(/[\u202A-\u202E\u2066-\u2069\u00AD\u115F\u1160\u180E\u200B\u2060-\u2064\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]|(?<![^\0-\x7F])[\u061C\u200C-\u200F](?![^\0-\x7F])/gu,
-    c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`).split("\n");
-  const a = shown(before), b = shown(after);
+  const a = reveal(before).split("\n"), b = reveal(after).split("\n");
   if (a.length * b.length > 4e6) return h("p", {}, "The queries are too long to compare here. Use 'gitops plan' instead.");
   const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) common[i][j] = a[i] === b[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
