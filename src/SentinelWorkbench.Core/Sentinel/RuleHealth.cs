@@ -118,6 +118,11 @@ public static class RuleHealth
             Add(ReplacedIssue, replaced.Message);
         }
 
+        foreach (var renamed in analysis.Renamed)
+        {
+            Add(RenamedIssue, renamed.Message);
+        }
+
         if (Durations.TryParseIso(rule.Frequency, out var frequency) && RuleValidator.DefenderLookback(frequency, analysis) is { } covered && KqlLookback.BeyondRule(query, covered) is { } back)
         {
             Add(LookbackIssue, LookbackDetail(back, covered));
@@ -127,6 +132,8 @@ public static class RuleHealth
     }
 
     private const string ReplacedIssue = "Replaced table";
+
+    private const string RenamedIssue = "Renamed value";
 
     private const string LookbackIssue = "Lookback too short";
 
@@ -140,9 +147,18 @@ public static class RuleHealth
         {
             add(HealthLevel.Critical, "No query", "The rule has no KQL query.");
         }
-        else if (KqlAnalysis.Run(rule.Query).Replaced is { } replaced)
+        else
         {
-            add(HealthLevel.Warning, ReplacedIssue, replaced.Message);
+            var analysis = KqlAnalysis.Run(rule.Query);
+            if (analysis.Replaced is { } replaced)
+            {
+                add(HealthLevel.Warning, ReplacedIssue, replaced.Message);
+            }
+
+            foreach (var renamed in analysis.Renamed)
+            {
+                add(HealthLevel.Warning, RenamedIssue, renamed.Message);
+            }
         }
 
         if (Durations.TryParseIso(properties.Str("queryFrequency"), out var frequency) && Durations.TryParseIso(properties.Str("queryPeriod"), out var period) && period < frequency)

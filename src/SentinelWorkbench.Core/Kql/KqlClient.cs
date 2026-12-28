@@ -71,9 +71,15 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
             yield return $"Line {misleading[0].Line}: {misleading[0].Message}{(misleading.Count == 1 ? "" : $" The query has {misleading.Count - 1:N0} more like this.")}";
         }
 
-        if (KqlAnalysis.Run(query).Replaced is { } replaced)
+        var analysis = KqlAnalysis.Run(query);
+        if (analysis.Replaced is { } replaced)
         {
             yield return replaced.Message;
+        }
+
+        foreach (var renamed in analysis.Renamed)
+        {
+            yield return $"Line {renamed.Line}: {renamed.Message}";
         }
 
         if (engine != KqlEngine.Hunting)
@@ -81,7 +87,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
             yield break;
         }
 
-        if (timespan > DefenderHistory && KqlAnalysis.Run(query).Words.Overlaps(KqlTables.Defender))
+        if (timespan > DefenderHistory && analysis.Words.Overlaps(KqlTables.Defender))
         {
             yield return "Defender keeps its own data for 30 days, or 90 with Microsoft 365 E5, so older events may be missing.";
         }

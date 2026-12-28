@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.5
+
+- `gitops validate`, `kql validate`, `kql run` and `rules health` warn about a comparison with a value that Microsoft has renamed, such as the `ActionType` `UsbDriveMount`, which is now `UsbDriveMounted`, or the `DetectionSource` `WindowsDefenderAtp`, which is now `EDR`. Such a query runs without an error and matches nothing. Microsoft changed the queries that are saved in Defender, but cannot change those in Git.
+
 ## 0.29.4
 
 - Rule checks no longer ask for a column that the table does not have. Defender tables that describe how something is now, such as `DeviceTvmSoftwareVulnerabilities` and `ExposureGraphNodes`, have no `Timestamp`. `IdentityInfo` has `TimeGenerated` instead, and neither it nor `CloudProcessEvents` has a `ReportId`.

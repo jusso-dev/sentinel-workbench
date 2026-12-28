@@ -265,6 +265,30 @@ public sealed class KqlTests
     public void Query_that_also_reads_the_new_table_is_fine(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
     [Theory]
+    [InlineData("DeviceEvents\n| where ActionType == 'UsbDriveMount'", 2, "the ActionType 'UsbDriveMount' to 'UsbDriveMounted'")]
+    [InlineData("DeviceEvents | where ActionType =~ \"usbdriveunmount\"", 1, "'UsbDriveUnmounted'")]
+    [InlineData("DeviceEvents\n| where ActionType !in~ ('A',\n'WriteProcessMemoryApiCall', 'B')", 3, "'WriteToLsassProcessMemory'")]
+    [InlineData("AlertInfo | where DetectionSource != @'WindowsDefenderAtp'", 1, "the DetectionSource 'WindowsDefenderAtp' to 'EDR'")]
+    [InlineData("AlertEvidence | where ServiceSource in ('Microsoft Defender ATP')", 1, "'Microsoft Defender for Endpoint'")]
+    [InlineData("AlertInfo | where DetectionSource == 'MTP' or DetectionSource == 'MTP'", 1, "'Microsoft Defender XDR'")]
+    public void Renamed_value_is_pointed_out(string query, int line, string message)
+    {
+        var issue = Assert.Single(KqlAnalysis.Run(query).Issues);
+        Assert.Equal((false, line), (issue.IsError, issue.Line));
+        Assert.Contains(message, issue.Message);
+    }
+
+    [Theory]
+    [InlineData("DeviceEvents | where ActionType in ('UsbDriveMount', 'UsbDriveMounted')")]
+    [InlineData("DeviceEvents | where ActionType contains 'UsbDriveMount' or ActionType startswith 'UsbDriveUnmount'")]
+    [InlineData("AlertInfo | where DetectionSource has_any ('Defender for Cloud Apps')")]
+    [InlineData("AlertInfo | extend DetectionSource = 'MTP' | extend A = iff(DetectionSource == 'EDR', 'MTP', 'AzureATP')")]
+    [InlineData("AlertInfo | where Title == 'CustomDetection' or Title in ('MTP') // DetectionSource == 'MTP'")]
+    [InlineData("Custom_CL | where ActionType == 'UsbDriveMount'")]
+    [InlineData("print 'UsbDriveMount', ('MTP')")]
+    public void Value_that_is_not_the_renamed_one_is_left_alone(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
+
+    [Theory]
     [InlineData("imAuthentication | where x", "imAuthentication")]
     [InlineData("imAuthentication(starttime=ago(1d)) | where x", "imAuthentication")]
     [InlineData("union isfuzzy=true vimDnsAzureFirewall, ASimWebSession | take 1", "vimDnsAzureFirewall,ASimWebSession")]

@@ -162,6 +162,7 @@ public sealed class SentinelClientTests
             Make.Scheduled("c", "Gap").With("queryPeriod", "PT5M"),
             Make.Scheduled("d", "Hidden").With("incidentConfiguration", new JsonObject { ["createIncident"] = false }),
             Make.Scheduled("e", "Old", query: "ThreatIntelligenceIndicator | take 1"),
+            Make.Scheduled("g", "Renamed", query: "DeviceEvents | where ActionType == 'UsbDriveMount'"),
             fusion,
         }.Select(r => new AlertRule(r)));
 
@@ -170,6 +171,7 @@ public sealed class SentinelClientTests
         Assert.Contains(issues, i => i is { RuleId: "c", Issue: "Coverage gap" });
         Assert.Contains(issues, i => i is { RuleId: "d", Issue: "Alerts hidden in Defender" });
         Assert.Contains(issues, i => i is { RuleId: "e", Issue: "Replaced table", Level: HealthLevel.Warning });
+        Assert.Contains(issues, i => i is { RuleId: "g", Issue: "Renamed value", Level: HealthLevel.Warning });
         Assert.Equal(HealthLevel.Info, Assert.Single(issues, i => i.RuleId == "f").Level);
     }
 }

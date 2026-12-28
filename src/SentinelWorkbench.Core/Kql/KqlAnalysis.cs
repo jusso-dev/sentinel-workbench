@@ -33,6 +33,9 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
     /// <summary>Says that the query reads a table which Microsoft has replaced, or null. Also one of the <see cref="Issues"/>.</summary>
     public KqlIssue? Replaced { get; private init; }
 
+    /// <summary>Comparisons with a value that Microsoft has renamed. Also part of the <see cref="Issues"/>.</summary>
+    public IReadOnlyList<KqlIssue> Renamed { get; private init; } = [];
+
     public static KqlAnalysis Run(string query)
     {
         var issues = new List<KqlIssue>();
@@ -67,6 +70,8 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             issues.Add(replaced);
         }
 
+        var renamed = KqlRenames.Find(tokens);
+        issues.AddRange(renamed);
         return new KqlAnalysis(
             [.. issues.OrderBy(i => i.Line).ThenBy(i => i.Column)],
             columns,
@@ -77,6 +82,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             EveryTable = FindEveryTable(tokens),
             Results = FindResults(tokens),
             Replaced = replaced,
+            Renamed = renamed,
             HuntingFunction = FindHuntingFunction(tokens),
             SavedFunctions = FindSavedFunctions(tokens),
             BuiltInFunctions = [.. Enumerable.Range(0, tokens.Count).Where(i => IsBuiltInFunction(tokens, i)).Select(i => tokens[i].Text).Distinct()],
