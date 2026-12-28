@@ -321,6 +321,20 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Migration_names_the_automation_rules_that_stop_working()
+    {
+        const string Spray = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        Assert.Contains("INFO    Automation rules: No automation rule names this rule.", (await Run("detections", "migrate", "--rule", Spray)).Out);
+        _tenant.AutomationRules!["Block the address"] = [Spray];
+        Assert.Contains("MANUAL  Automation rules: 'Block the address' is limited to certain analytics rules", (await Run("detections", "migrate", "--rule", Spray)).Out);
+        Assert.Matches("needs changes +Password spray .+Automation rules", (await Run("detections", "migrate")).Out);
+
+        // Without access, the general advice is left.
+        _tenant.AutomationRules = null;
+        Assert.Contains("Check which playbooks depend on this rule.", (await Run("detections", "migrate", "--rule", Spray)).Out);
+    }
+
+    [Fact]
     public async Task Rules_that_are_on_in_both_products_are_listed()
     {
         const string Spray = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";

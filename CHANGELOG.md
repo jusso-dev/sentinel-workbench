@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.24.0
+
+- `detections migrate` names the Sentinel automation rules that stop working when you convert a rule. An automation rule can be limited to certain analytics rules, and none of them supports custom detections yet. So what it did for this rule, such as running a playbook, ends without a message when you turn the rule off. A rule that has one now "needs changes", and was called ready before.
+- This only reads the automation rules, which the role Microsoft Sentinel Reader allows. When they cannot be read, the general advice stays.
+
 ## 0.23.0
 
 - `gitops plan` and `gitops apply` on your own computer say so when your checkout lacks changes to detections that the shared branch has. Once a colleague's change is deployed, it looks like a change made in the tenant from an older checkout, and apply would undo it. This goes by what was last fetched. Pipelines are not affected.

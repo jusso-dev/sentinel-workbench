@@ -190,6 +190,41 @@ public sealed class DeterminationTests
     }
 }
 
+public sealed class AutomationRuleTests
+{
+    /// <summary>Two rules are named in the first condition, one inside another condition, and one is only left out.</summary>
+    [Fact]
+    public void Rules_that_an_automation_rule_is_limited_to_are_found()
+    {
+        var rule = AutomationRule.From(JsonNodes.ParseObject("""
+            {"name":"n","properties":{"displayName":"Close tests","triggeringLogic":{"isEnabled":true,"conditions":[
+              {"conditionType":"Property","conditionProperties":{"propertyName":"IncidentRelatedAnalyticRuleIds","operator":"Contains","propertyValues":["/a/b/alertRules/one","/a/b/alertRules/TWO"]}},
+              {"conditionType":"Property","conditionProperties":{"propertyName":"IncidentTitle","operator":"Contains","propertyValues":["four"]}},
+              {"conditionType":"Boolean","conditionProperties":{"operator":"Or","innerConditions":[
+                {"conditionType":"Property","conditionProperties":{"propertyName":"AlertAnalyticRuleIds","operator":"Contains","propertyValues":["/a/b/alertRules/three"]}},
+                {"conditionType":"Property","conditionProperties":{"propertyName":"IncidentRelatedAnalyticRuleIds","operator":"NotContains","propertyValues":["/a/b/alertRules/five"]}}]}}]}}}
+            """, "test"));
+        Assert.Equal(("Close tests", true), (rule.DisplayName, rule.Enabled));
+        Assert.Equal(["one", "TWO", "three"], rule.RuleIds);
+        Assert.True(rule.Names("two"));
+        Assert.Empty(AutomationRule.From([]).RuleIds);
+    }
+
+    [Theory]
+    [InlineData("rule-1", true, GapLevel.Manual, "'Close tests' is limited to certain analytics rules, and this is one of them.")]
+    [InlineData("rule-1", false, GapLevel.Info, "No automation rule names this rule.")]
+    [InlineData("other", true, GapLevel.Info, "No automation rule names this rule.")]
+    [InlineData(null, true, GapLevel.Info, "Check which playbooks depend on this rule.")]
+    public void Converting_a_rule_names_the_automation_that_is_lost(string? named, bool enabled, GapLevel level, string text)
+    {
+        AutomationRule[]? automation = named is null ? null : [new("Close tests", enabled, [named]), new("Tag all", true, [])];
+        var gap = Assert.Single(Migration.Assess(new AlertRule(Make.Scheduled("rule-1")), [], automation).Gaps, g => g.Title == "Automation rules");
+        Assert.Equal(level, gap.Level);
+        Assert.Contains(text, gap.Detail);
+        Assert.Contains("do not support custom detections yet", gap.Detail);
+    }
+}
+
 public sealed class RuleTemplateTests
 {
     /// <summary>Everything else that a health check says must not have to wait for it.</summary>

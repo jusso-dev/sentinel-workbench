@@ -50,24 +50,45 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
     }
 
     /// <summary>
-    /// The version of each rule template that is installed in the workspace, by its ID. Null when they cannot be read, because
-    /// they are only ever an extra: https://learn.microsoft.com/rest/api/securityinsights/content-templates/list.
+    /// The version of each rule template that is installed in the workspace, by its ID. Null when they cannot be read in time:
+    /// https://learn.microsoft.com/rest/api/securityinsights/content-templates/list.
     /// </summary>
     /// <param name="patience">How long to wait for all of them. Half a minute when left out.</param>
     public async Task<IReadOnlyDictionary<string, string>?> TemplateVersionsAsync(CancellationToken cancellationToken, TimeSpan? patience = null)
     {
         var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (await ReadExtraAsync(Operations.ReadTemplates, "contentTemplates", patience, cancellationToken) is not { } items)
+        {
+            return null;
+        }
+
+        foreach (var item in items)
+        {
+            if ("AnalyticsRule".Equals(item.Str("properties", "contentKind"), StringComparison.OrdinalIgnoreCase)
+                && item.Str("properties", "contentId") is { } id && item.Str("properties", "version") is { } version)
+            {
+                versions[id] = version;
+            }
+        }
+
+        return versions;
+    }
+
+    /// <summary>All automation rules, or null when they cannot be read in time.</summary>
+    public async Task<IReadOnlyList<AutomationRule>?> AutomationRulesAsync(CancellationToken cancellationToken) =>
+        await ReadExtraAsync(Operations.ReadAutomationRules, "automationRules", null, cancellationToken) is { } items ? [.. items.Select(AutomationRule.From)] : null;
+
+    /// <summary>Reads a list that is only ever an extra, so nobody should have to wait long for it, and nothing fails without it.</summary>
+    private async Task<List<JsonObject>?> ReadExtraAsync(ApiOperation operation, string name, TimeSpan? patience, CancellationToken cancellationToken)
+    {
+        var items = new List<JsonObject>();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(patience ?? TimeSpan.FromSeconds(30));
         try
         {
-            await foreach (var item in api.ListAsync(Operations.ReadTemplates, $"{workspace.ResourcePath}/providers/Microsoft.SecurityInsights/contentTemplates?api-version={workspace.ApiVersion}", deadline.Token))
+            await foreach (var item in api.ListAsync(operation, $"{workspace.ResourcePath}/providers/Microsoft.SecurityInsights/{name}?api-version={workspace.ApiVersion}", deadline.Token))
             {
-                if ("AnalyticsRule".Equals(item.Str("properties", "contentKind"), StringComparison.OrdinalIgnoreCase)
-                    && item.Str("properties", "contentId") is { } id && item.Str("properties", "version") is { } version)
-                {
-                    versions[id] = version;
-                }
+                items.Add(item);
             }
         }
         catch (Exception ex) when (ex is WorkbenchException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
@@ -75,7 +96,7 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
             return null;
         }
 
-        return versions;
+        return items;
     }
 
     private async Task<List<AlertRule>> ReadAllAsync(string apiVersion, CancellationToken cancellationToken)

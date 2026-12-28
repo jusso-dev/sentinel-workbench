@@ -63,6 +63,12 @@ public static class Operations
         AzureRole = "Microsoft Sentinel Reader",
     };
 
+    public static readonly ApiOperation ReadAutomationRules = new(ApiResource.Arm, "read Sentinel automation rules")
+    {
+        AzureAction = "Microsoft.SecurityInsights/automationRules/read",
+        AzureRole = "Microsoft Sentinel Reader",
+    };
+
     public static readonly ApiOperation WriteAlertRules = new(ApiResource.Arm, "create or change Sentinel analytics rules")
     {
         AzureAction = "Microsoft.SecurityInsights/alertRules/write",

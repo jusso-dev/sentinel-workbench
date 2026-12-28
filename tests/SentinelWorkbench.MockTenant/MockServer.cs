@@ -36,6 +36,9 @@ public sealed class MockServer : IAsyncDisposable
     /// <param name="LastSuccess">In minutes before now, as is LastFailure.</param>
     public sealed record RuleRunRow(string Id, int? LastSuccess = null, int? LastFailure = null, int Missed = 0, string Problem = "", int Dropped = 0);
 
+    /// <summary>Automation rules by name, each with the analytics rules that it is limited to. Null when they cannot be read.</summary>
+    public Dictionary<string, string[]>? AutomationRules { get; set; } = new() { ["Tag every incident"] = [] };
+
     /// <summary>Installed rule templates by ID, with their version, or null when they cannot be read.</summary>
     public Dictionary<string, string>? Templates { get; set; } = new() { ["f71aba3d-28fb-450b-b192-4e76a83015c8"] = "1.0.0" };
 
@@ -168,6 +171,30 @@ public sealed class MockServer : IAsyncDisposable
             return Json(body);
         });
         _app.MapDelete(Rules + "/{id}", (string id) => AlertRules.Remove(id) ? Results.Ok() : Results.NoContent());
+
+        _app.MapGet(Workspace + "/providers/Microsoft.SecurityInsights/automationRules", () => AutomationRules is null ? Error(403, "AuthorizationFailed", "No access.")
+            : Json(List([.. AutomationRules.Select(a => new JsonObject
+            {
+                ["name"] = "a-" + a.Key,
+                ["properties"] = new JsonObject
+                {
+                    ["displayName"] = a.Key,
+                    ["triggeringLogic"] = new JsonObject
+                    {
+                        ["isEnabled"] = true,
+                        ["conditions"] = a.Value.Length == 0 ? new JsonArray() : new JsonArray(new JsonObject
+                        {
+                            ["conditionType"] = "Property",
+                            ["conditionProperties"] = new JsonObject
+                            {
+                                ["propertyName"] = "IncidentRelatedAnalyticRuleIds",
+                                ["operator"] = "Contains",
+                                ["propertyValues"] = new JsonArray([.. a.Value.Select(id => (JsonNode)$"/subscriptions/s/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/w/providers/Microsoft.SecurityInsights/alertRules/{id}")]),
+                            },
+                        }),
+                    },
+                },
+            })])));
 
         _app.MapGet(Workspace + "/providers/Microsoft.SecurityInsights/contentTemplates", () => Templates is null ? Error(403, "AuthorizationFailed", "No access.")
             : Json(List([new JsonObject { ["name"] = "w", ["properties"] = new JsonObject { ["contentId"] = "w", ["contentKind"] = "Workbooks", ["version"] = "9.0.0" } },

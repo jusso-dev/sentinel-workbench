@@ -210,7 +210,9 @@ internal static class DetectionCommands
         {
             var workbench = context.Open(parse);
             var output = context.Host.Out;
+            var reading = workbench.Sentinel.AutomationRulesAsync(cancellationToken);
             var detections = await workbench.Defender.ListAsync(cancellationToken);
+            var automation = await reading;
             if (parse.GetValue(rule) is not { } id)
             {
                 if (parse.GetValue(directory) is not null)
@@ -219,7 +221,7 @@ internal static class DetectionCommands
                 }
 
                 var list = await workbench.Sentinel.ListAsync(cancellationToken);
-                var assessments = list.Rules.Select(r => Migration.Assess(r, detections)).ToList();
+                var assessments = list.Rules.Select(r => Migration.Assess(r, detections, automation)).ToList();
                 RuleCommands.Warn(context, list.Warning);
                 if (parse.GetValue(format) == "json")
                 {
@@ -241,7 +243,7 @@ internal static class DetectionCommands
             }
 
             var source = await RuleLookup.SentinelAsync(workbench, id, cancellationToken);
-            var assessment = Migration.Assess(source, detections);
+            var assessment = Migration.Assess(source, detections, automation);
             if (parse.GetValue(format) == "json")
             {
                 context.WriteJson(ToJson(assessment));

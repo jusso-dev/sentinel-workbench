@@ -38,17 +38,18 @@ public sealed record MigrationAssessment(string RuleId, string DisplayName, stri
 /// </summary>
 public static class Migration
 {
-    public static MigrationAssessment Assess(AlertRule rule, IEnumerable<DetectionRule> detections)
+    /// <param name="automation">The automation rules of the workspace, or null when they could not be read.</param>
+    public static MigrationAssessment Assess(AlertRule rule, IEnumerable<DetectionRule> detections, IReadOnlyList<AutomationRule>? automation = null)
     {
         // A converted rule keeps its ID, whatever happens to its name and query after.
         var all = detections as IReadOnlyCollection<DetectionRule> ?? [.. detections];
         var match = all.FirstOrDefault(d => d.Id.Equals(rule.Id, StringComparison.OrdinalIgnoreCase))
             ?? all.FirstOrDefault(d => d.DisplayName.Equals(rule.CleanDisplayName, StringComparison.OrdinalIgnoreCase)
                 || (rule.Query is { } query && d.Query is { } other && RuleCanonical.NormaliseQuery(query) == RuleCanonical.NormaliseQuery(other)));
-        return new(rule.Id, rule.CleanDisplayName, rule.Kind, Gaps(rule), match?.Id) { BothOn = rule.Enabled && match?.IsEnabled == true };
+        return new(rule.Id, rule.CleanDisplayName, rule.Kind, Gaps(rule, automation), match?.Id) { BothOn = rule.Enabled && match?.IsEnabled == true };
     }
 
-    private static List<MigrationGap> Gaps(AlertRule rule)
+    private static List<MigrationGap> Gaps(AlertRule rule, IReadOnlyList<AutomationRule>? automation)
     {
         var gaps = new List<MigrationGap>();
         void Add(GapLevel level, string title, string detail) => gaps.Add(new(level, title, detail));
@@ -190,8 +191,26 @@ public static class Migration
         }
 
         Add(GapLevel.Info, "First run", "A new custom detection first checks the past 30 days, so it can raise many alerts at once. Try the query in advanced hunting before you turn it on.");
-        Add(GapLevel.Info, "Automation rules", "Sentinel automation rules with incident or alert triggers do not support custom detections yet. Check which playbooks depend on this rule.");
+Automation(rule, automation, Add);
         return gaps;
+    }
+
+    /// <summary>
+    /// Automation rules do not support custom detections yet, which https://learn.microsoft.com/azure/sentinel/compare-analytics-rules-custom-detections
+    /// lists as planned. One that names this rule was made for it, so it is lost for certain.
+    /// </summary>
+    private static void Automation(AlertRule rule, IReadOnlyList<AutomationRule>? automation, Action<GapLevel, string, string> add)
+    {
+        const string Support = "Sentinel automation rules with incident or alert triggers do not support custom detections yet.";
+        var named = (automation ?? []).Where(a => a.Enabled && a.Names(rule.Id)).Select(a => $"'{a.DisplayName}'").ToList();
+        if (named.Count > 0)
+        {
+            add(GapLevel.Manual, "Automation rules", $"{string.Join(", ", named)} {(named.Count == 1 ? "is" : "are")} limited to certain analytics rules, and this is one of them. {Support} What {(named.Count == 1 ? "it does" : "they do")}, such as running a playbook, stops when you turn this rule off.");
+            return;
+        }
+
+        add(GapLevel.Info, "Automation rules", automation is null ? $"{Support} Check which playbooks depend on this rule."
+            : $"No automation rule names this rule. Ones that apply to all rules may still act on it. {Support}");
     }
 
     /// <summary>
