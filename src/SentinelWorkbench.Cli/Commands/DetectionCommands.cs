@@ -64,6 +64,7 @@ internal static class DetectionCommands
         var id = Id();
         var format = CommandContext.Format("yaml", "json", "kql");
         var command = new Command("get", "Show one custom detection.") { id, format };
+        command.Aliases.Add("show");
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var rule = await RuleLookup.DefenderAsync(context.Open(parse), parse.GetValue(id)!, cancellationToken);

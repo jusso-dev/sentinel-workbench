@@ -188,6 +188,11 @@ internal static class GitOpsCommands
                 context.Host.Out.WriteLine($"{Path.GetFileName(config.FilePath)}:1: warning: Replace the all-zero IDs with your own before running plan or apply.");
             }
 
+            foreach (var missing in config.FilePath is null ? [] : RuleRepository.MissingFolders(config))
+            {
+                context.Host.Out.WriteLine($"warning: {missing}");
+            }
+
             foreach (var (file, version) in PipelineVersions.OlderThan(config.RootDirectory, CliHost.Version))
             {
                 context.Host.Out.WriteLine($"note: {file} uses version {version} of this program, and this is {CliHost.Version}. To update it, run 'gitops init --provider {(file.Contains(".github/", StringComparison.Ordinal) ? "github" : "azdo")} --force' and check the difference in Git. If you have changed the file yourself, set SENTINEL_WORKBENCH_VERSION to v{CliHost.Version} there instead.");

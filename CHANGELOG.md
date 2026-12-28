@@ -2,6 +2,13 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.22.1
+
+- `gitops validate`, `gitops plan` and the pull request comment say so when a folder for rules does not exist. With a typing mistake in `gitops.sentinelPath`, there were no rules to deploy, and the pipeline reported success. If you only use one of the two products, leave the other out of `gitops.sources`.
+- `kql run` checks a query for certain mistakes before it sends it, as the KQL page does.
+- `show` and `get` both work for rules, detections and incidents. A command that does not exist is answered with the closest one, and no longer with "Did you mean -h".
+- When no workspace is configured, the message says how to create the config file.
+
 ## 0.22.0
 
 - The plan says so when a change turns on a custom detection while the Sentinel rule it was made from is still on, or the other way around. Both would raise alerts for the same events. It finds the other rule by its ID, its name or its query, in Git and in the tenant. `gitops plan`, the pull request comment and the Drift page have this.

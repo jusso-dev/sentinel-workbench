@@ -13,7 +13,8 @@ public sealed record WorkspaceSettings(string? SubscriptionId, string? ResourceG
         ? $"/subscriptions/{Uri.EscapeDataString(SubscriptionId!)}/resourceGroups/{Uri.EscapeDataString(ResourceGroup!)}/providers/Microsoft.OperationalInsights/workspaces/{Uri.EscapeDataString(Name!)}"
         : throw new WorkbenchException(
             "No Sentinel workspace is configured. Set workspace.subscriptionId, workspace.resourceGroup and workspace.name in sentinel-workbench.yaml, " +
-            "or the SENTINEL_SUBSCRIPTION_ID, SENTINEL_RESOURCE_GROUP and SENTINEL_WORKSPACE_NAME environment variables.");
+            "or the SENTINEL_SUBSCRIPTION_ID, SENTINEL_RESOURCE_GROUP and SENTINEL_WORKSPACE_NAME environment variables.",
+            fix: "To create that file, run 'sentinel-workbench gitops init'. If you have one, run this in its folder or pass --config.");
 }
 
 /// <summary>Settings from sentinel-workbench.yaml, with environment variables taking priority. It never holds secrets.</summary>

@@ -30,7 +30,18 @@ public static class CommandLine
             LibraryCommands.Build(context),
             ServeCommand.Build(context),
         };
-        return root.Parse(args).InvokeAsync(
+        var parsed = root.Parse(args);
+        if (parsed.CommandResult.Command is { Subcommands.Count: > 0 } group && parsed.UnmatchedTokens is [var unknown, ..] && !unknown.StartsWith('-'))
+        {
+            // Without this, the answer is "Did you mean -h".
+            var names = group.Subcommands.Select(c => c.Name).ToArray();
+            var path = group == root ? "" : group.Name + " ";
+            host.Error.WriteLine($"error: There is no command '{path}{Text.Printable(unknown)}'.");
+            host.Error.WriteLine(Common.Spelling.Closest(unknown, names) is { } close ? $"fix:   Did you mean '{path}{close}'?" : $"fix:   Use one of: {string.Join(", ", names)}.");
+            return Task.FromResult(1);
+        }
+
+        return parsed.InvokeAsync(
             new InvocationConfiguration { Output = host.Out, Error = host.Error, EnableDefaultExceptionHandler = false },
             cancellationToken);
     }

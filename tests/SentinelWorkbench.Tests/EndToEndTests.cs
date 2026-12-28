@@ -320,6 +320,48 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal("Rare process on domain controllers", (string)_tenant.AlertRules[Id]["properties"]!["displayName"]!);
     }
 
+    [Fact]
+    public async Task Folder_that_does_not_exist_is_pointed_out()
+    {
+        _repo.WriteRule(Make.Scheduled(), "one");
+        const string Missing = "warning: There is no folder 'detections/defender', so no Defender rules are read. Check gitops.defenderPath in sentinel-workbench.yaml, or leave defender out of gitops.sources.";
+        var config = _repo.Read("sentinel-workbench.yaml");
+        Assert.Contains(Missing, (await Run("gitops", "validate")).Out);
+        Assert.Contains(Missing, (await Run("gitops", "plan")).Out);
+        Assert.Contains("> **Warning:** There is no folder", (await Run("gitops", "plan", "--format", "markdown")).Out);
+        Assert.DoesNotContain("There is no folder", (await Run("gitops", "plan", "--source", "sentinel")).Out);
+
+        _repo.Write("detections/defender/.gitkeep", "");
+        Assert.DoesNotContain("There is no folder", (await Run("gitops", "validate")).Out);
+
+        // A typing mistake leaves nothing to deploy, and looked like success.
+        _repo.Write("sentinel-workbench.yaml", config.TrimEnd() + "\ngitops:\n  sentinelPath: detection/sentinel\n");
+        Assert.Contains("There is no folder 'detection/sentinel', so no Sentinel rules are read. Check gitops.sentinelPath", (await Run("gitops", "validate")).Out);
+    }
+
+    [Theory]
+    [InlineData("error: There is no command 'rules lst'.\nfix:   Did you mean 'rules list'?\n", "rules", "lst", "x")]
+    [InlineData("error: There is no command 'gitops deploy'.\nfix:   Use one of: init, pull, validate, plan, apply.\n", "gitops", "deploy", "--yes")]
+    [InlineData("error: There is no command 'incident'.\nfix:   Did you mean 'incidents'?\n", "incident")]
+    [InlineData("error: The query was not run. Line 1, column 14: Nothing follows 'where'.\n", "kql", "run", "SigninLogs | where")]
+    public async Task Mistake_on_the_command_line_says_what_to_do(string error, params string[] command)
+    {
+        var result = await Run(command);
+        Assert.Equal((1, error), (result.ExitCode, result.Error.ReplaceLineEndings("\n")));
+        Assert.Empty(_tenant.Calls);
+    }
+
+    [Fact]
+    public async Task Get_and_show_both_work_everywhere()
+    {
+        foreach (var command in new string[][] { ["rules", "{0}", "BuiltInFusion"], ["detections", "{0}", _tenant.Detections.Keys.First()], ["incidents", "{0}", "4821"] })
+        {
+            var (get, show) = (await Run([.. command.Select(c => c.Replace("{0}", "get"))]), await Run([.. command.Select(c => c.Replace("{0}", "show"))]));
+            Assert.Equal((0, get.Out), (show.ExitCode, show.Out));
+            Assert.NotEmpty(get.Out);
+        }
+    }
+
     /// <summary>These pairs leave the same letters for a file name, or none at all.</summary>
     [Theory]
     [InlineData("\u4E0D\u5BE9\u306A\u30B5\u30A4\u30F3\u30A4\u30F3", "\u7BA1\u7406\u8005\u306E\u8FFD\u52A0", "first-id", "second-id")]

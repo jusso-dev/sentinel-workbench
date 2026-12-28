@@ -32,6 +32,11 @@ internal static class KqlCommands
             var text = parse.GetValue(file) is { } path
                 ? await File.ReadAllTextAsync(Path.GetFullPath(path, context.Host.WorkingDirectory), cancellationToken)
                 : parse.GetValue(query) == "-" ? await context.Host.In.ReadToEndAsync(cancellationToken) : parse.GetValue(query);
+            if (!string.IsNullOrWhiteSpace(text) && KqlAnalysis.Run(text).Issues.FirstOrDefault(i => i.IsError) is { } mistake)
+            {
+                throw new WorkbenchException($"The query was not run. Line {mistake.Line}, column {mistake.Column}: {mistake.Message}");
+            }
+
             var kql = context.Open(parse).Kql;
             var range = parse.GetValue(since) is { } given ? Durations.ParseFlexible(given) : kql.RangeFor(text ?? "");
             var result = await kql.RunAsync(ParseEngine(parse.GetValue(engine)!), text ?? "", range, cancellationToken);

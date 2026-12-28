@@ -77,6 +77,7 @@ internal static class RuleCommands
         var id = Id();
         var format = CommandContext.Format("yaml", "json", "kql");
         var command = new Command("get", "Show one rule.") { id, format };
+        command.Aliases.Add("show");
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var rule = await RuleLookup.SentinelAsync(context.Open(parse), parse.GetValue(id)!, cancellationToken);

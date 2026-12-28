@@ -70,6 +70,7 @@ internal static class IncidentCommands
         var id = Id();
         var format = CommandContext.Format("text", "json");
         var command = new Command("show", "Show an incident with its alerts and comments.") { id, format };
+        command.Aliases.Add("get");
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var incident = await context.Open(parse).Incidents.GetAsync(parse.GetValue(id)!, cancellationToken);

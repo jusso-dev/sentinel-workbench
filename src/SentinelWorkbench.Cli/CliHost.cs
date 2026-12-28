@@ -209,6 +209,7 @@ public sealed class Workbench
         var live = LiveRules.FetchAsync(Sentinel, Defender, config.Sources, cancellationToken);
         await Task.WhenAll(baseRules, live);
         var plan = Planner.Build(desired.Rules, await live, (await baseRules)?.Rules, baseWasDeployed: baseRef is not null);
+        plan = plan with { Warnings = [.. RuleRepository.MissingFolders(config), .. plan.Warnings] };
         return (await Planner.WithAuditAsync(plan, () => RuleAudit.ReadAsync(Kql, cancellationToken)), desired);
     }
 }

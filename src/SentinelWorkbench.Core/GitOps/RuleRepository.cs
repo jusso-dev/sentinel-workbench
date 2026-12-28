@@ -73,6 +73,16 @@ public static partial class RuleRepository
         return read;
     }
 
+    /// <summary>
+    /// Says when a folder for rules does not exist. A path that is spelt wrong gives no rules, and then a pipeline succeeds
+    /// without ever deploying one.
+    /// </summary>
+    public static IReadOnlyList<string> MissingFolders(WorkbenchConfig config) =>
+    [
+        .. config.Sources.Where(s => !Directory.Exists(Path.Combine(config.RootDirectory, config.PathFor(s))))
+            .Select(s => $"There is no folder '{config.PathFor(s)}', so no {(s == RuleSource.Sentinel ? "Sentinel" : "Defender")} rules are read. Check gitops.{s.Key()}Path in {WorkbenchConfig.FileName}, or leave {s.Key()} out of gitops.sources."),
+    ];
+
     public static bool IsRuleFile(string name) =>
         name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".kql", StringComparison.OrdinalIgnoreCase);
 
