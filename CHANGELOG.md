@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.5
+
+- When a page of the web workbench cannot be drawn, because something in Microsoft's answer is not as expected, it says so and why. Before, it stayed on the grey lines of a page that is loading, which looks like a slow connection. A date that cannot be read is shown as it is, and no longer stops the page.
+
 ## 0.20.4
 
 - A pipeline no longer succeeds without deploying anything when `gitops.sources` is not a list. With `sources: sentinel`, `gitops plan` and `gitops apply` found no rules at all and reported success. One name now works as well as a list, and an empty list is an error.

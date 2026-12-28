@@ -100,6 +100,7 @@ const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).forma
 function when(value) {
   if (!value) return "";
   const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
   return h("time", { datetime: value, title: `${date.toLocaleString()} ${zone}\n${date.toISOString()} UTC` },
     date.toLocaleString(undefined, { day: "numeric", month: "short", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "2-digit", minute: "2-digit" }));
 }
@@ -1079,11 +1080,19 @@ function route() {
     else link.removeAttribute("aria-current");
   }
   window.scrollTo(0, 0);
-  if (page === "rules" && a && b) return ruleView(a, b);
-  if (page === "incidents" && a) return incidentView(a);
-  if (page === "library" && a) return libraryItemView(a);
   const views = { incidents: incidentsView, kql: kqlView, library: libraryView, drift: driftView, access: accessView };
-  return (views[page] || rulesView)();
+  const view = page === "rules" && a && b ? () => ruleView(a, b)
+    : page === "incidents" && a ? () => incidentView(a)
+    : page === "library" && a ? () => libraryItemView(a)
+    : views[page] || rulesView;
+
+  // A value that this page cannot show, such as one that Microsoft added later, would otherwise leave it loading forever.
+  const mine = visit;
+  (async () => view())().catch(error => {
+    console.error(error);
+    if (mine === visit) render(main, h("div", { class: "head" }, h("h1", {}, "This page could not be shown")),
+      problem({ message: `Something in the answer was not as expected: ${error.message}.`, fix: "Refresh the page. If that does not help, 'incidents show' and 'rules get' print the same data in a terminal." }));
+  });
 }
 
 function theme(value) {

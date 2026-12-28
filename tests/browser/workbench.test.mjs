@@ -407,6 +407,29 @@ test("a new tab waits for one that is busy", async t => {
   assert.equal(await second.text("h1"), "Password spray against Entra ID accounts");
 });
 
+test("a page that cannot be drawn says so", async t => {
+  const { page } = await workbench(t);
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = async (url, options) => {
+      const answer = await real(url, options);
+      if (!/incidents\/48\d\d$/.test(url)) return answer;
+      const incident = await answer.json();
+      if (incident.id === "4821") incident.customTags = 5; else incident.createdDateTime = "soon";
+      return new Response(JSON.stringify(incident), { headers: { "Content-Type": "application/json" } });
+    };
+  });
+  await page.go(INCIDENT);
+  assert.equal(await page.text("h1"), "This page could not be shown");
+  assert.match(await page.text("main .note.error"), /not as expected: .*customTags.*Refresh the page/s);
+
+  // It is about that one incident, and a date that cannot be read does not matter at all.
+  await page.go("#/incidents/4820");
+  assert.equal(await page.text("main .note.error"), null);
+  assert.match(await page.text("main"), /soon/);
+  assert.deepEqual(page.faults, []);
+});
+
 test("a folded change still says what it does", async t => {
   const { page } = await workbench(t);
   await page.go("#/rules");
