@@ -1,0 +1,123 @@
+// Valid KQL that rules rarely use, one query between each pair of dashed lines. None of it may be reported as an error.
+// Names of tables and columns are made up. From the operators and functions in https://learn.microsoft.com/kusto/query.
+---
+print x = 1, y = "a" | extend z = strcat(y, tostring(x))
+---
+range x from 1 to 10 step 1 | where x % 2 == 0
+---
+datatable(a:int, b:string)[1, "x", 2, "y"] | where b in~ ("X")
+---
+let g = SigninLogs | make-graph UserPrincipalName --> IPAddress with_node_id=Id; g | graph-match (a)-[e]->(b) where a.Id != b.Id project a.Id, b.Id
+---
+SigninLogs | graph-to-table nodes
+---
+T | scan declare (s:long=0) with (step a: true => s = x + a.s;)
+---
+T | scan with_match_id=m declare (step:string) with (step s1: Event == "Start"; step s2: Event == "Stop" and TimeGenerated - s1.TimeGenerated < 1h;)
+---
+T | partition hint.strategy=native by Computer (top 3 by TimeGenerated)
+---
+T | partition by Computer { where x > 1 | count }
+---
+T | top-nested 3 of Country by count(), top-nested 2 of City by sum(x)
+---
+T | top-hitters 5 of User by x
+---
+T | mv-apply x = todynamic(List) to typeof(string) on (where x startswith "a" | summarize make_list(x))
+---
+T | parse kind=regex flags=Ui Message with * "user=" User:string " ip=" Ip:string *
+---
+T | parse-where Message with "a" X:int
+---
+T | parse-kv Message as (User:string, Ip:string) with (pair_delimiter=";", kv_delimiter="=")
+---
+T | evaluate pivot(State, count(), Computer)
+---
+T | evaluate ipv4_lookup(Nets, ClientIp, Network, return_unmatched=true)
+---
+T | evaluate autocluster()
+---
+T | make-series n=count() default=0 on TimeGenerated from ago(7d) to now() step 1h by Computer | extend (a, b, c) = series_decompose_anomalies(n, 1.5, -1, 'linefit')
+---
+T | reduce by Message with threshold=0.1, characters="-"
+---
+T | sample-distinct 5 of Computer
+---
+T | getschema kind=csl
+---
+T | where not(isempty(a)) and a matches regex @"^\d+$" or b !has_any ("x","y")
+---
+T | project-reorder Computer, * asc
+---
+T | extend d = dynamic({"a": [1, 2, {"b": null}]}), e = d.a[0], f = d["a"][-1]
+---
+T | extend x = case(a > 1, "big", a == 1, "one", "small"), y = iff(b, 1, 0)
+---
+union withsource=Src kind=outer isfuzzy=true (T | where a == 1), (U | project a), V*
+---
+find withsource=Src in (T, U) where Computer has "x" project Computer, pack_all()
+---
+search in (T, U) kind=case_sensitive "abc" and Computer == "x"
+---
+let f = (t:(a:int, b:string), n:int=5) { t | where a > n }; f(T, 3)
+---
+let v = view () { T | take 1 }; v
+---
+let c = toscalar(T | summarize max(x)); T | where x == c
+---
+let m = materialize(T | where a > 1); m | join kind=leftanti m on $left.a == $right.b
+---
+declare query_parameters(n:long = 5); T | take n
+---
+set notruncation; T | count
+---
+T | where TimeGenerated between (ago(1d) .. now(-1h)) | summarize arg_max(TimeGenerated, *), dcountif(a, b > 1) by bin(TimeGenerated, 1h), Computer
+---
+T | summarize percentiles(x, 5, 50, 95), make_set_if(a, b == 1, 100) by tostring(c.d.e)
+---
+T | invoke f(3)
+---
+T | as hint.materialized=true X | join X on a
+---
+T | extend ["my col"] = 1 | project ["my col"], a.["b c"]
+---
+T | where a == h"secret" or b == @'c:\dir' or c == ```multi
+line```
+---
+T | extend x = a / 2 * -b, y = 1.5e3, z = 0x1F, t = 1.00:00:00, g = guid(74be27de-1e4e-49d9-b579-fe0b331d3642)
+---
+T | extend t = time(1d), u = timespan(00:05:00), v = real(+inf), w = int(null), d = datetime("2026-01-01 10:00")
+---
+T | lookup kind=leftouter (U) on a, $left.b == $right.c
+---
+T | join hint.strategy=shuffle kind=innerunique (U | project a) on a
+---
+T | order by a desc nulls first, b asc | serialize r = row_number(1, a != prev(a))
+---
+T | render timechart with (title="x", ycolumns=a, b)
+---
+T | project-away a*, *b | project-keep c* | project-rename d = e
+---
+workspace("w1").T | union workspace("w2").T
+---
+T | distinct * | count | extend n = Count
+---
+T | where a in ((U | distinct a)) and b !in~ ("x") and (c, d) in ((1, 2))
+---
+externaldata(a:string, b:int)[@"https://x/y.csv"] with (format="csv", ignoreFirstRecord=true)
+---
+T | macro-expand E as x (x.T)
+---
+T | assert-schema (a:string, b:int)
+---
+T | extend a = b.c.d["e f"].g, x = bag_keys(z)[0], n = array_length(split(s, ",")) - 1 | where n between (1 .. 5)
+---
+let threshold=5; let Users=dynamic(["a","b"]); T | where User has_any (Users) | where x>threshold | sort by x
+---
+T | where a < b and c<>d and e =~ "x" and f !~ "y" and g contains_cs "z" and h !endswith ".exe"
+---
+T | mv-expand with_itemindex=i a, b to typeof(int) limit 100
+---
+T | fork a1=(where x > 1) a2=(count)
+---
+T | extend x=strcat_array(a, "|"), y="a|b;c//d" // done

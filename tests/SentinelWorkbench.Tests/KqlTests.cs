@@ -5,6 +5,25 @@ namespace SentinelWorkbench.Tests;
 
 public sealed class KqlTests
 {
+    /// <summary>
+    /// A rule cannot be deployed, and "kql run" does not run, when a check finds an error. So a query that is only unusual must
+    /// never have one, not even with what "--live" adds to it.
+    /// </summary>
+    [Fact]
+    public void Unusual_queries_are_not_taken_for_mistakes()
+    {
+        using var stream = typeof(KqlTests).Assembly.GetManifestResourceStream("unusual.kql")!;
+        var queries = new StreamReader(stream).ReadToEnd().ReplaceLineEndings("\n").Split("\n---\n")[1..];
+        Assert.Equal(60, queries.Length);
+        foreach (var query in queries)
+        {
+            Assert.True(!KqlAnalysis.Run(query).HasErrors, $"{query}\n{string.Join('\n', KqlAnalysis.Run(query).Issues.Select(i => i.Message))}");
+            var probe = KqlClient.WithoutRows(query);
+            Assert.True(!KqlAnalysis.Run(probe).HasErrors, $"{probe}\n{string.Join('\n', KqlAnalysis.Run(probe).Issues.Select(i => i.Message))}");
+            Assert.EndsWith("\n| take 0", probe);
+        }
+    }
+
     [Theory]
     [InlineData("SigninLogs | where x == 'a | b' | take 5")]
     [InlineData("T | where path == @'C:\\temp\\' | project x")]
