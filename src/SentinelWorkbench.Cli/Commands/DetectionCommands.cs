@@ -257,7 +257,7 @@ internal static class DetectionCommands
             if (parse.GetValue(directory) is { } folder)
             {
                 var path = Puller.Export(Path.GetFullPath(folder, context.Host.WorkingDirectory), Migration.Scaffold(source));
-                context.Host.Error.WriteLine($"Wrote {path} with status: disabled. Review it, then run 'sentinel-workbench detections create --file {path}'.");
+                context.Host.Error.WriteLine($"Wrote {path} with status: disabled. Review it, then run 'sentinel-workbench detections create --file {path}'. When you turn it on, turn the Sentinel rule off, or both raise alerts.");
             }
 
             return 0;

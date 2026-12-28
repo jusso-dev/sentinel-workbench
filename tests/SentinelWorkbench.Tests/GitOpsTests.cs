@@ -897,6 +897,44 @@ public sealed class PlannerTests
     private static PlanItem Plan(RuleDocument? git, JsonObject? live, RuleDocument? previous) =>
         Assert.Single(Planner.Build(git is null ? [] : [git], new LiveRules(live is null ? [] : [Make.Live(live)], []), previous is null ? null : [previous]).Items);
 
+    /// <summary>A Sentinel rule was converted, and its custom detection is turned on.</summary>
+    [Theory]
+    [InlineData("rule-1", "Other name", true, true, true)] // The converted rule has the same ID.
+    [InlineData("other", "Test rule", true, true, true)] // Or the name, when it was converted by an older version.
+    [InlineData("other", "Same query", true, true, true)]
+    [InlineData("other", "Other name", true, true, false)]
+    [InlineData("rule-1", "Test rule", false, true, false)] // The original is turned off by the same change.
+    [InlineData("rule-1", "Test rule", null, true, true)] // The original is not in Git, and is on in the tenant.
+    [InlineData("rule-1", "Test rule", true, false, false)] // The detection is still off.
+    public void Turning_on_a_converted_rule_says_that_the_original_is_on_too(string id, string name, bool? originalInGit, bool turnedOn, bool warns)
+    {
+        JsonObject Detection(string status)
+        {
+            var rule = Make.Detection(id, name);
+            rule["status"] = status;
+            if (name == "Same query")
+            {
+                rule["queryCondition"]!["queryText"] = (string)Make.Scheduled()["properties"]!["query"]! + "  \r\n";
+            }
+
+            return rule;
+        }
+
+        static RuleDocument Git(JsonObject rule) => LiveRule.From(new DetectionRule(rule)).Document;
+        var original = Make.Scheduled("rule-1", "Test rule");
+        List<RuleDocument> git = [Git(Detection(turnedOn ? "enabled" : "disabled"))];
+        if (originalInGit is { } on)
+        {
+            git.Add(Make.Live(original.With("enabled", on)).Document);
+        }
+
+        var before = Detection("disabled");
+        before["description"] = "Changed, so that there is something to do";
+        var item = Planner.Build(git, new LiveRules([Make.Live(original), LiveRule.From(new DetectionRule(before))], []), null).Items.Single(i => i.Source == RuleSource.Defender);
+        Assert.Equal(warns, item.Consequences.Contains("The Sentinel rule 'Test rule' is on too, so both may raise alerts for the same events. Turn one of them off."));
+        Assert.Equal(warns, item.AlsoOn is not null);
+    }
+
     /// <summary>The live rule was changed at noon. Times in the audit log are in minutes after that.</summary>
     [Theory]
     [InlineData("drifted", 0.1, false, "Last changed in the tenant on 2026-12-26 12:00 UTC by alex.")]

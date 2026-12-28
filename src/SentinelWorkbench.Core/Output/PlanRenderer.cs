@@ -239,6 +239,11 @@ public static partial class PlanRenderer
             yield return item.Changed.ToString();
         }
 
+        if (item.AlsoOnNote is { } both)
+        {
+            yield return both;
+        }
+
         if (item.AutomatedActions.Count > 0)
         {
             yield return $"This rule acts without an analyst: {string.Join(", ", item.AutomatedActions)}.";

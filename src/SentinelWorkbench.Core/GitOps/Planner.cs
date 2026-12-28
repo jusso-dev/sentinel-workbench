@@ -38,6 +38,16 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
 
     public LiveRule? Live { get; init; }
 
+    /// <summary>
+    /// The rule in the other product that looks for the same thing and is on as well, when this change turns this one on. That
+    /// happens when a rule was converted to a custom detection and nobody turned the original off. Null when there is none.
+    /// </summary>
+    public RuleDocument? AlsoOn { get; init; }
+
+    /// <summary>The same as a sentence, or null.</summary>
+    public string? AlsoOnNote => AlsoOn is null ? null
+        : $"The {(AlsoOn.Source == RuleSource.Sentinel ? "Sentinel rule" : "custom detection")} '{AlsoOn.DisplayName}' is on too, so both may raise alerts for the same events. Turn one of them off.";
+
     /// <summary>When the tenant's version came about, or when the rule was deleted there. Null when that is not known, or Git explains the change.</summary>
     public RuleChange? Changed { get; init; }
 
@@ -64,6 +74,11 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
             if (Live is { } live && live.Document.IsEnabled != Desired.IsEnabled)
             {
                 found.Add(Desired.IsEnabled ? "Apply turns it on." : "Apply turns it off.");
+            }
+
+            if (AlsoOnNote is { } both)
+            {
+                found.Add(both);
             }
 
             if (AutomatedActions.Count > 0 && Desired.IsEnabled)
@@ -147,6 +162,13 @@ public static class Planner
                 ?? (baseWasDeployed && baseByKey.ContainsKey(i.Desired!.Key) ? GoneNote(i.Desired!) : null),
         })];
 
+        // What is on once this is applied: what Git says, and for other rules what the tenant has.
+        var on = desired.Concat(liveByKey.Values.Select(l => l.Document)).Where(r => r.IsEnabled).ToLookup(r => r.Source);
+        var sentinel = new Lazy<Twins>(() => new(on[RuleSource.Sentinel]));
+        var defender = new Lazy<Twins>(() => new(on[RuleSource.Defender]));
+        items = [.. items.Select(i => i.Desired is { IsEnabled: true } rule && i.Live?.Document.IsEnabled != true
+            ? i with { AlsoOn = (rule.Source == RuleSource.Sentinel ? defender : sentinel).Value.Of(rule) } : i)];
+
         foreach (var leftover in liveByKey.Values)
         {
             var known = baseByKey.TryGetValue(leftover.Document.Key, out var previous);
@@ -227,6 +249,36 @@ public static class Planner
     /// <summary>Without this, a rule that someone deleted in the portal comes back with the next change, and looks like a new one.</summary>
     private static string GoneNote(RuleDocument rule) =>
         $"This rule is not new in Git. It was deleted in the tenant, or never deployed. Apply creates it{(rule.IsEnabled ? ", switched on" : "")}. If it should stay away, delete its file too.";
+
+    /// <summary>
+    /// Finds the rule of the other product that one was made from, or the other way around. A converted rule keeps the ID. Those
+    /// from before 0.20.2 have another one, and mostly the same name or query.
+    /// </summary>
+    private sealed class Twins(IEnumerable<RuleDocument> rules)
+    {
+        private readonly Dictionary<string, RuleDocument> _byId = Index(rules, r => r.Id, StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, RuleDocument> _byName = Index(rules, r => r.DisplayName, StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, RuleDocument> _byQuery = Index(rules, Query, StringComparer.Ordinal);
+
+        public RuleDocument? Of(RuleDocument rule) =>
+            _byId.GetValueOrDefault(rule.Id) ?? _byName.GetValueOrDefault(rule.DisplayName) ?? (Query(rule) is { } query ? _byQuery.GetValueOrDefault(query) : null);
+
+        private static string? Query(RuleDocument rule) => string.IsNullOrWhiteSpace(rule.Query) ? null : RuleCanonical.NormaliseQuery(rule.Query);
+
+        private static Dictionary<string, RuleDocument> Index(IEnumerable<RuleDocument> rules, Func<RuleDocument, string?> key, StringComparer comparer)
+        {
+            var index = new Dictionary<string, RuleDocument>(comparer);
+            foreach (var rule in rules)
+            {
+                if (key(rule) is { } value)
+                {
+                    index.TryAdd(value, rule);
+                }
+            }
+
+            return index;
+        }
+    }
 
     /// <summary>Says when the tenant already has a rule under another ID, or null. A rule is known by its ID, so the new one would be a second copy.</summary>
     public static string? TwinNote(RuleDocument rule, IEnumerable<RuleDocument> live)

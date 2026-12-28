@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.22.0
+
+- The plan says so when a change turns on a custom detection while the Sentinel rule it was made from is still on, or the other way around. Both would raise alerts for the same events. It finds the other rule by its ID, its name or its query, in Git and in the tenant. `gitops plan`, the pull request comment and the Drift page have this.
+- `detections migrate --scaffold` reminds you to turn the Sentinel rule off when you turn the detection on.
+
 ## 0.21.1
 
 - The plan of a pull request on GitHub no longer reports a colleague's change as made in the tenant. When somebody else's change to the same rule was merged and deployed after the pull request was opened, the plan could say `drifted` and "Apply undoes a change made in the tenant". It now compares with the version of the target branch that the pull request is merged with. Azure DevOps already did.
