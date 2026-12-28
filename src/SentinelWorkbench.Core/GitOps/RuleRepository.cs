@@ -286,6 +286,10 @@ public static partial class RuleRepository
         {
             EntityTypes.NormaliseCase(body);
         }
+        else
+        {
+            EntityTypes.NormaliseDetectionCase(body);
+        }
 
         return new RuleDocument(source, id, kind, body) { File = path, QueryFile = queryPath, Yaml = yaml, Metadata = metadata as JsonObject };
     }

@@ -60,16 +60,6 @@ public static class EntityTypes
         SetAll(grouping, "groupByEntities", Sentinel.Keys);
         SetAll(grouping, "groupByAlertDetails", RuleValidator.GroupingDetails);
 
-        static string? Known(string? value, IEnumerable<string> names) => names.FirstOrDefault(n => n.Equals(value, StringComparison.OrdinalIgnoreCase));
-
-        static void Set(JsonObject? settings, string key, IEnumerable<string> names)
-        {
-            if (settings is not null && Known(settings.Str(key), names) is { } name)
-            {
-                settings[key] = name;
-            }
-        }
-
         static void SetAll(JsonObject? settings, string key, IEnumerable<string> names)
         {
             var list = settings.Arr(key);
@@ -80,6 +70,30 @@ public static class EntityTypes
                     list[i] = name;
                 }
             }
+        }
+    }
+
+    /// <summary>The same for a custom detection. Graph answers with its own spelling of a value, whatever was sent.</summary>
+    public static void NormaliseDetectionCase(JsonObject defenderBody)
+    {
+        foreach (var tactic in (defenderBody.Arr("detectionAction", "alertTemplate", "tactics") ?? []).OfType<JsonObject>())
+        {
+            Set(tactic, "tactic", RuleValidator.Tactics);
+        }
+
+        foreach (var action in (defenderBody.Obj("detectionAction", "automatedActions") ?? []).SelectMany(a => a.Value as JsonArray ?? []).OfType<JsonObject>())
+        {
+            Set(action, "isolationType", RuleValidator.IsolationTypes);
+        }
+    }
+
+    private static string? Known(string? value, IEnumerable<string> names) => names.FirstOrDefault(n => n.Equals(value, StringComparison.OrdinalIgnoreCase));
+
+    private static void Set(JsonObject? settings, string key, IEnumerable<string> names)
+    {
+        if (settings is not null && Known(settings.Str(key), names) is { } name)
+        {
+            settings[key] = name;
         }
     }
 

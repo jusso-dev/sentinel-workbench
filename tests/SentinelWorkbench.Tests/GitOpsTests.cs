@@ -961,6 +961,27 @@ public sealed class PlannerTests
         Assert.True(JsonNode.DeepEquals(Make.Live(rule).Document.ToPayload(), git.Rules[0].ToPayload()));
     }
 
+    [Fact]
+    public void Detection_in_other_capitals_is_accepted_and_is_not_drift()
+    {
+        var detection = Make.Detection().With("queryCondition", new JsonObject { ["queryText"] = "DeviceEvents | project Timestamp, ReportId, DeviceId" });
+        var action = detection.Obj("detectionAction")!;
+        action["alertTemplate"]!["tactics"] = JsonNode.Parse("""[{"tactic":"InitialAccess","techniques":[{"technique":"T1078"}]}]""");
+        action["automatedActions"] = JsonNode.Parse("""{"isolateDevices":[{"deviceIdColumn":"DeviceId","isolationType":"full"}]}""");
+        using var repo = new TempRepo();
+        repo.WriteRule(detection);
+        const string File = "detections/defender/det-1.yaml";
+        repo.Write(File, repo.Read(File).Replace("tactic: InitialAccess", "tactic: initialAccess").Replace("isolationType: full", "isolationType: Full"));
+        Assert.Contains("initialAccess", repo.Read(File));
+        Assert.Contains("Full", repo.Read(File));
+
+        var git = RuleRepository.Load(repo.Config);
+
+        Assert.DoesNotContain(RuleValidator.Validate(git), f => f.IsError);
+        Assert.False(Planner.Build(git.Rules, new LiveRules([Make.Live(detection)], []), null).HasChanges);
+        Assert.True(JsonNode.DeepEquals(Make.Live(detection).Document.ToPayload(), git.Rules[0].ToPayload()));
+    }
+
     private static readonly RuleDocument Original = Make.Live(Make.Scheduled()).Document;
     private static readonly RuleDocument Edited = Make.Live(Make.Scheduled().With("severity", "High")).Document;
 

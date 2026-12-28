@@ -33,7 +33,9 @@ public static partial class RuleValidator
     private static readonly string[] DefenderSeverities = ["high", "medium", "low", "informational"];
     private static readonly string[] TriggerOperators = ["GreaterThan", "LessThan", "Equal", "NotEqual"];
 
-    private static readonly string[] Tactics =
+    internal static readonly string[] IsolationTypes = ["full", "selective"];
+
+    internal static readonly string[] Tactics =
     [
         "Reconnaissance", "ResourceDevelopment", "InitialAccess", "Execution", "Persistence", "PrivilegeEscalation", "DefenseEvasion", "CredentialAccess",
         "Discovery", "LateralMovement", "Collection", "Exfiltration", "CommandAndControl", "Impact", "PreAttack", "ImpairProcessControl", "InhibitResponseFunction",
@@ -719,7 +721,7 @@ public static partial class RuleValidator
 
                 if (item.ContainsKey("isolationType"))
                 {
-                    c.GraphValue($"{Path}/{action}/{i}/isolationType", ["full", "selective"]);
+                    c.GraphValue($"{Path}/{action}/{i}/isolationType", IsolationTypes);
                 }
 
                 foreach (var name in required.Where(n => item.Str(n) is null))

@@ -7,9 +7,7 @@ Each release on GitHub uses the matching section below as its notes.
 - Turning on a rule says when its counterpart in the other product is on too, because then both may raise alerts for the same events. This is easily missed after a Sentinel rule was converted to a custom detection. `rules enable`, `detections enable`, `detections create`, `rules apply` and `detections update` print it, and the button in the web workbench shows it. Before, only `gitops plan` and `detections migrate` did.
 - On the Rules page, "On, needs attention" also lists the rules that are on in both products, and the page of such a rule names the other one.
 - Two rules count as the same when they have the same ID, name or query. This is only advice: without access to the other product, nothing is said and nothing fails.
-
-## 0.24.8
-
+- A custom detection with a tactic or an `isolationType` in other capitals, such as `Full`, is no longer reported as drift after each apply. `gitops validate` accepts it, and Defender answers with its own spelling.
 - The Drift page marks the part of a long setting that changed. It showed both versions of a list of entity mappings or a description in full, and you had to find the one word that was different by yourself. Whole words are marked, in the colours of the query comparison, and nothing is left out.
 - Characters that cannot be seen are written out in settings there too, such as `[U+200B]`.
 

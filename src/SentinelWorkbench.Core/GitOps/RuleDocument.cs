@@ -88,6 +88,7 @@ public sealed record RuleDocument(RuleSource Source, string Id, string? Kind, Js
         }
 
         RemoveAnnotations(body);
+        EntityTypes.NormaliseDetectionCase(body);
         return new(RuleSource.Defender, rule.Id, null, RemoveEmpty(body));
     }
 
