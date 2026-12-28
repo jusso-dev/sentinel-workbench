@@ -116,8 +116,38 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
                 "Set workspace.workspaceId to the workspace's GUID (shown as Workspace ID in Azure).")];
         }
 
-        return [token, await ProbeAsync(LogsArea, "Run a query", Operations.QueryLogs, HttpMethod.Post,
-            $"/v1/workspaces/{Uri.EscapeDataString(id)}/query", new JsonObject { ["query"] = "print Probe = 1" }, cancellationToken)];
+        var path = $"/v1/workspaces/{Uri.EscapeDataString(id)}/query";
+        var query = await ProbeAsync(LogsArea, "Run a query", Operations.QueryLogs, HttpMethod.Post, path, new JsonObject { ["query"] = "print Probe = 1" }, cancellationToken);
+        return query.Status == CheckStatus.Pass ? [token, query, await CheckRecordsAsync(path, cancellationToken)] : [token, query];
+    }
+
+    /// <summary>
+    /// Whether Sentinel records how its rules run and who changes them, which is off until someone turns it on. Nothing fails
+    /// without it, so it is never reported as a problem.
+    /// </summary>
+    private async Task<DoctorCheck> CheckRecordsAsync(string path, CancellationToken cancellationToken)
+    {
+        const string Name = "Records of rule runs and changes";
+        try
+        {
+            using var deadline = Deadline(cancellationToken);
+            var answer = await api.SendAsync(Operations.QueryLogs, HttpMethod.Post, path, new JsonObject { ["query"] = "_SentinelHealth() | take 1", ["timespan"] = "P7D" }, deadline.Token);
+            if (answer.Arr("tables") is [var table, ..] && table.Arr("rows") is { Count: > 0 })
+            {
+                return new(LogsArea, Name, CheckStatus.Pass, "Sentinel keeps them.");
+            }
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.BadRequest)
+        {
+            // The table is only created with the first record.
+        }
+        catch (Exception ex) when (ex is WorkbenchException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return new(LogsArea, Name, CheckStatus.Skip, "They could not be read, so it is not known whether Sentinel keeps them.");
+        }
+
+        return new(LogsArea, Name, CheckStatus.Skip, "Sentinel has kept none in the last 7 days.",
+            "Turn on 'Auditing and health monitoring' in Sentinel's settings. It lets 'rules health --runs' find rules whose runs fail, and 'gitops plan' say who changed a rule.");
     }
 
     private async Task<List<DoctorCheck>> CheckGraphAsync(CancellationToken cancellationToken)

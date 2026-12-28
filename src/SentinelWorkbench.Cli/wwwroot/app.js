@@ -1030,7 +1030,7 @@ async function accessView() {
     toast("Finish signing in in the browser tab that opens.");
     const { user } = await api("/sign-in", { method: "POST" });
     me = undefined;
-    ruleData = null;
+    ruleData = runCheck = null;
     toast(`Signed in as ${user || "unknown user"}.`);
     await load();
   }));

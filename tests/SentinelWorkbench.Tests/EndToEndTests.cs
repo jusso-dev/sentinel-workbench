@@ -172,6 +172,25 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Doctor_says_whether_sentinel_keeps_records_of_rule_runs()
+    {
+        const string Name = "Records of rule runs and changes";
+        async Task<string> Check()
+        {
+            var doctor = await Run("auth", "doctor");
+            Assert.Equal(0, doctor.ExitCode);
+            return doctor.Out[doctor.Out.IndexOf(Name, StringComparison.Ordinal)..];
+        }
+
+        Assert.Contains("Sentinel keeps them.", await Check());
+        foreach (var none in new List<MockServer.RuleRunRow>?[] { [], null })
+        {
+            _tenant.RuleRuns = none;
+            Assert.Contains("Turn on 'Auditing and health monitoring' in Sentinel's settings.", await Check());
+        }
+    }
+
+    [Fact]
     public async Task Health_check_can_look_at_the_runs_too()
     {
         // The one rule that Sentinel turned off is not what this is about.

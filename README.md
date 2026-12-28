@@ -221,7 +221,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 
 | Command | What it does |
 | --- | --- |
-| `auth doctor` | Test every API and name missing roles |
+| `auth doctor` | Test every API and name missing roles. Also says whether Sentinel keeps records of rule runs and changes |
 | `auth setup` | Create the app registration for desktop sign-in |
 | `auth login`, `auth logout` | Sign in through the browser or with a device code, or remove the saved sign-in |
 | `rules list`, `rules get <rule>` | Show Sentinel analytics rules |

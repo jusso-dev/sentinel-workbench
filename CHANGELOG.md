@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.1
+
+- `auth doctor` and the Access page say whether Sentinel keeps records of how rules run and who changes them. `rules health --runs` and the names in `gitops plan` need these, and they are off until someone turns on **Auditing and health monitoring**.
+- After signing in on the Access page, the Rules page checks the rule runs again. It kept the answer from before.
+
 ## 0.20.0
 
 - The plan says when a rule was changed in the tenant, and who did it, so you know whom to ask before you overwrite it. This covers rules that drifted and rules that are only in the tenant. For a Sentinel rule that is gone from the tenant, it says who deleted it. `gitops plan`, the pull request comment and the Drift page all have this.
