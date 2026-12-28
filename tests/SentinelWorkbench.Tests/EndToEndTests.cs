@@ -422,6 +422,37 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Empty(_tenant.Calls);
     }
 
+    /// <summary>What a person types at the question before something is deleted or changed. Only a clear yes may go on.</summary>
+    [Theory]
+    [InlineData("y\n", true)]
+    [InlineData(" YES \n", true)]
+    [InlineData("n\n", false)]
+    [InlineData("\n", false)]
+    [InlineData("yep\n", false)]
+    [InlineData("", false)] // The terminal was closed.
+    public async Task Question_is_asked_before_a_change(string typed, bool goesOn)
+    {
+        const string Rule = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        var detection = _tenant.Detections.Keys.First();
+        var deleted = await Ask("detections", "delete", detection);
+        Assert.Equal((goesOn ? 0 : 1, !goesOn), (deleted.ExitCode, _tenant.Detections.ContainsKey(detection)));
+        Assert.Contains($"({detection})? [y/N] ", deleted.Out);
+        Assert.Equal(goesOn ? "" : "Nothing was changed.", deleted.Error.Trim());
+
+        _repo.WriteRule(Make.Scheduled(Rule, "Password spray against Entra ID accounts").With("severity", "Low"), "one");
+        _repo.Write("detections/defender/.gitkeep", "");
+        var applied = await Ask("gitops", "apply", "--source", "sentinel");
+        Assert.Equal((goesOn ? 0 : 1, goesOn ? "Low" : "High"), (applied.ExitCode, _tenant.AlertRules[Rule].Str("properties", "severity")));
+        Assert.Contains("Apply these changes? [y/N] ", applied.Out);
+
+        async Task<CliResult> Ask(params string[] command)
+        {
+            var (output, error) = (new StringWriter(), new StringWriter());
+            var host = Cli.Host(_repo.Root, new SocketsHttpHandler(), new() { [Endpoints.TestEndpointVariable] = _tenant.Url, ["AZURE_CLIENT_ID"] = "client", ["AZURE_CLIENT_SECRET"] = "secret" }, output, error);
+            return new(await CommandLine.RunAsync(command, host with { IsInteractive = true, In = new StringReader(typed) }), output.ToString(), error.ToString());
+        }
+    }
+
     [Fact]
     public async Task Get_and_show_both_work_everywhere()
     {
@@ -567,7 +598,7 @@ public sealed class CliTests : IAsyncLifetime
 
         var evidence = (await Run("incidents", "show", "4821")).Out;
         Assert.Contains("Evidence (3)", evidence);
-        Assert.Contains("Password spray against Entra ID accounts\n  203.0.113.24 failed to sign in to 63 accounts within an hour.\n  FailedAccounts: 63\n  Countries: [\"NL\",\"DE\"]\n", evidence.ReplaceLineEndings("\n"));
+        Assert.Contains("Password spray against Entra ID accounts\n  203.0.113.24 failed to sign in to 63 accounts within an hour.\n  FailedAccounts: 63\n  Countries: NL, DE\n", evidence.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("@odata", evidence);
         Assert.Matches(@"priorityScore: +92 of 100\s+tags: +Attack disruption, VIP", evidence);
         Assert.Contains("Attack summary\nOne address failed to sign in to 63 accounts", evidence.ReplaceLineEndings("\n"));

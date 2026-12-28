@@ -160,7 +160,26 @@ internal static class IncidentCommands
 
     /// <summary>What a rule attached to its alert. Graph adds the type of the collection, which says nothing.</summary>
     private static List<(string Key, string Value)> CustomDetails(JsonNode? alert) =>
-        [.. (alert.Obj("customDetails") ?? []).Where(p => !p.Key.Contains("@odata.", StringComparison.Ordinal) && p.Value is not null).Select(p => (p.Key, p.Value.Str() ?? p.Value.ToText()))];
+        [.. (alert.Obj("customDetails") ?? []).Where(p => !p.Key.Contains("@odata.", StringComparison.Ordinal) && p.Value is not null).Select(p => (p.Key, Readable(p.Value)))];
+
+    /// <summary>Sentinel writes each value as a list in a text, such as ["NL","DE"]. The page of an incident shows it like this too.</summary>
+    private static string Readable(JsonNode? value)
+    {
+        var text = value.Str() ?? value.ToText();
+        if (!text.StartsWith('[') || !text.EndsWith(']'))
+        {
+            return text;
+        }
+
+        try
+        {
+            return JsonNode.Parse(text) is JsonArray list ? string.Join(", ", list.Select(v => v.Str() ?? v.ToText())) : text;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return text;
+        }
+    }
 
     private static Command Assign(CommandContext context)
     {

@@ -64,7 +64,13 @@ public sealed record CliHost(
         }
 
         Out.Write($"{question} [y/N] ");
-        return In.ReadLine()?.Trim().ToLowerInvariant() is "y" or "yes";
+        if (In.ReadLine()?.Trim().ToLowerInvariant() is "y" or "yes")
+        {
+            return true;
+        }
+
+        Error.WriteLine("Nothing was changed.");
+        return false;
     }
 }
 

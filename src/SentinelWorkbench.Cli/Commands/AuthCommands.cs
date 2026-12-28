@@ -118,7 +118,6 @@ internal static class AuthCommands
 
             if (!plan.IsComplete && !host.Confirm(plan.IsNew ? "\nCreate this app registration?" : "\nUpdate this app registration?", parse.GetValue(yes)))
             {
-                host.Error.WriteLine("Nothing was changed.");
                 return 1;
             }
 
