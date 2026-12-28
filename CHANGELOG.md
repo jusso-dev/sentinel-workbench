@@ -2,7 +2,7 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.9
+## 0.29.10
 
 - In the web workbench, a comment, a change to an incident or a saved query is no longer shown as failed when only reading the page again afterwards did not work, such as when Microsoft limits requests. The comment stayed in its box, so adding it again made a second one. The page now says that it was saved, and shows it.
 - The same for turning a rule on or off in the web workbench. The page shows the new state and says that it could not be refreshed, instead of only showing an error.
@@ -12,9 +12,6 @@ Each release on GitHub uses the matching section below as its notes.
 - A list whose last page has an empty link to the next one is read to its end, instead of failing after 200 pages.
 - When Microsoft limits requests, has a fault or does not answer in time, the message says what to do next. After a change, it also says that the change may have been made all the same.
 - `gitops validate`, `kql validate`, `kql run` and `rules health` warn about a comparison with a value that Microsoft has renamed, such as the `ActionType` `UsbDriveMount`, which is now `UsbDriveMounted`, or the `DetectionSource` `WindowsDefenderAtp`, which is now `EDR`. Such a query runs without an error and matches nothing. Microsoft changed the queries that are saved in Defender, but cannot change those in Git.
-
-## 0.29.4
-
 - Rule checks no longer ask for a column that the table does not have. Defender tables that describe how something is now, such as `DeviceTvmSoftwareVulnerabilities` and `ExposureGraphNodes`, have no `Timestamp`. `IdentityInfo` has `TimeGenerated` instead, and neither it nor `CloudProcessEvents` has a `ReportId`.
 - Rule checks now do ask for `ReportId` with 14 more tables that have one, such as `MessageEvents`, `CloudDnsEvents`, `GraphApiAuditEvents` and `EntraIdSpnSignInEvents`.
 - The advice for a query that moves from Sentinel to Defender says when Microsoft's pages disagree about a column of `MessageEvents` or `MessageUrlInfo`, and how to check it in your tenant. For `ApproverUpn` in `EmailPostDeliveryEvents` it gives the form that works with and without the column.
@@ -23,6 +20,7 @@ Each release on GitHub uses the matching section below as its notes.
 - The evidence of an incident names more kinds of things: IoT devices, network adapters, container images and registries, SAS tokens, sign-in requests and some Google Cloud resources. They all showed as "Name not given", and because equal lines are put together, several devices looked like one.
 - Pods, secrets and other parts of Kubernetes show their namespace, and those of the same name in two namespaces stay apart. A GitHub repository shows its owner.
 - All 48 kinds of evidence in Microsoft's published schema now have a name.
+- A tab of the web workbench that is opened next to another one asks for the session key until it gets it. It asked once, so on a busy computer it could stay on "This page has no valid session key" until it was reloaded.
 
 ## 0.29.1
 

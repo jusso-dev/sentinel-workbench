@@ -549,6 +549,18 @@ test("a new tab waits for one that is busy", async t => {
   assert.equal(await second.text("h1"), "Password spray against Entra ID accounts");
 });
 
+test("a new tab asks again when an answer gets lost", async t => {
+  const { page, newTab } = await workbench(t);
+  await page.run(() => {
+    const real = BroadcastChannel.prototype.postMessage;
+    let lost = 0;
+    BroadcastChannel.prototype.postMessage = function (message) { if (message.key && lost++ === 0) return; real.call(this, message); };
+  });
+  const second = await newTab(RULE);
+  await second.loaded();
+  assert.equal(await second.text("h1"), "Password spray against Entra ID accounts");
+});
+
 test("a page that cannot be drawn says so", async t => {
   const { page } = await workbench(t);
   await page.run(() => {

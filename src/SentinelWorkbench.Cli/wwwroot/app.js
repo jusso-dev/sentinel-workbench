@@ -1190,13 +1190,15 @@ tabs.addEventListener("message", e => { if (e.data === "ask" && sessionStorage.g
 function askOtherTabs() {
   return new Promise(resolve => {
     let found = false, late = false;
+    const refused = new Set();
     // A tab from before a restart answers with a key that has expired, so each one is tried.
     const hear = async ({ data }) => {
-      if (!/^[0-9a-f]{64}$/.test(data?.key)) return;
-      const status = await api("/status", { key: data.key }).catch(() => null);
+      if (!/^[0-9a-f]{64}$/.test(data?.key) || refused.has(data.key)) return;
+      const status = await api("/status", { key: data.key }).catch(error => { if (error.status === 401) refused.add(data.key); });
       if (!status || found) return;
       found = true;
       clearTimeout(limit);
+      clearInterval(again);
       tabs.removeEventListener("message", hear);
       sessionStorage.setItem(KEY, data.key);
       if (late) start(); else resolve(status);
@@ -1204,6 +1206,8 @@ function askOtherTabs() {
     // On a busy computer the answer can take longer. The page then says that it has no key, and still opens when one comes.
     const limit = setTimeout(() => { late = true; resolve(null); }, 5000);
     tabs.addEventListener("message", hear);
+    // An answer can get lost, and a tab with a good key can also be opened later.
+    const again = setInterval(() => tabs.postMessage("ask"), 2000);
     tabs.postMessage("ask");
   });
 }
