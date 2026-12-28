@@ -1115,15 +1115,20 @@ tabs.addEventListener("message", e => { if (e.data === "ask" && sessionStorage.g
 
 function askOtherTabs() {
   return new Promise(resolve => {
-    const finish = status => { clearTimeout(limit); tabs.removeEventListener("message", hear); resolve(status); };
+    let found = false, late = false;
     // A tab from before a restart answers with a key that has expired, so each one is tried.
     const hear = async ({ data }) => {
       if (!/^[0-9a-f]{64}$/.test(data?.key)) return;
       const status = await api("/status", { key: data.key }).catch(() => null);
-      if (status) { sessionStorage.setItem(KEY, data.key); finish(status); }
+      if (!status || found) return;
+      found = true;
+      clearTimeout(limit);
+      tabs.removeEventListener("message", hear);
+      sessionStorage.setItem(KEY, data.key);
+      if (late) start(); else resolve(status);
     };
-    // Long enough for a computer that is busy. Only someone whose link is no longer good has to wait for it.
-    const limit = setTimeout(() => finish(null), 5000);
+    // On a busy computer the answer can take longer. The page then says that it has no key, and still opens when one comes.
+    const limit = setTimeout(() => { late = true; resolve(null); }, 5000);
     tabs.addEventListener("message", hear);
     tabs.postMessage("ask");
   });

@@ -178,10 +178,7 @@ public static partial class RuleValidator
             c.OneOf("tactics", tactic, Tactics);
         }
 
-        foreach (var technique in c.Body.Strings("techniques").Where(t => !TechniquePattern().IsMatch(t)))
-        {
-            c.Error("techniques", $"'{technique}' is not a MITRE ATT&CK technique ID such as T1078.");
-        }
+        SentinelTechniques(c);
 
         if (kind == RuleKinds.Scheduled)
         {
@@ -231,6 +228,35 @@ public static partial class RuleValidator
         if (kind == RuleKinds.Scheduled && c.Rule.Query is { } text && Durations.TryParseIso(c.Body.Str("queryPeriod"), out var period) && KqlLookback.BeyondRule(text, period) is { } back)
         {
             c.Warn("queryPeriod", $"The query looks back {KqlLookback.Describe(back)}, but the rule only gives it the last {KqlLookback.Describe(period)}. Raise 'queryPeriod', up to 14 days, or shorten the query.");
+        }
+    }
+
+    /// <summary>
+    /// Sentinel keeps T1078 and T1078.004 in separate lists, and refuses the whole rule when a sub-technique is in the first one:
+    /// https://github.com/Azure/Azure-Sentinel/issues/8960.
+    /// </summary>
+    private static void SentinelTechniques(Context c)
+    {
+        var techniques = c.Body.Strings("techniques");
+        for (var i = 0; i < techniques.Count; i++)
+        {
+            if (!TechniquePattern().IsMatch(techniques[i]))
+            {
+                c.Error($"techniques/{i}", $"'{techniques[i]}' is not a MITRE ATT&CK technique ID such as T1078.");
+            }
+            else if (techniques[i].Split('.') is [var parent, _])
+            {
+                c.Error($"techniques/{i}", $"'{techniques[i]}' is a sub-technique, and Sentinel refuses a rule that has one here. Put {parent} in 'techniques' and {techniques[i]} in 'subTechniques'.");
+            }
+        }
+
+        var subTechniques = c.Body.Strings("subTechniques");
+        for (var i = 0; i < subTechniques.Count; i++)
+        {
+            if (!TechniquePattern().IsMatch(subTechniques[i]) || !subTechniques[i].Contains('.'))
+            {
+                c.Error($"subTechniques/{i}", $"'{subTechniques[i]}' is not a MITRE ATT&CK sub-technique ID such as T1078.004.");
+            }
         }
     }
 

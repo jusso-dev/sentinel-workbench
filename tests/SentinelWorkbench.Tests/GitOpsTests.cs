@@ -254,6 +254,25 @@ public sealed class RepositoryTests
         Assert.Contains(RuleValidator.Validate(Make.Live(Make.Scheduled().With(property, value)).Document), f => f.IsError && f.Message.Contains(message));
 
     [Theory]
+    [InlineData("T1078", "T1078.004", null)]
+    [InlineData("T1110", "T1078.004", null)] // Published rules leave the parent out too.
+    [InlineData("T1078.004", null, "'T1078.004' is a sub-technique, and Sentinel refuses a rule that has one here. Put T1078 in 'techniques' and T1078.004 in 'subTechniques'.")]
+    [InlineData("1078", null, "'1078' is not a MITRE ATT&CK technique ID such as T1078.")]
+    [InlineData("T1078", "T1078", "'T1078' is not a MITRE ATT&CK sub-technique ID such as T1078.004.")]
+    [InlineData("T1078", "004", "'004' is not a MITRE ATT&CK sub-technique ID such as T1078.004.")]
+    public void Sentinel_keeps_sub_techniques_in_a_list_of_their_own(string technique, string? subTechnique, string? expected)
+    {
+        using var repo = new TempRepo();
+        repo.WriteRule(Make.Scheduled().With("techniques", new JsonArray("T1059", technique)).With("subTechniques", subTechnique is null ? null : new JsonArray(subTechnique)));
+        var errors = Errors(repo);
+        Assert.Equal(expected is null ? [] : [expected], errors.Select(e => e.Message));
+
+        // On the line of the value, and not on that of the list.
+        var lines = repo.Read("detections/sentinel/rule-1.yaml").Split('\n');
+        Assert.All(errors, e => Assert.StartsWith("  - ", lines[e.Line - 1]));
+    }
+
+    [Theory]
     [InlineData("T | take 1;\nU | take 1", "2 combine them with")]
     [InlineData("let a = 1;\nT | where x > a;\nU;\nV;", "3 combine them with")]
     [InlineData("T | as Seen;\nSeen | count", "2 combine them with")]

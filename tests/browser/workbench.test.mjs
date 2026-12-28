@@ -399,9 +399,10 @@ test("a new tab works while another one is open", async t => {
 
 test("a new tab waits for one that is busy", async t => {
   const { page, newTab } = await workbench(t);
-  // Nothing in the first tab can answer for a while, as on a computer with too much to do.
-  await page.run(() => { setTimeout(() => { const end = Date.now() + 2500; while (Date.now() < end); }); });
+  // Nothing in the first tab can answer for a while, as on a computer with too much to do. That is longer than the page waits.
+  await page.run(() => { setTimeout(() => { const end = Date.now() + 8000; while (Date.now() < end); }); });
   const second = await newTab(RULE);
+  assert.match(await until("the message", () => second.text("main .note.error")), /no valid session key/);
   await second.loaded();
   assert.equal(await second.text("h1"), "Password spray against Entra ID accounts");
 });

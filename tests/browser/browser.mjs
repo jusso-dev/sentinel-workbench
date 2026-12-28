@@ -128,7 +128,11 @@ class Page {
     await this.loaded();
   }
 
-  async loaded() { return this.wait(`${await this.run(() => location.hash)} to load`, () => document.querySelector("main h1") && !document.querySelector("main .ghost, main [aria-busy=true]")); }
+  async loaded() {
+    const hash = await this.run(() => location.hash);
+    try { return await this.wait(`${hash} to load`, () => document.querySelector("main h1") && !document.querySelector("main .ghost, main [aria-busy=true]")); }
+    catch (error) { throw new Error(`${error.message} It shows: ${(await this.text("main"))?.slice(0, 300) || "nothing"}`); }
+  }
 
   text(selector) { return this.run(s => document.querySelector(s)?.innerText ?? null, selector); }
 

@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.3
+
+- A sub-technique such as `T1078.004` in the `techniques` list of a Sentinel rule is an error, and the message says where it belongs. Sentinel refuses the whole rule, which came out only when it was applied after the merge. What is in `subTechniques` is checked too. `rules import` always put them in the right list.
+- A new tab opens by itself when the key from the first tab comes late. On a busy computer it stayed on "This page has no valid session key".
+
 ## 0.20.2
 
 - Two converted rules no longer replace each other. `detections migrate --scaffold` made the ID of the custom detection from the letters a to z in the rule's name. Every name in Japanese, Arabic or Cyrillic became the ID `rule`, and names such as "Rare login (EU)" and "Rare login [EU]" became the same one. When the second was applied, it replaced the first. The detection now has the ID of its Sentinel rule.
