@@ -369,6 +369,29 @@ test("a folded change still says what it does", async t => {
   assert.deepEqual(page.faults, []);
 });
 
+test("a large number keeps all of its digits", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/kql");
+  await page.fill(null, "DeviceProcessEvents\n| project ProcessUniqueId, ProcessId, AdditionalFields");
+  await page.run(() => { const e = [...document.querySelectorAll("select")].find(s => [...s.options].some(o => o.value === "hunting")); e.value = "hunting"; e.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.click("Run query");
+  await page.wait("the result", () => document.querySelector("main .results td"));
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll("main .results td")].map(c => [c.textContent, c.className])),
+    [["10133099161583617", "num"], ["4242", "num"], ['{"ParentId":"-10133099161583619","Score":0.5}', ""]]);
+
+  // The same in both files.
+  const files = await page.run(async () => {
+    const saved = [];
+    URL.createObjectURL = blob => { saved.push(blob); return "#/kql"; };
+    HTMLAnchorElement.prototype.click = () => {};
+    for (const name of ["Export CSV", "Export JSON"]) [...document.querySelectorAll("button")].find(b => b.textContent === name).click();
+    return Promise.all(saved.map(b => b.text()));
+  });
+  assert.match(files[0], /\r\n10133099161583617,4242,/);
+  assert.equal(JSON.parse(files[1])[0].ProcessUniqueId, "10133099161583617");
+  assert.equal(JSON.parse(files[1])[0].ProcessId, 4242);
+});
+
 test("a character that cannot be seen is shown", async t => {
   const { page } = await workbench(t);
   await page.go("#/kql");

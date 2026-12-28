@@ -150,7 +150,7 @@ internal static class WebApi
             return Json(new JsonObject
             {
                 ["columns"] = CommandContext.ToArray(result.Columns.Select(c => new JsonObject { ["name"] = c.Name, ["type"] = c.Type })),
-                ["rows"] = new JsonArray([.. result.Rows.Select(r => (JsonNode)new JsonArray(r))]),
+                ["rows"] = new JsonArray([.. result.Rows.Select(r => (JsonNode)new JsonArray([.. r.Select(Exact)]))]),
                 ["warning"] = result.Warning,
                 ["milliseconds"] = (long)host.Time.GetElapsedTime(started).TotalMilliseconds,
             });
@@ -359,6 +359,28 @@ internal static class WebApi
         if (broken.Count > 0)
         {
             throw new WorkbenchException($"The query was not saved, because the rule would no longer work. {string.Join(' ', broken)}");
+        }
+    }
+
+    /// <summary>
+    /// Turns whole numbers that JavaScript cannot hold into text. Kusto's have 64 bits and JavaScript is exact up to 53, so the
+    /// page would show an ID such as ProcessUniqueId with other digits at its end.
+    /// </summary>
+    internal static JsonNode? Exact(JsonNode? value)
+    {
+        const long Largest = (1L << 53) - 1;
+        switch (value)
+        {
+            case JsonObject map:
+                return new JsonObject(map.Select(p => KeyValuePair.Create(p.Key, Exact(p.Value))));
+            case JsonArray list:
+                return new JsonArray([.. list.Select(Exact)]);
+            case JsonValue number when number.GetValueKind() == JsonValueKind.Number:
+                var digits = number.ToJsonString();
+                var isWhole = digits.AsSpan().TrimStart('-').IndexOfAnyExceptInRange('0', '9') < 0;
+                return isWhole && !(long.TryParse(digits, System.Globalization.CultureInfo.InvariantCulture, out var whole) && whole is >= -Largest and <= Largest) ? JsonValue.Create(digits) : number.DeepClone();
+            default:
+                return value?.DeepClone();
         }
     }
 

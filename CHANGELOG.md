@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.18.1
+
+- The KQL page shows large numbers with all of their digits, and so do its CSV and JSON exports. Whole numbers in Kusto can be larger than a browser can count exactly, so an ID such as `ProcessUniqueId` ended in other digits, and a search for it found nothing. In a JSON export, such a number is text now. `kql run` always had them right.
+
 ## 0.18.0
 
 - The evidence of an incident says what Defender did about each item, such as blocked, remediated or pending approval. Before, a file was only shown as malicious, whether it had been blocked or was still waiting for someone. Among items with the same verdict, the ones that are not dealt with come first. When alerts disagree, the item counts as open.

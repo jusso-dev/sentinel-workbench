@@ -201,6 +201,12 @@ public sealed class MockServer : IAsyncDisposable
 
             // A query that ends in "project" says itself which columns it returns. Otherwise it is what the rules here use.
             var query = (string)(await JsonNode.ParseAsync(request.Body))!["Query"]!;
+            if (query.Contains("ProcessUniqueId", StringComparison.Ordinal))
+            {
+                // Windows makes this number from 64 bits, and it is mostly larger than a browser can count exactly.
+                return Results.Text("""{"schema":[{"name":"ProcessUniqueId","type":"Int64"},{"name":"ProcessId","type":"Int64"},{"name":"AdditionalFields","type":"Dynamic"}],"results":[{"ProcessUniqueId":10133099161583617,"ProcessId":4242,"AdditionalFields":{"ParentId":-10133099161583619,"Score":0.5}}]}""", "application/json");
+            }
+
             var projected = query.Split('|').Select(p => p.Trim()).LastOrDefault(p => p.StartsWith("project ", StringComparison.Ordinal));
             var columns = projected?["project ".Length..].Split(',').Select(c => c.Split('=')[0].Trim()) ?? ["Timestamp", "ReportId", "DeviceId", "DeviceName", "FileName", "AccountObjectId"];
             return Json(new JsonObject

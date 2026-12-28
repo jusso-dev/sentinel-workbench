@@ -1244,6 +1244,19 @@ public sealed class WebServerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Patch, "/api/incidents/4821", """{"unassign":false,"status":"nope","seen":{}}""")).Status);
     }
 
+    [Theory]
+    [InlineData("9007199254740991", "9007199254740991")]
+    [InlineData("-9007199254740991", "-9007199254740991")]
+    [InlineData("9007199254740992", "\"9007199254740992\"")]
+    [InlineData("-9223372036854775808", "\"-9223372036854775808\"")]
+    [InlineData("18446744073709551615", "\"18446744073709551615\"")]
+    [InlineData("0.1", "0.1")]
+    [InlineData("1.5e300", "1.5e300")]
+    [InlineData("[1,{\"a\":10133099161583617,\"b\":null}]", "[1,{\"a\":\"10133099161583617\",\"b\":null}]")]
+    [InlineData("\"10133099161583617\"", "\"10133099161583617\"")]
+    [InlineData("true", "true")]
+    public void Number_that_a_browser_cannot_hold_is_sent_as_text(string json, string sent) => Assert.Equal(sent, WebApi.Exact(JsonNode.Parse(json))!.ToJsonString());
+
     [Fact]
     public async Task Kql_plan_and_doctor_endpoints_answer()
     {

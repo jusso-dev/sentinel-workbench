@@ -765,15 +765,17 @@ function kqlView() {
     if (!result) return;
     const show = value => value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
     const limit = 1000;
+    // The server sends a whole number that is too large for JavaScript as text.
+    const isNumber = (value, i) => typeof value === "number" || (/^(long|int64|uint64)$/i.test(result.columns[i].type) && /^-?\d+$/.test(value));
     render(output, 
       h("div", { class: "head" }, h("strong", { title: `Took ${(result.milliseconds / 1000).toFixed(1)} seconds` }, `${result.rows.length} ${result.rows.length === 1 ? "row" : "rows"}`), result.rows.length > limit && h("span", { class: "count" }, `Showing the first ${limit}`), h("span", { class: "grow" }),
-        h("button", { type: "button", onclick: () => download("results.csv", "text/csv", toCsv(result, show)) }, "Export CSV"),
+        h("button", { type: "button", onclick: () => download("results.csv", "text/csv", toCsv(result, show, isNumber)) }, "Export CSV"),
         h("button", { type: "button", onclick: () => download("results.json", "application/json", JSON.stringify(result.rows.map(r => Object.fromEntries(result.columns.map((c, i) => [c.name, r[i]]))), null, 2)) }, "Export JSON")),
       result.warning ? h("div", { class: "note warning" }, h("p", {}, result.warning)) : "",
       result.rows.length === 0 ? h("p", { class: "empty" }, "The query ran and returned no rows.") :
         h("div", { class: "table results" }, h("table", {},
-          h("thead", {}, h("tr", {}, result.columns.map((c, i) => h("th", { title: c.type, class: result.rows.some(r => typeof r[i] === "number") && "num" }, c.name)))),
-          h("tbody", { onclick: e => e.target.closest("td")?.classList.toggle("open") }, result.rows.slice(0, limit).map(r => h("tr", {}, r.map(v => h("td", { class: typeof v === "number" ? "num" : undefined }, show(v)))))))));
+          h("thead", {}, h("tr", {}, result.columns.map((c, i) => h("th", { title: c.type, class: result.rows.some(r => isNumber(r[i], i)) && "num" }, c.name)))),
+          h("tbody", { onclick: e => e.target.closest("td")?.classList.toggle("open") }, result.rows.slice(0, limit).map(r => h("tr", {}, r.map((v, i) => h("td", { class: isNumber(v, i) ? "num" : undefined }, show(v)))))))));
   }
 }
 
@@ -800,13 +802,13 @@ async function execute() {
 }
 
 // Text that starts like a formula gets an apostrophe, so a spreadsheet does not run attacker-written log data.
-function toCsv(result, show) {
-  const cell = value => {
+function toCsv(result, show, isNumber) {
+  const cell = (value, isText) => {
     let text = show(value);
-    if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
+    if (isText && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
     return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
-  return [result.columns.map(c => cell(c.name)), ...result.rows.map(r => r.map(cell))].map(r => r.join(",")).join("\r\n") + "\r\n";
+  return [result.columns.map(c => cell(c.name, true)), ...result.rows.map(r => r.map((v, i) => cell(v, !isNumber(v, i))))].map(r => r.join(",")).join("\r\n") + "\r\n";
 }
 
 /* ---------- library ---------- */
