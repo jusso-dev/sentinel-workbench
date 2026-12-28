@@ -164,9 +164,10 @@ public static class Planner
         }
 
         // Only rules that Git does not have. Two files with one query can be on purpose, such as for two thresholds.
+        var unmanaged = new Lazy<LiveIndex>(() => new(liveByKey.Values.Select(l => l.Document)));
         items = [.. items.Select(i => i.Change != ChangeKind.Added ? i : i with
         {
-            Note = TwinNote(i.Desired!, liveByKey.Values.Select(l => l.Document))
+            Note = unmanaged.Value.TwinNote(i.Desired!)
                 ?? (baseWasDeployed && baseByKey.ContainsKey(i.Desired!.Key) ? GoneNote(i.Desired!) : null),
         })];
 
@@ -266,14 +267,21 @@ public static class Planner
         $"This rule is not new in Git. It was deleted in the tenant, or never deployed. Apply creates it{(rule.IsEnabled ? ", switched on" : "")}. If it should stay away, delete its file too.";
 
     /// <summary>Says when the tenant already has a rule under another ID, or null. A rule is known by its ID, so the new one would be a second copy.</summary>
-    public static string? TwinNote(RuleDocument rule, IEnumerable<RuleDocument> live)
+    public static string? TwinNote(RuleDocument rule, IEnumerable<RuleDocument> live) => new LiveIndex(live).TwinNote(rule);
+
+    /// <summary>The rules of the tenant by name and by query. A plan can have thousands of new rules, and each is looked up here.</summary>
+    private sealed class LiveIndex(IEnumerable<RuleDocument> live)
     {
-        var others = live.Where(l => l.Source == rule.Source && l.Key != rule.Key).ToList();
-        var named = others.FirstOrDefault(l => l.DisplayName.Equals(rule.DisplayName, StringComparison.OrdinalIgnoreCase));
-        var twin = named ?? (rule.Query is { } query && RuleCanonical.NormaliseQuery(query) is var wanted
-            ? others.FirstOrDefault(l => l.Query is { } other && RuleCanonical.NormaliseQuery(other) == wanted) : null);
-        return twin is null ? null
-            : $"The tenant already has a rule with {(named is null ? $"the same query, '{twin.DisplayName}'" : "this name")} [{twin.Id}]. This creates a second one{(twin.IsEnabled && rule.IsEnabled ? ", and both raise alerts" : "")}. To manage the existing rule instead, use its ID in the file.";
+        private readonly ILookup<string, RuleDocument> _byName = live.ToLookup(r => $"{r.Source}\n{r.DisplayName}", StringComparer.OrdinalIgnoreCase);
+        private readonly ILookup<string, RuleDocument> _byQuery = live.Where(r => r.Query is not null).ToLookup(r => $"{r.Source}\n{RuleCanonical.NormaliseQuery(r.Query!)}", StringComparer.Ordinal);
+
+        public string? TwinNote(RuleDocument rule)
+        {
+            var named = _byName[$"{rule.Source}\n{rule.DisplayName}"].FirstOrDefault(l => l.Key != rule.Key);
+            var twin = named ?? (rule.Query is { } query ? _byQuery[$"{rule.Source}\n{RuleCanonical.NormaliseQuery(query)}"].FirstOrDefault(l => l.Key != rule.Key) : null);
+            return twin is null ? null
+                : $"The tenant already has a rule with {(named is null ? $"the same query, '{twin.DisplayName}'" : "this name")} [{twin.Id}]. This creates a second one{(twin.IsEnabled && rule.IsEnabled ? ", and both raise alerts" : "")}. To manage the existing rule instead, use its ID in the file.";
+        }
     }
 
     private static PlanItem Compare(RuleDocument desired, LiveRule live, RuleDocument? previous)

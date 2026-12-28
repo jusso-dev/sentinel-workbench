@@ -1121,6 +1121,23 @@ public sealed class RuleFileMistakeTests
 public sealed class PlannerTests
 {
     [Fact]
+    public async Task Thousands_of_new_rules_are_compared_with_a_large_tenant_in_time()
+    {
+        string Query(string part) => string.Join('\n', Enumerable.Range(0, 40).Select(i => $"| where Column{i} != '{part} {i}'").Prepend("SigninLogs"));
+        var live = new LiveRules([.. Enumerable.Range(0, 1500).Select(i => Make.Live(Make.Scheduled($"live-{i}", $"Live {i}", query: Query($"live {i}")))),
+            LiveRule.From(new DetectionRule(Make.Detection("d", "New 5")))], []);
+        List<RuleDocument> desired = [.. Enumerable.Range(0, 3000).Select(i => Make.Live(Make.Scheduled($"new-{i}", i == 7 ? "LIVE 9" : $"New {i}", query: Query(i == 8 ? "live 3" : $"new {i}"))).Document)];
+
+        // Each new rule used to go through every rule of the tenant, which took minutes.
+        var plan = await Task.Run(() => Planner.Build(desired, live, null)).WaitAsync(TimeSpan.FromSeconds(40));
+
+        var notes = plan.Items.Where(i => i.Change == ChangeKind.Added && i.Note is not null).ToDictionary(i => i.Id, i => i.Note!);
+        Assert.Equal(["new-7", "new-8"], notes.Keys.Order(StringComparer.Ordinal));
+        Assert.StartsWith("The tenant already has a rule with this name [live-9].", notes["new-7"]);
+        Assert.StartsWith("The tenant already has a rule with the same query, 'Live 3' [live-3].", notes["new-8"]);
+    }
+
+    [Fact]
     public void Entity_type_spelling_is_accepted_and_is_not_drift()
     {
         static JsonObject Rule(string type) => Make.Scheduled(query: "T | project Link, Id").With("entityMappings", JsonNode.Parse($$"""
