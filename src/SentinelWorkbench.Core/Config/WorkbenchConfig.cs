@@ -71,18 +71,33 @@ public sealed partial record WorkbenchConfig(
 
     public static WorkbenchConfig Parse(string yaml, string root, string? path, Func<string, string?> env)
     {
-        var document = YamlDocument.Parse(yaml, path ?? FileName).Root;
+        var file = YamlDocument.Parse(yaml, path ?? FileName);
+        var document = file.Root;
         foreach (var (section, keys) in KnownKeys)
         {
+            if (section.Length > 0 && document[section] is { } given and not JsonObject)
+            {
+                throw Wrong(section, "must hold 'key: value' pairs, each on a line of its own below it.");
+            }
+
             var node = section.Length == 0 ? document : document.Obj(section);
-            foreach (var (key, _) in node ?? [])
+            foreach (var (key, value) in node ?? [])
             {
                 if (!keys.Contains(key))
                 {
                     throw new WorkbenchException($"Unknown setting '{(section.Length == 0 ? "" : section + ".")}{key}' in {path ?? FileName}. Expected one of: {string.Join(", ", keys)}.");
                 }
+
+                // Without this, a value that YAML takes for a number would be passed over like one that is not there.
+                var name = section.Length == 0 ? key : $"{section}/{key}";
+                if (value is not null && value.Str() is null && name != "gitops/sources" && !KnownKeys.ContainsKey(name))
+                {
+                    throw Wrong(name, value is JsonValue ? "must be text. Put the value in quotes." : "must be a single text.");
+                }
             }
         }
+
+        WorkbenchException Wrong(string name, string message) => new($"{path ?? FileName}:{file.LineOf(name)}: '{name.Replace('/', '.')}' {message}");
 
         string? Setting(string variable, params ReadOnlySpan<string> keys) =>
             env(variable) is { Length: > 0 } value ? value : document.Str(keys) is { Length: > 0 } text ? text : null;
@@ -93,9 +108,15 @@ public sealed partial record WorkbenchConfig(
             throw new WorkbenchException($"tenantId '{tenant}' is not a GUID or domain name.");
         }
 
-        var sources = document.Obj("gitops")?.ContainsKey("sources") == true
-            ? document.Strings("gitops", "sources").Select(RuleSources.Parse).Distinct().ToArray()
-            : [RuleSource.Sentinel, RuleSource.Defender];
+        RuleSource[] sources = [RuleSource.Sentinel, RuleSource.Defender];
+        if (document.Obj("gitops")?.ContainsKey("sources") == true)
+        {
+            // With no source there are no rules, and then a pipeline would succeed without ever deploying anything.
+            var listed = document.Str("gitops", "sources") is { } one ? [one] : document.Strings("gitops", "sources");
+            sources = listed.Count > 0 && listed.Count == (document.Arr("gitops", "sources")?.Count ?? 1)
+                ? [.. listed.Select(RuleSources.Parse).Distinct()]
+                : throw Wrong("gitops/sources", "must be a list of sentinel, defender or both. Leave it out for both.");
+        }
 
         return new WorkbenchConfig(
             root,

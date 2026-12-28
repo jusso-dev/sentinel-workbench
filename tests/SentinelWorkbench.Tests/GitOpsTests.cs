@@ -93,6 +93,31 @@ public sealed class ConfigTests
     public void Bad_settings_are_rejected(string yaml) =>
         Assert.Throws<WorkbenchException>(() => WorkbenchConfig.Parse(yaml, "/r", null, _ => null));
 
+    /// <summary>Each of these was read as if the setting were not there, so another workspace, version or nothing at all was used.</summary>
+    [Theory]
+    [InlineData("gitops:\n  sources: []", "2: 'gitops.sources' must be a list")]
+    [InlineData("gitops:\n  sources:", "2: 'gitops.sources' must be a list")]
+    [InlineData("gitops:\n  sources: { sentinel: true }", "2: 'gitops.sources' must be a list")]
+    [InlineData("gitops:\n  sources: [sentinel, 1]", "2: 'gitops.sources' must be a list")]
+    [InlineData("gitops: sentinel", "1: 'gitops' must hold 'key: value' pairs")]
+    [InlineData("auth: []", "1: 'auth' must hold")]
+    [InlineData("tenantId: x\nworkspace:\n  resourceGroup: 2026", "3: 'workspace.resourceGroup' must be text. Put the value in quotes.")]
+    [InlineData("library: { ref: 1234567 }", "1: 'library.ref' must be text. Put the value in quotes.")]
+    [InlineData("library:\n  ref: 12345e7", "2: 'library.ref' must be text.")]
+    [InlineData("auth:\n  mode: [oidc]", "2: 'auth.mode' must be a single text.")]
+    public void Settings_that_would_be_passed_over_are_rejected(string yaml, string message) =>
+        Assert.StartsWith($"{WorkbenchConfig.FileName}:{message}", Assert.Throws<WorkbenchException>(() => WorkbenchConfig.Parse(yaml, "/r", null, _ => null)).Message);
+
+    [Theory]
+    [InlineData("gitops:\n  sources: defender", "Defender")]
+    [InlineData("gitops:\n  sources: [Sentinel, sentinel]", "Sentinel")]
+    [InlineData("gitops:\n  sources:\n    - defender\n    - sentinel", "Defender, Sentinel")]
+    [InlineData("gitops:", "Sentinel, Defender")]
+    [InlineData("auth:\n  clientId:\nworkspace:\n", "Sentinel, Defender")]
+    [InlineData("", "Sentinel, Defender")]
+    public void Sources_can_be_a_list_one_name_or_left_out(string yaml, string expected) =>
+        Assert.Equal(expected, string.Join(", ", WorkbenchConfig.Parse(yaml, "/r", null, _ => null).Sources));
+
     [Fact]
     public void Config_is_found_in_a_parent_folder()
     {

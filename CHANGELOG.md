@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.4
+
+- A pipeline no longer succeeds without deploying anything when `gitops.sources` is not a list. With `sources: sentinel`, `gitops plan` and `gitops apply` found no rules at all and reported success. One name now works as well as a list, and an empty list is an error.
+- Other settings in `sentinel-workbench.yaml` that YAML reads as a number are an error with the line and the fix, instead of being passed over. A detection library pinned to a commit such as `ref: 1234567` was read from `main`, and a resource group with a name such as `2026` was reported as not configured. Put such values in quotes.
+
 ## 0.20.3
 
 - A sub-technique such as `T1078.004` in the `techniques` list of a Sentinel rule is an error, and the message says where it belongs. Sentinel refuses the whole rule, which came out only when it was applied after the merge. What is in `subTechniques` is checked too. `rules import` always put them in the right list.
