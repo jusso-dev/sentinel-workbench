@@ -243,6 +243,11 @@ test("a change that was saved is never shown as failed", async t => {
   await page.click("Save query to tenant");
   assert.match(await message(), /^Query saved\. .*This page could not be refreshed/);
   assert.equal(normal((await rule(SPRAY)).query), query);
+
+  await page.click("Dismiss");
+  await page.click("Disable rule");
+  assert.match(await message(), /^Password spray against Entra ID accounts is disabled\. This page could not be refreshed/);
+  assert.equal(await page.enabled("Enable rule"), true);
   assert.deepEqual(page.faults, []);
 });
 

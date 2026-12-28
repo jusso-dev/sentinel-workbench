@@ -153,6 +153,26 @@ public sealed class SetupTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Client_id_of_a_new_app_is_not_lost_when_the_next_step_gets_no_answer()
+    {
+        var root = new Uri(_tenant.Url);
+        using var handler = new NoAnswerFor("/servicePrincipals");
+        var registration = new AppRegistration(new ApiClient(new HttpClient(handler), new FakeTokens(), new Endpoints(root, root, root, root)), (_, _) => Task.CompletedTask);
+
+        var (appId, warning) = await registration.ApplyAsync(await registration.PlanAsync("App", AppRegistration.Permissions(true), default), default);
+
+        Assert.True(Guid.TryParse(appId, out _));
+        Assert.Contains("did not answer in time", warning);
+        Assert.Contains("An administrator creates it", warning);
+    }
+
+    private sealed class NoAnswerFor(string path) : DelegatingHandler(new SocketsHttpHandler())
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith(path, StringComparison.Ordinal) ? throw new TaskCanceledException() : base.SendAsync(request, cancellationToken);
+    }
+
+    [Fact]
     public void Refusal_to_create_an_app_names_the_entra_role()
     {
         var claims = new TokenClaims(TokenClaims.AzureCliAppId, null, "alex@example.com", Tenant, ["Application.ReadWrite.All"], []);

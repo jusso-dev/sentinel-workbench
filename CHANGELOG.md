@@ -2,9 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.8
+## 0.29.9
 
 - In the web workbench, a comment, a change to an incident or a saved query is no longer shown as failed when only reading the page again afterwards did not work, such as when Microsoft limits requests. The comment stayed in its box, so adding it again made a second one. The page now says that it was saved, and shows it.
+- The same for turning a rule on or off in the web workbench. The page shows the new state and says that it could not be refreshed, instead of only showing an error.
+- `auth setup` no longer ends with an error when it made the app registration and only the next step got no answer. It says which app it made and saves its ID, as it does when that step is refused.
 - `gitops apply`, `rules apply` and the other commands that deploy a file say how far they got when they are stopped, by Ctrl+C or because a pipeline job was cancelled. The message was only "Cancelled.", although the change that was on its way may have been made too. It is now named, with what to do next.
 - An answer from Microsoft without a list in it, such as an empty one, is now an error. It was taken for a tenant without rules, so `gitops plan` would have shown every rule as missing and `gitops apply` would have written them all again.
 - A list whose last page has an empty link to the next one is read to its end, instead of failing after 200 pages.

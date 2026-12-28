@@ -110,6 +110,11 @@ public sealed class AppRegistration(ApiClient graph, Func<TimeSpan, Cancellation
             {
                 return $"The enterprise app entry could not be created (HTTP {(int)ex.Status}: {ex.ApiMessage}). An administrator creates it when they approve the permissions.";
             }
+            catch (WorkbenchException ex)
+            {
+                // Such as no answer in time. The app is there by now, and an error would leave its ID out.
+                return $"It is not known whether the enterprise app entry was created. {ex.Message} An administrator creates it when they approve the permissions, if it is missing.";
+            }
         }
     }
 

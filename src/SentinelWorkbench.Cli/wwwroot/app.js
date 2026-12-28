@@ -328,8 +328,9 @@ async function setEnabled(rule, enabled, after) {
   Object.assign(rule, updated);
   const cached = ruleData?.rules.find(r => r.source === rule.source && r.id === rule.id);
   if (cached) Object.assign(cached, updated);
-  await after(rule);
-  toast(`${rule.name} is ${words(rule.status).toLowerCase()}.${updated.alsoOn ? " " + updated.alsoOn.note : ""}`, {
+  const message = `${rule.name} is ${words(rule.status).toLowerCase()}.${updated.alsoOn ? " " + updated.alsoOn.note : ""}`;
+  try { await after(rule); } catch { toastUnread(message); return; }
+  toast(message, {
     label: "Undo",
     run: () => setEnabled(rule, !enabled, after).catch(toastError),
   });
@@ -379,7 +380,7 @@ async function ruleView(source, id) {
 
   function show() {
     render(status, state(rule.status));
-    render(switcher, toggle(rule, reload, " rule"));
+    render(switcher, toggle(rule, () => reload().catch(error => { show(); throw error; }), " rule"));
     render(modified, when(rule.modified) || "Not known");
     showProblems();
     definition.textContent = rule.yaml;
