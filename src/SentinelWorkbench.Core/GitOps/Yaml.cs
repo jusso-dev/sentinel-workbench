@@ -22,6 +22,12 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
     /// </summary>
     public IReadOnlyDictionary<string, string> CutOff { get; private init; } = new Dictionary<string, string>();
 
+    /// <summary>
+    /// How a value over several lines was written that YAML makes one line of, by its path. That is any without "|" in front. A
+    /// comment in a query then goes on to the end.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Folded { get; private init; } = new Dictionary<string, string>();
+
     public int LineOf(string path)
     {
         while (path.Length > 0)
@@ -41,8 +47,8 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
     /// <summary>Uses only YamlDotNet's event parser, which needs no reflection and so is safe for Native AOT.</summary>
     public static YamlDocument Parse(string text, string name)
     {
-        var lines = new Dictionary<string, int>();
-        var plain = new Dictionary<string, long>();
+        var places = new Places(text);
+        var lines = places.Lines;
         try
         {
             var parser = new Parser(new StringReader(text));
@@ -53,7 +59,7 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
             }
 
             parser.Consume<DocumentStart>();
-            var node = Read(parser, "", lines, plain, 0);
+            var node = Read(parser, "", places, 0);
             parser.Consume<DocumentEnd>();
             if (!parser.Accept<StreamEnd>(out _))
             {
@@ -67,14 +73,16 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
 
             return node switch
             {
-                JsonObject obj => new YamlDocument(obj, lines) { CutOff = FindCutOff(text, plain) },
+                JsonObject obj => new YamlDocument(obj, lines) { CutOff = FindCutOff(places), Folded = places.Folded },
                 null => new YamlDocument([], lines),
                 _ => throw new WorkbenchException($"{name}: expected 'key: value' pairs at the top level."),
             };
         }
         catch (YamlException ex)
         {
-            throw new WorkbenchException($"{name}:{ex.Start.Line}: {ex.InnerException?.Message ?? ex.Message}", ex);
+            var reason = ex.InnerException?.Message ?? ex.Message;
+            var (line, message) = (ex is OwnException ? null : YamlMistakes.Explain(reason, text, (int)ex.Start.Line)) ?? ((int)ex.Start.Line, reason);
+            throw new WorkbenchException($"{name}:{line}: {message}", ex);
         }
         catch (InvalidOperationException ex)
         {
@@ -88,13 +96,28 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
     [GeneratedRegex(@"^description:\s+(#(?:INC|DONT)_CORR#)", RegexOptions.IgnoreCase)]
     private static partial Regex LostTag();
 
-    /// <param name="plain">Where each value without quotes ends.</param>
-    private static Dictionary<string, string> FindCutOff(string text, Dictionary<string, long> plain)
+    /// <summary>What is noted about where things are while the document is read, by the path of each value.</summary>
+    private sealed class Places(string text)
+    {
+        public string Text { get; } = text;
+
+        public Dictionary<string, int> Lines { get; } = [];
+
+        /// <summary>The position after each value that is written without quotes.</summary>
+        public Dictionary<string, long> PlainEnds { get; } = [];
+
+        public Dictionary<string, string> Folded { get; } = [];
+    }
+
+    /// <summary>A mistake that is explained already, unlike one that the parser reports.</summary>
+    private sealed class OwnException(Mark start, Mark end, string message) : YamlException(start, end, message);
+
+    private static Dictionary<string, string> FindCutOff(Places places)
     {
         var found = new Dictionary<string, string>();
-        foreach (var (path, end) in plain)
+        foreach (var (path, end) in places.PlainEnds)
         {
-            if (CommentWithoutSpace().Match(text, (int)Math.Min(end, text.Length)) is { Success: true } comment)
+            if (CommentWithoutSpace().Match(places.Text, (int)Math.Min(end, places.Text.Length)) is { Success: true } comment)
             {
                 found[path] = comment.Groups[1].Value.TrimEnd();
             }
@@ -106,13 +129,12 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
     [GeneratedRegex(@"\G[ \t]*(#[^\s#][^\r\n]*)")]
     private static partial Regex CommentWithoutSpace();
 
-    /// <param name="plain">Gets the position after each value that is written without quotes.</param>
-    private static JsonNode? Read(Parser parser, string path, Dictionary<string, int> lines, Dictionary<string, long> plain, int depth)
+    private static JsonNode? Read(Parser parser, string path, Places places, int depth)
     {
         var start = parser.Current!.Start;
         if (depth > MaxDepth)
         {
-            throw new YamlException(start, start, "This is nested too deeply.");
+            throw new OwnException(start, start, "This is nested too deeply.");
         }
 
         if (parser.Current is NodeEvent { Anchor.IsEmpty: false } or AnchorAlias)
@@ -122,9 +144,20 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
 
         if (parser.TryConsume<Scalar>(out var scalar))
         {
+            // "description: !important ..." would lose its first word without a sign.
+            if (!scalar.Tag.IsEmpty && scalar.Tag.Value is ['!', not '!', ..])
+            {
+                throw new YamlException(start, start, "Tags are not supported.");
+            }
+
             if (scalar.Style == ScalarStyle.Plain)
             {
-                plain[path] = scalar.End.Index;
+                places.PlainEnds[path] = scalar.End.Index;
+            }
+
+            if (scalar.Style is ScalarStyle.Plain or ScalarStyle.Folded && scalar.End.Line > scalar.Start.Line)
+            {
+                places.Folded[path] = places.Text[(int)Math.Min(scalar.Start.Index, places.Text.Length)..(int)Math.Min(scalar.End.Index, places.Text.Length)];
             }
 
             return ReadScalar(scalar);
@@ -136,8 +169,8 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
             while (!parser.TryConsume<SequenceEnd>(out _))
             {
                 var itemPath = $"{path}/{array.Count}";
-                lines[itemPath] = (int)parser.Current!.Start.Line;
-                array.Add(Read(parser, itemPath, lines, plain, depth + 1));
+                places.Lines[itemPath] = (int)parser.Current!.Start.Line;
+                array.Add(Read(parser, itemPath, places, depth + 1));
             }
 
             return array;
@@ -149,13 +182,13 @@ public sealed partial class YamlDocument(JsonObject root, IReadOnlyDictionary<st
         {
             var key = parser.Consume<Scalar>();
             var keyPath = path.Length == 0 ? key.Value : $"{path}/{key.Value}";
-            lines[keyPath] = (int)key.Start.Line;
+            places.Lines[keyPath] = (int)key.Start.Line;
             if (result.ContainsKey(key.Value))
             {
-                throw new YamlException(key.Start, key.End, $"'{key.Value}' appears twice.");
+                throw new OwnException(key.Start, key.End, $"'{key.Value}' appears twice.");
             }
 
-            result[key.Value] = Read(parser, keyPath, lines, plain, depth + 1);
+            result[key.Value] = Read(parser, keyPath, places, depth + 1);
         }
 
         return result;

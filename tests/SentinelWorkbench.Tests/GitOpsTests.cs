@@ -910,6 +910,89 @@ public sealed class DetectionValidationTests
     }
 }
 
+/// <summary>What people get wrong when they write a rule file by hand, and what they are told.</summary>
+public sealed class RuleFileMistakeTests
+{
+    private const string Rule = """
+        apiVersion: sentinel-workbench/v1
+        source: sentinel
+        id: rule-1
+        kind: Scheduled
+        displayName: Many failed sign-ins
+        description: Finds many failures.
+        severity: Medium
+        query: |
+          SigninLogs // all of them
+          | summarize Failures = count() by IPAddress
+        queryFrequency: PT1H
+        queryPeriod: PT1H
+        triggerOperator: GreaterThan
+        triggerThreshold: 0
+        techniques:
+          - T1110
+        alertDetailsOverride:
+          alertDisplayNameFormat: Failures from {{IPAddress}}
+
+        """;
+
+    private static IReadOnlyList<Finding> Check(string old, string now)
+    {
+        var rule = Rule.ReplaceLineEndings("\n");
+        Assert.Contains(old, rule);
+        using var repo = new TempRepo();
+        repo.Write("detections/sentinel/r.yaml", rule.Replace(old, now));
+        return RuleValidator.Validate(RuleRepository.Load(repo.Config));
+    }
+
+    [Fact]
+    public void Rule_that_the_others_start_from_is_fine() => Assert.Empty(Check("Medium", "High"));
+
+    [Theory]
+    [InlineData("Finds many", "Finds this: many", 6, "This text has a ': ' in it")]
+    [InlineData("Finds many", "*Finds* many", 6, "Text that starts with '*' needs quotes")]
+    [InlineData("Finds many", "@team many", 6, "Text that starts with '@' needs quotes")]
+    [InlineData("Finds many", "[High] many", 6, "Text that starts with '[' needs quotes")]
+    [InlineData("Finds many", "!important many", 6, "Text that starts with '!' needs quotes")]
+    [InlineData("Finds many", "> 5 many", 6, "Text that starts with '>' needs quotes")]
+    [InlineData("Finds many", "{{IPAddress}} has many", 6, "Text that starts with '{{' needs quotes around all of it")]
+    [InlineData("Finds many", "\"Finds many", 6, "This text starts with a quote that is never closed.")]
+    [InlineData("Finds many failures.", "'It's bad'", 6, "The text ends at its second quote")]
+    [InlineData("Finds many failures.", "\"C:\\Temp\"", 6, "'\\' starts a special character")]
+    [InlineData("severity: Medium", "severity:Medium", 7, "Put a space after the ':'.")]
+    [InlineData("severity: Medium", " severity: Medium", 7, "This line is not indented like the ones it belongs with.")]
+    [InlineData("  | summarize", "| summarize", 10, "Indent every line of the query by two spaces.")]
+    [InlineData("  | summarize", "\t| summarize", 10, "This line is indented with a tab")]
+    [InlineData("  - T1110", "\t- T1110", 16, "This line is indented with a tab")]
+    [InlineData("query: |", "query: >", 8, "YAML makes one line of this query, so its first comment also hides every line below it. Write 'query: |'")]
+    [InlineData("query: |", "query:", 8, "YAML makes one line of this query")]
+    [InlineData("queryFrequency: PT1H", "queryFrequency: 60", 11, "'60' is not an ISO 8601 duration")]
+    [InlineData("severity: Medium", "severity: 2", 7, "'2' is not valid for 'severity'")]
+    [InlineData("triggerOperator: GreaterThan", "triggerOperator: true", 13, "'true' is not valid for 'triggerOperator'")]
+    [InlineData("Many failed sign-ins", "4625", 5, "'displayName' must be text. Put it in quotes.")]
+    [InlineData("Finds many failures.", "2026", 6, "'description' must be text. Put it in quotes.")]
+    public void Mistake_is_explained_at_its_line(string old, string now, int line, string message)
+    {
+        var finding = Assert.Single(Check(old, now), f => f.IsError);
+        Assert.Equal(line, finding.Line);
+        Assert.Contains(message, finding.Message);
+    }
+
+    [Theory]
+    [InlineData("Finds many failures.", "Finds a:b, https://example.com and 5 > 4 [more] *now*!")]
+    [InlineData("Finds many failures.", "'Finds: \"many\" of them'")]
+    [InlineData("query: |\n  SigninLogs // all of them\n", "query: >\n  SigninLogs\n")]
+    [InlineData("query: |\n  SigninLogs // all of them\n  | summarize Failures = count() by IPAddress\n", "query: >\n  SigninLogs\n  | summarize Failures = count() by IPAddress // the last line\n")]
+    [InlineData("Failures from {{IPAddress}}", "Failures {0} from {{IPAddress}} {Other}")]
+    public void Text_that_is_fine_is_left_alone(string old, string now) => Assert.Empty(Check(old, now));
+
+    [Fact]
+    public void Column_in_single_brackets_would_be_shown_as_it_is()
+    {
+        var finding = Assert.Single(Check("{{IPAddress}}", "{IPAddress}"));
+        Assert.Equal((false, 18, "The alert will show '{IPAddress}' as it is written. For the value of the column, write {{IPAddress}}."), (finding.IsError, finding.Line, finding.Message));
+    }
+}
+
 public sealed class PlannerTests
 {
     [Fact]

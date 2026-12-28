@@ -8,6 +8,11 @@ Each release on GitHub uses the matching section below as its notes.
 - `where Name has "x" or "y"` is explained: the second text is not a condition by itself. The message shows how to write it.
 - Misspelt words get a better hint. `startwith` was reported as a missing `and` or `or`, and now the message asks whether you mean `startswith`. For `select`, `group` and `rename`, it names the KQL operator.
 - `gitops validate`, `kql validate`, `kql run` and the query editor in the web workbench all use this. All 5,387 published queries that this was tried on give the same result as before.
+- `gitops validate` explains mistakes in a rule file in plain words. A description with a colon in it was answered with "While scanning a plain scalar value, found invalid mapping". Now the message says to put the text in quotes. The same goes for tabs, quotes that are not closed, a missing space after a colon, lines that are not indented alike, and text that starts with a character such as `*`, `@`, `[` or `{{`.
+- A number where text belongs is an error, such as `queryFrequency: 60` or `severity: 2`. It passed validation, and Microsoft refused the rule after the merge.
+- A query that is written without `|` and has a comment in it is an error. YAML makes one line of it, so the comment hid every line below it, and the rule ran with what was left.
+- `{Column}` in the name or description of an alert gets a warning, because the alert shows it as it is. Sentinel and Defender need `{{Column}}`.
+- `description: !important ...` lost its first word without a sign. It is an error now.
 
 ## 0.25.0
 

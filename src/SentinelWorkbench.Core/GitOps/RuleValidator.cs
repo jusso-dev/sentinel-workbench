@@ -116,7 +116,11 @@ public static partial class RuleValidator
         var context = new Context(rule, columns);
         if (string.IsNullOrWhiteSpace(rule.Body.Str("displayName")))
         {
-            context.Error("displayName", "'displayName' is required.");
+            // Something other than text is reported below.
+            if (rule.Body["displayName"] is null || rule.Body.Str("displayName") is not null)
+            {
+                context.Error("displayName", "'displayName' is required.");
+            }
         }
         else if (rule.DisplayName.StartsWith(AlertRule.AutoDisabledPrefix, StringComparison.OrdinalIgnoreCase))
         {
@@ -129,8 +133,12 @@ public static partial class RuleValidator
             {
                 context.Warn(path, $"'{path.Split('/')[^1]}' ends before '{lost}', because YAML takes ' #' for the start of a comment. Put the whole text in quotes if that belongs to it.");
             }
+
+            // Without this, a name such as 4625 counts as missing, and Microsoft refuses a description such as 2026.
+            context.Text(path);
         }
 
+        FoldedQuery(context);
         if (rule.Source == RuleSource.Sentinel)
         {
             Sentinel(context);
@@ -141,6 +149,25 @@ public static partial class RuleValidator
         }
 
         return context.Findings;
+    }
+
+    /// <summary>
+    /// A query that is written without "|" becomes one line. After the first comment in it, nothing is left of the query, and what
+    /// is in front of the comment mostly still works. So the rule would run, and find something else.
+    /// </summary>
+    private static void FoldedQuery(Context c)
+    {
+        var path = c.Rule.Source == RuleSource.Sentinel ? "query" : "queryCondition/queryText";
+        if (c.Rule.Yaml?.Folded.GetValueOrDefault(path) is not { } written || c.Rule.Query is not { } query)
+        {
+            return;
+        }
+
+        var lines = written.ReplaceLineEndings("\n").Split('\n');
+        if (KqlLexer.Tokenise(query, []).Any(t => t.Kind == KqlTokenKind.Comment && !lines.Any(l => l.Contains(t.Text, StringComparison.Ordinal))))
+        {
+            c.Error(path, $"YAML makes one line of this query, so its first comment also hides every line below it. Write '{path.Split('/')[^1]}: |' and start the query on the next line.");
+        }
     }
 
     private static void Sentinel(Context c)
@@ -445,6 +472,7 @@ public static partial class RuleValidator
         {
             var text = details.Str(key) ?? "";
             var columns = ColumnsIn(text);
+            SingleBrackets(c, $"alertDetailsOverride/{key}", text, analysis);
             if (columns.Count > MaxTextColumns)
             {
                 c.Error($"alertDetailsOverride/{key}", $"'{key}' uses {columns.Count} columns. Sentinel allows {MaxTextColumns}.");
@@ -610,6 +638,7 @@ public static partial class RuleValidator
         {
             var path = $"detectionAction/alertTemplate/{key}";
             var columns = ColumnsIn(template.Str(key) ?? "");
+            SingleBrackets(c, path, template.Str(key) ?? "", analysis);
             if (columns.Count > MaxTextColumns)
             {
                 c.Error(path, $"The alert {key} uses {columns.Count} columns. Defender allows {MaxTextColumns}.");
@@ -635,6 +664,15 @@ public static partial class RuleValidator
 
     /// <summary>The columns that a text names in double curly brackets, each once.</summary>
     private static List<string> ColumnsIn(string text) => [.. Placeholder().Matches(text).Select(m => m.Groups[1].Value.Trim()).Distinct()];
+
+    /// <summary>One bracket on each side is a text like any other, so the alert would show it and not the value.</summary>
+    private static void SingleBrackets(Context c, string path, string text, KqlAnalysis? analysis)
+    {
+        foreach (var name in SingleBracket().Matches(text).Select(m => m.Groups[1].Value).Distinct().Where(n => analysis?.Columns is not { } returned || returned.Names.Contains(n)))
+        {
+            c.Warn(path, $"The alert will show '{{{name}}}' as it is written. For the value of the column, write {{{{{name}}}}}.");
+        }
+    }
 
     /// <summary>Without these an alert still fires, but Defender cannot tie it to the event, so these are warnings.</summary>
     private static void EventColumns(Context c, KqlAnalysis? analysis)
@@ -849,6 +887,9 @@ public static partial class RuleValidator
     [GeneratedRegex(@"\{\{([^{}]+)\}\}")]
     private static partial Regex Placeholder();
 
+    [GeneratedRegex(@"(?<!\{)\{([A-Za-z_]\w*)\}(?!\})")]
+    private static partial Regex SingleBracket();
+
     private sealed class Context(RuleDocument rule, Func<KqlAnalysis, KqlColumns?> columns)
     {
         public List<Finding> Findings { get; } = [];
@@ -1027,11 +1068,21 @@ public static partial class RuleValidator
             return node;
         }
 
+        /// <summary>A setting that is there has to be text. YAML reads some texts as something else, such as a name that is only digits.</summary>
+        public void Text(string path)
+        {
+            if (Find(path) is { } node && node.Str() is null)
+            {
+                Error(path, $"'{Name(path)}' must be text.{(node is JsonValue ? " Put it in quotes." : "")}");
+            }
+        }
+
         public void OneOf(string path, string? value, string[] allowed)
         {
-            if (value is not null && !allowed.Contains(value))
+            // A number or true would otherwise count as not there.
+            if ((value ?? (Find(path) as JsonValue)?.ToText()) is { } given && !allowed.Contains(given))
             {
-                Error(path, $"'{value}' is not valid for '{path.Split('/')[^1]}'. Use one of: {string.Join(", ", allowed)}.");
+                Error(path, $"'{given}' is not valid for '{path.Split('/')[^1]}'. Use one of: {string.Join(", ", allowed)}.");
             }
         }
 
@@ -1048,6 +1099,12 @@ public static partial class RuleValidator
 
         public TimeSpan? Duration(string path, string? text)
         {
+            if (text is null && Find(path) is JsonValue other)
+            {
+                Error(path, $"'{other.ToText()}' is not an ISO 8601 duration such as PT1H or P1D.");
+                return null;
+            }
+
             if (text is null)
             {
                 if (path.Contains('/') || path == "suppressionDuration")
