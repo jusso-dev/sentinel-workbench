@@ -21,10 +21,27 @@ internal static class GitOpsCommands
     /// <summary>Prints findings in the file:line: form that editors and CI logs link to. Returns true if any is an error.</summary>
     public static bool PrintFindings(CommandContext context, IReadOnlyList<Finding> findings)
     {
+        // One damaged file can have hundreds of thousands, and each can quote a long word.
+        const int Most = 100, Longest = 2000;
+        var counts = new Dictionary<string, (int Shown, int Errors, int Warnings)>();
         foreach (var finding in findings)
         {
+            var count = counts.GetValueOrDefault(finding.File);
+            if (count.Shown == Most)
+            {
+                counts[finding.File] = finding.IsError ? count with { Errors = count.Errors + 1 } : count with { Warnings = count.Warnings + 1 };
+                continue;
+            }
+
+            counts[finding.File] = count with { Shown = count.Shown + 1 };
+            var message = finding.Message.Length > Longest ? finding.Message[..Longest] + "..." : finding.Message;
             (finding.IsError ? context.Host.Error : context.Host.Out)
-                .WriteLine($"{finding.File}:{finding.Line}: {(finding.IsError ? "error" : "warning")}: {Text.Printable(finding.Message)}");
+                .WriteLine($"{finding.File}:{finding.Line}: {(finding.IsError ? "error" : "warning")}: {Text.Printable(message)}");
+        }
+
+        foreach (var (file, (_, errors, warnings)) in counts.Where(c => c.Value.Errors + c.Value.Warnings > 0))
+        {
+            (errors > 0 ? context.Host.Error : context.Host.Out).WriteLine($"{file}: only the first {Most} are shown. There are {errors:N0} more errors and {warnings:N0} more warnings in this file.");
         }
 
         return findings.Any(f => f.IsError);

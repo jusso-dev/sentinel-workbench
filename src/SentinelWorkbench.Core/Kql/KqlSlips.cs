@@ -121,6 +121,12 @@ internal static class KqlSlips
         var depth = 0;
         for (var i = open; i + 1 < tokens.Count; i++)
         {
+            if (i - open > KqlAnalysis.Far || depth > KqlAnalysis.Deep)
+            {
+                // Too far to tell, so nothing is said.
+                return true;
+            }
+
             depth += Depth(tokens[i]);
             if (depth == 0)
             {
@@ -147,6 +153,11 @@ internal static class KqlSlips
         var (depth, arguments) = (0, 1);
         for (var i = name + 1; i + 1 < tokens.Count; i++)
         {
+            if (i - name > KqlAnalysis.Far || depth > KqlAnalysis.Deep)
+            {
+                return;
+            }
+
             depth += Depth(tokens[i]);
             if (depth == 0)
             {

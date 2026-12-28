@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.13
+
+- A rule or query file that repeats one pattern hundreds of thousands of times is checked in seconds. Some kept `gitops validate`, `kql validate`, `rules import` and the plan busy for minutes or hours, so a pull request could block a pipeline. The checks look at most 2,000 words and 50 brackets ahead for the end of what they read, and say nothing about what is longer.
+- `gitops validate` and `kql validate` show the first 100 mistakes of a file and count the others. One damaged file could fill a pipeline log with 30 MB. A message that quotes a very long word is shortened.
+
 ## 0.29.12
 
 - `gitops plan`, `gitops apply` and the Drift page no longer report a change that you committed, and did not apply yet, as made in the tenant. Without `--base-ref` they compare with the last commit, which has your change already, so it was `drifted`, "Apply undoes a change made in the tenant". Now it is `modified`, with the day of the commit. When somebody put an old version back in the portal, that still counts as a change in the tenant.

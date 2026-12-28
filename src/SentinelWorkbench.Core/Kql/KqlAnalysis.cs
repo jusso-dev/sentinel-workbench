@@ -71,6 +71,7 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
         }
 
         var renamed = KqlRenames.Find(tokens);
+        var declared = Enumerable.Range(0, Math.Max(0, tokens.Count - 1)).Where(i => tokens[i].Is("let")).Select(i => tokens[i + 1].Text).ToHashSet(StringComparer.Ordinal);
         issues.AddRange(renamed);
         return new KqlAnalysis(
             [.. issues.OrderBy(i => i.Line).ThenBy(i => i.Column)],
@@ -83,19 +84,19 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
             Results = FindResults(tokens),
             Replaced = replaced,
             Renamed = renamed,
-            HuntingFunction = FindHuntingFunction(tokens),
-            SavedFunctions = FindSavedFunctions(tokens),
-            BuiltInFunctions = [.. Enumerable.Range(0, tokens.Count).Where(i => IsBuiltInFunction(tokens, i)).Select(i => tokens[i].Text).Distinct()],
+            HuntingFunction = FindHuntingFunction(tokens, declared),
+            SavedFunctions = FindSavedFunctions(tokens, declared),
+            BuiltInFunctions = [.. Enumerable.Range(0, tokens.Count).Where(i => IsBuiltInFunction(tokens, i, declared)).Select(i => tokens[i].Text).Distinct()],
         };
     }
 
     /// <summary>A name by itself is a column, and one after "let" is a function of the query's own.</summary>
-    private static KqlToken? FindHuntingFunction(List<KqlToken> tokens)
+    private static KqlToken? FindHuntingFunction(List<KqlToken> tokens, HashSet<string> declared)
     {
         for (var i = 0; i + 1 < tokens.Count; i++)
         {
             var name = tokens[i];
-            if (KqlTables.HuntingFunctions.Contains(name.Text) && tokens[i + 1].Is("(") && !Enumerable.Range(1, tokens.Count - 1).Any(j => tokens[j - 1].Is("let") && tokens[j].Text == name.Text))
+            if (KqlTables.HuntingFunctions.Contains(name.Text) && tokens[i + 1].Is("(") && !declared.Contains(name.Text))
             {
                 return name;
             }
@@ -121,24 +122,34 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
         return null;
     }
 
-    private static bool IsBuiltInFunction(List<KqlToken> tokens, int i) =>
+    private static bool IsBuiltInFunction(List<KqlToken> tokens, int i, HashSet<string> declared) =>
         tokens[i].Kind == KqlTokenKind.Word && tokens[i].Text.StartsWith('_') && !(i > 0 && tokens[i - 1].Is("let"))
         && (tokens[i].Text.StartsWith("_Im_", StringComparison.Ordinal) || tokens[i].Text.StartsWith("_ASim_", StringComparison.Ordinal)
-            || (i + 1 < tokens.Count && tokens[i + 1].Is("(") && !tokens.Where((t, j) => j > 0 && tokens[j - 1].Is("let") && t.Text == tokens[i].Text).Any()));
+            || (i + 1 < tokens.Count && tokens[i + 1].Is("(") && !declared.Contains(tokens[i].Text)));
 
-    private static List<string> FindSavedFunctions(List<KqlToken> tokens)
+    /// <summary>
+    /// How many words a check looks ahead for the end of what starts at one. Far more than anybody writes. Without it, brackets in
+    /// brackets make the time grow with the square of the length, and a pull request could keep a pipeline busy for hours.
+    /// </summary>
+    internal const int Far = 2000;
+
+    /// <summary>The same for brackets in brackets.</summary>
+    internal const int Deep = 50;
+
+    private static List<string> FindSavedFunctions(List<KqlToken> tokens, HashSet<string> declared)
     {
-        var declared = Enumerable.Range(0, Math.Max(0, tokens.Count - 1)).Where(i => tokens[i].Is("let")).Select(i => tokens[i + 1].Text).ToHashSet(StringComparer.Ordinal);
         var found = new List<string>();
+        var known = new HashSet<string>(StringComparer.Ordinal);
         var body = 0;
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
             body += token.Is("{") ? 1 : token.Is("}") ? -1 : 0;
-            if (token.Kind == KqlTokenKind.Word && !token.Text.StartsWith('_') && !declared.Contains(token.Text) && !Sources.Contains(token.Text) && !found.Contains(token.Text)
+            if (token.Kind == KqlTokenKind.Word && !token.Text.StartsWith('_') && !declared.Contains(token.Text) && !Sources.Contains(token.Text) && !known.Contains(token.Text)
                 && (IsParser(token.Text) || (i + 1 < tokens.Count && tokens[i + 1].Is("(") && IsReadFrom(i))))
             {
                 found.Add(token.Text);
+                known.Add(token.Text);
             }
         }
 
@@ -160,12 +171,12 @@ public sealed record KqlAnalysis(IReadOnlyList<KqlIssue> Issues, KqlColumns? Col
 
             var opens = tokens[at - 1].Is("(") || tokens[at - 1].Is(";") || tokens[at - 1].Is("{") || (at > 2 && tokens[at - 1].Is("=") && tokens[at - 3].Is("let"));
             var depth = 0;
-            for (var i = at + 1; opens && i < tokens.Count; i++)
+            for (var i = at + 1; opens && i < Math.Min(tokens.Count, at + Far); i++)
             {
                 depth += tokens[i].Kind != KqlTokenKind.Symbol ? 0 : tokens[i].Text is "(" or "[" or "{" ? 1 : tokens[i].Text is ")" or "]" or "}" ? -1 : 0;
-                if (depth == 0)
+                if (depth is 0 or > Deep)
                 {
-                    return i + 1 < tokens.Count && tokens[i + 1].Is("|");
+                    return depth == 0 && i + 1 < tokens.Count && tokens[i + 1].Is("|");
                 }
             }
 

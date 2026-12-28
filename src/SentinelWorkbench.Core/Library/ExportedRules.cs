@@ -36,12 +36,14 @@ public static partial class ExportedRules
         }
 
         var resources = (root.Arr("resources") ?? []).OfType<JsonObject>().ToList();
-        return [.. resources.Where(r => IsType(r, "/alertRules")).Select(r => Read(r, resources))];
+        // The name of such an action holds the ID of its rule, somewhere between other parts.
+        var withPlaybook = resources.Where(r => IsType(r, "/alertRules/actions")).SelectMany(r => (r.Str("name") ?? "").Split(['/', '\'', ',', '(', ')', '[', ']', ' '])).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. resources.Where(r => IsType(r, "/alertRules")).Select(r => Read(r, withPlaybook))];
     }
 
     private static bool IsType(JsonObject resource, string end) => resource.Str("type")?.EndsWith(end, StringComparison.OrdinalIgnoreCase) == true;
 
-    private static ExportedRule Read(JsonObject resource, List<JsonObject> resources)
+    private static ExportedRule Read(JsonObject resource, HashSet<string> withPlaybook)
     {
         // Such as [concat(parameters('workspace'),'/Microsoft.SecurityInsights/11111111-2222-3333-4444-555555555555')].
         var id = RuleId().Match(resource.Str("name") ?? "");
@@ -69,7 +71,7 @@ public static partial class ExportedRules
             notes.Add("Its start time is left out, because the stable API has no such setting.");
         }
 
-        if (resources.Any(r => IsType(r, "/alertRules/actions") && r.Str("name")?.Contains(id.Groups[1].Value, StringComparison.OrdinalIgnoreCase) == true))
+        if (withPlaybook.Contains(id.Groups[1].Value))
         {
             notes.Add("The file attaches a playbook to this rule. That is left out.");
         }

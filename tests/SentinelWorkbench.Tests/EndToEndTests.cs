@@ -1396,6 +1396,22 @@ public sealed class RuleFileTests : IDisposable
     private void Rule(string path, string queryFile, JsonObject? raw = null) => _repo.Write(path, Make.Live(raw ?? Make.Scheduled()).Document.ToYaml(queryFile));
 
     [Fact]
+    public async Task File_with_countless_mistakes_does_not_flood_the_log()
+    {
+        _repo.Write("q.kql", "T | where " + string.Concat(Enumerable.Repeat("a = 1 and ", 5000)) + "1 == 1");
+        _repo.Write("ok.kql", "T | takee 1");
+        var result = await Run("kql", "validate", "q.kql", "ok.kql");
+        Assert.Equal(1, result.ExitCode);
+        var lines = result.Error.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(100, lines.Count(l => l.StartsWith("q.kql:1: error: ", StringComparison.Ordinal)));
+        Assert.Contains(lines, l => l.StartsWith("q.kql: only the first 100 are shown. There are 4,900 more errors and 0 more warnings in this file.", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("ok.kql:1: error: 'takee'", StringComparison.Ordinal));
+
+        _repo.Write("q.kql", "T | " + new string('a', 500_000));
+        Assert.InRange((await Run("kql", "validate", "q.kql")).Error.Length, 100, 3000);
+    }
+
+    [Fact]
     public async Task Query_file_in_another_detection_folder_is_found_and_named_in_errors()
     {
         Rule("detections/sentinel/rules/one.yaml", "../shared/signins.kql");

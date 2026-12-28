@@ -45,6 +45,7 @@ internal static class KqlRenames
     public static IReadOnlyList<KqlIssue> Find(List<KqlToken> tokens)
     {
         var found = new List<KqlIssue>();
+        var texts = tokens.Where(t => t.Kind == KqlTokenKind.String).Select(Text).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var (column, tables, values) in Renamed)
         {
             if (!tokens.Any(t => t.Kind == KqlTokenKind.Word && tables.Contains(t.Text)))
@@ -55,8 +56,8 @@ internal static class KqlRenames
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < tokens.Count; i++)
             {
-                if (tokens[i].Kind == KqlTokenKind.String && Text(tokens[i]) is var old && values.TryGetValue(old, out var now) && IsWholeValueOf(column, tokens, i)
-                    && !tokens.Any(t => t.Kind == KqlTokenKind.String && Text(t).Equals(now, StringComparison.OrdinalIgnoreCase)) && seen.Add(old))
+                if (tokens[i].Kind == KqlTokenKind.String && Text(tokens[i]) is var old && values.TryGetValue(old, out var now) && !texts.Contains(now) && !seen.Contains(old)
+                    && IsWholeValueOf(column, tokens, i) && seen.Add(old))
                 {
                     found.Add(new(false, tokens[i].Line, tokens[i].Column,
                         $"Microsoft renamed the {column} '{old}' to '{now}', so this matches nothing. It changed queries that are saved in Defender, but not those kept elsewhere: {Source}."));
@@ -79,7 +80,7 @@ internal static class KqlRenames
             return at > 1 && tokens[at - 2].Is(column);
         }
 
-        while (at >= 0 && (tokens[at].Kind == KqlTokenKind.String || tokens[at].Is(",")))
+        while (at >= 0 && value - at < KqlAnalysis.Far && (tokens[at].Kind == KqlTokenKind.String || tokens[at].Is(",")))
         {
             at--;
         }

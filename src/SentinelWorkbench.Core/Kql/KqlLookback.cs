@@ -28,7 +28,8 @@ public static class KqlLookback
             else if (tokens[i].Is("datetime") && i + 1 < tokens.Count && tokens[i + 1].Is("("))
             {
                 var start = tokens[i + 1].Start + 1;
-                var end = query.IndexOf(')', start);
+                // No date is longer than this.
+                var end = query.IndexOf(')', start, Math.Min(100, query.Length - start));
                 if (end > 0 && DateTimeOffset.TryParse(query.AsSpan(start, end - start).Trim().Trim("\"'"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
                 {
                     Add(now - date);

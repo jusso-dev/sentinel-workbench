@@ -5,7 +5,7 @@ public static class Spelling
     /// <summary>The known name that this one is most likely a misspelling of, or null when none is close.</summary>
     public static string? Closest(string name, IReadOnlyCollection<string> known) =>
         known.FirstOrDefault(k => k.Equals(name, StringComparison.OrdinalIgnoreCase))
-        ?? known.Where(k => Distance(k, name) <= (k.Length > 4 ? 2 : 1)).MinBy(k => Distance(k, name));
+        ?? known.Where(k => Math.Abs(k.Length - name.Length) <= 2 && Distance(k, name) <= (k.Length > 4 ? 2 : 1)).MinBy(k => Distance(k, name));
 
     /// <summary>How many letters have to be added, removed or changed to turn one into the other.</summary>
     private static int Distance(string a, string b)

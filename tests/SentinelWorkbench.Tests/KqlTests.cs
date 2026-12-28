@@ -264,6 +264,26 @@ public sealed class KqlTests
     [InlineData("SigninLogs | where A == 'ThreatIntelligenceIndicator' // ThreatIntelligenceIndicator")]
     public void Query_that_also_reads_the_new_table_is_fine(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 
+    /// <summary>Anyone who can open a pull request chooses what is checked. Each of these took minutes or hours at this length.</summary>
+    [Theory]
+    [InlineData("T | extend ", "_f(1),", "1")]
+    [InlineData("T | extend ", "FileProfile(a),", "1")]
+    [InlineData("T | extend a = ", "iff(", "1")]
+    [InlineData("T | join ", "(f(", "1")]
+    [InlineData("T | where ", "a between (", "1")]
+    [InlineData("T ", "| sort (T ", "")]
+    [InlineData("T | where ", "datetime( ", "")]
+    [InlineData("AlertInfo | where ", "DetectionSource == 'MTP' or ", "1 == 1")]
+    [InlineData("DeviceEvents | where ActionType in (", "'UsbDriveMount', ", "'x')")]
+    [InlineData("DeviceEvents | where ActionType contains ", "('UsbDriveMount', ", "1")]
+    [InlineData("T | ", "a", "")]
+    public async Task Long_query_is_checked_in_time(string start, string repeated, string end)
+    {
+        var query = start + string.Concat(Enumerable.Repeat(repeated, 900_000 / repeated.Length)) + end;
+        query += string.Concat(Enumerable.Repeat(")", Math.Max(0, query.Count(c => c == '(') - query.Count(c => c == ')'))));
+        await Task.Run(() => (KqlAnalysis.Run(query), KqlLookback.Longest(query, DateTimeOffset.UtcNow), KqlLookback.BeyondRule(query, TimeSpan.FromHours(1)))).WaitAsync(TimeSpan.FromSeconds(40));
+    }
+
     [Theory]
     [InlineData("DeviceEvents\n| where ActionType == 'UsbDriveMount'", 2, "the ActionType 'UsbDriveMount' to 'UsbDriveMounted'")]
     [InlineData("DeviceEvents | where ActionType =~ \"usbdriveunmount\"", 1, "'UsbDriveUnmounted'")]

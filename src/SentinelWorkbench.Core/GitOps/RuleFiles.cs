@@ -11,6 +11,7 @@ internal sealed class RuleFiles
 {
     private readonly string _root;
     private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _numbers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _queryUses = new(StringComparer.OrdinalIgnoreCase);
 
     public RuleFiles(string root) => _root = root;
@@ -62,11 +63,13 @@ internal sealed class RuleFiles
 
     private string FreeStem(string stem, params string[] extensions)
     {
-        for (var i = 1; ; i++)
+        // Thousands of rules can have the same name.
+        for (var i = _numbers.GetValueOrDefault(stem, 1); ; i++)
         {
             var candidate = i == 1 ? stem : $"{stem}-{i}";
             if (extensions.All(e => !_taken.Contains(candidate + e) && !File.Exists(Path.Combine(_root, candidate + e))))
             {
+                _numbers[stem] = i;
                 _taken.UnionWith(extensions.Select(e => candidate + e));
                 return candidate;
             }

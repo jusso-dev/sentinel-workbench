@@ -144,6 +144,12 @@ internal static class KqlMistakes
         var depth = 0;
         for (var i = from; i < tokens.Count && depth >= 0; i++)
         {
+            if (i - from > KqlAnalysis.Far || depth > KqlAnalysis.Deep)
+            {
+                // Too far to tell, so nothing is said.
+                return true;
+            }
+
             if (depth == 0 && (tokens[i].Is("|") || tokens[i].Is(";")))
             {
                 return false;
