@@ -126,7 +126,21 @@ public static class Evidence
         "registryKey" => (Join("\\", item.Str("registryHive"), item.Str("registryKey")), null),
         "registryValue" => (Join("\\", item.Str("registryHive"), item.Str("registryKey")), Join(" = ", item.Str("registryValueName"), item.Str("registryValue"))),
         "azureResource" or "amazonResource" or "googleCloudResource" =>
-            (item.Str("resourceName") ?? item.Str("resourceId") ?? item.Str("amazonResourceId"), item.Str("resourceType")),
+            (item.Str("resourceName") ?? item.Str("resourceId") ?? item.Str("amazonResourceId") ?? item.Str("fullResourceName"), item.Str("resourceType")),
+        "blob" => (item.Str("name"), item.Str("url")),
+        "blobContainer" => (item.Str("name"), item.Str("storageResource", "resourceName") ?? item.Str("url")),
+        "sasToken" => (item.Str("storageResource", "resourceName") ?? item.Str("signatureHash"), Join(", ", [.. item.Strings("permissions"), item.Str("signatureHash")])),
+        "container" => (item.Str("name") ?? item.Str("containerId"), item.Str("image", "imageId")),
+        "containerImage" => (item.Str("imageId"), item.Str("registry", "registry")),
+        "containerRegistry" => (item.Str("registry"), null),
+        "ioTDevice" => (item.Str("deviceName") ?? item.Str("deviceId"), Join(", ", item.Str("deviceType"), item.Str("ipAddress", "ipAddress"))),
+        "nic" => (item.Str("macAddress"), item.Str("ipAddress", "ipAddress")),
+        "gitHubRepo" => (Join("/", item.Str("owner"), item.Str("login")) ?? item.Str("baseUrl"), null),
+        "gitHubUser" => (item.Str("login") ?? item.Str("name"), item.Str("email")),
+        "cloudLogonRequest" => (item.Str("requestId"), null),
+
+        // Pods and secrets of the same name can be in several namespaces, and those in several clusters.
+        _ when type.StartsWith("kubernetes", StringComparison.Ordinal) => (item.Str("name"), item.Str("namespace", "name") ?? item.Str("cluster", "name")),
         "aiAgent" => (item.Str("agentName"), null),
         "networkConnection" => (Join(" to ", Address(item, "source"), Address(item, "destination")), item.Str("protocol")),
         "submissionMail" => (item.Str("subject"), Mail(item.Str("sender"), item.Str("recipient"))),
@@ -146,7 +160,7 @@ public static class Evidence
     private static string? Mail(string? from, string? to) =>
         Join(" ", from is null ? null : $"From {from}", to is null ? null : $"to {to}");
 
-    private static string? Join(string separator, params string?[] parts) =>
+    private static string? Join(string separator, params IEnumerable<string?> parts) =>
         string.Join(separator, parts.Where(p => !string.IsNullOrEmpty(p))) is { Length: > 0 } text ? text : null;
 
     /// <summary>Turns a type name such as kubernetesPod into "Kubernetes pod".</summary>

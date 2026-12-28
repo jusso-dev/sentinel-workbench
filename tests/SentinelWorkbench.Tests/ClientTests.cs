@@ -881,6 +881,21 @@ public sealed class EvidenceTests
     [InlineData("""{"@odata.type":"#microsoft.graph.security.mailClusterEvidence","query":"subject:x","emailCount":12}""", "Email cluster", "subject:x", "12 emails")]
     [InlineData("""{"@odata.type":"#microsoft.graph.security.kubernetesPodEvidence","name":"pod-1"}""", "Kubernetes pod", "pod-1", null)]
     [InlineData("""{"@odata.type":"#microsoft.graph.security.brandNewEvidence"}""", "Brand new", "Name not given", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.kubernetesSecretEvidence","name":"db","namespace":{"name":"prod"}}""", "Kubernetes secret", "db", "prod")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.kubernetesNamespaceEvidence","name":"prod","cluster":{"name":"aks-1"}}""", "Kubernetes namespace", "prod", "aks-1")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.ioTDeviceEvidence","deviceId":"d1","deviceName":"Camera 4","deviceType":"camera","ipAddress":{"ipAddress":"10.0.0.9"}}""", "IoT device", "Camera 4", "camera, 10.0.0.9")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.nicEvidence","macAddress":"00-11-22","ipAddress":{"ipAddress":"10.0.0.9"}}""", "Network adapter", "00-11-22", "10.0.0.9")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.containerEvidence","containerId":"c1","image":{"imageId":"web:2"}}""", "Container", "c1", "web:2")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.containerImageEvidence","imageId":"web:2","registry":{"registry":"r.example"}}""", "Container image", "web:2", "r.example")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.containerRegistryEvidence","registry":"r.example"}""", "Container registry", "r.example", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.blobEvidence","name":"a.docm","url":"https://s.example/a.docm"}""", "Blob", "a.docm", "https://s.example/a.docm")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.blobContainerEvidence","name":"files","storageResource":{"resourceName":"store1"}}""", "Blob container", "files", "store1")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.sasTokenEvidence","signatureHash":"0f0f","permissions":["Read","Write"],"storageResource":{"resourceName":"store1"}}""", "SAS token", "store1", "Read, Write, 0f0f")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.gitHubRepoEvidence","owner":"contoso","login":"web"}""", "GitHub repository", "contoso/web", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.gitHubUserEvidence","login":"sam","name":"Sam Lee","email":"sam@example.com"}""", "GitHub user", "sam", "sam@example.com")]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.gitHubOrganizationEvidence","login":"contoso"}""", "GitHub organisation", "contoso", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.cloudLogonRequestEvidence","requestId":"r-1"}""", "Cloud logon request", "r-1", null)]
+    [InlineData("""{"@odata.type":"#microsoft.graph.security.googleCloudResourceEvidence","fullResourceName":"//compute/x","resourceType":"VM"}""", "Google cloud resource", "//compute/x", "VM")]
     [InlineData("""{"@odata.type":"#microsoft.graph.security.networkConnectionEvidence","sourceAddress":{"ipAddress":"10.0.0.4"},"sourcePort":50123,"destinationAddress":{"ipAddress":"203.0.113.9"},"destinationPort":443,"protocol":"tcp"}""", "Network connection", "10.0.0.4 port 50123 to 203.0.113.9 port 443", "tcp")]
     [InlineData("""{"@odata.type":"#microsoft.graph.security.submissionMailEvidence","subject":"Invoice","sender":"a@evil.example","recipient":"sam@example.com"}""", "Reported email", "Invoice", "From a@evil.example to sam@example.com")]
     [InlineData("""{"@odata.type":"#microsoft.graph.security.activeDirectoryDomainEvidence","activeDirectoryDomainName":"corp.example"}""", "Active Directory domain", "corp.example", null)]
@@ -914,6 +929,71 @@ public sealed class EvidenceTests
         var evidence = Evidence.From(Incident(string.Join(',', new[] { "blocked", "none", "active", "remediated", "pendingApproval" }
             .Select(s => $$"""{"@odata.type":"#microsoft.graph.security.urlEvidence","url":"{{s}}","verdict":"malicious","remediationStatus":"{{s}}"}"""))));
         Assert.Equal(["active", "pendingApproval", "none", "remediated", "blocked"], evidence.Select(e => e.Name));
+    }
+
+    [Fact]
+    public void Things_of_one_name_in_two_places_stay_apart()
+    {
+        static string Pod(string space) => $$$"""{"@odata.type":"#microsoft.graph.security.kubernetesPodEvidence","name":"web-1","namespace":{"name":"{{{space}}}"}}""";
+        Assert.Equal([("prod", 2), ("test", 1)], Evidence.From(Incident(Pod("prod") + "," + Pod("test"), Pod("prod"))).Select(e => (e.Detail!, e.Alerts)));
+    }
+
+    /// <summary>All 48 kinds in version 1.0 of the schema, https://github.com/microsoftgraph/msgraph-metadata, with a property that names them.</summary>
+    [Theory]
+    [InlineData("activeDirectoryDomainEvidence", "activeDirectoryDomainName")]
+    [InlineData("aiAgentEvidence", "agentName")]
+    [InlineData("amazonResourceEvidence", "amazonResourceId")]
+    [InlineData("analyzedMessageEvidence", "subject")]
+    [InlineData("azureResourceEvidence", "resourceId")]
+    [InlineData("blobContainerEvidence", "name")]
+    [InlineData("blobEvidence", "name")]
+    [InlineData("cloudApplicationEvidence", "displayName")]
+    [InlineData("cloudLogonRequestEvidence", "requestId")]
+    [InlineData("cloudLogonSessionEvidence", "account.userAccount.accountName")]
+    [InlineData("containerEvidence", "containerId")]
+    [InlineData("containerImageEvidence", "imageId")]
+    [InlineData("containerRegistryEvidence", "registry")]
+    [InlineData("deviceEvidence", "deviceDnsName")]
+    [InlineData("dnsEvidence", "domainName")]
+    [InlineData("fileEvidence", "fileDetails.fileName")]
+    [InlineData("fileHashEvidence", "value")]
+    [InlineData("gitHubOrganizationEvidence", "login")]
+    [InlineData("gitHubRepoEvidence", "login")]
+    [InlineData("gitHubUserEvidence", "login")]
+    [InlineData("googleCloudResourceEvidence", "fullResourceName")]
+    [InlineData("hostLogonSessionEvidence", "account.userAccount.accountName")]
+    [InlineData("ioTDeviceEvidence", "deviceId")]
+    [InlineData("ipEvidence", "ipAddress")]
+    [InlineData("kubernetesClusterEvidence", "name")]
+    [InlineData("kubernetesControllerEvidence", "name")]
+    [InlineData("kubernetesNamespaceEvidence", "name")]
+    [InlineData("kubernetesPodEvidence", "name")]
+    [InlineData("kubernetesSecretEvidence", "name")]
+    [InlineData("kubernetesServiceAccountEvidence", "name")]
+    [InlineData("kubernetesServiceEvidence", "name")]
+    [InlineData("mailboxConfigurationEvidence", "mailboxPrimaryAddress")]
+    [InlineData("mailboxEvidence", "primaryAddress")]
+    [InlineData("mailClusterEvidence", "query")]
+    [InlineData("malwareEvidence", "name")]
+    [InlineData("networkConnectionEvidence", "destinationAddress.ipAddress")]
+    [InlineData("nicEvidence", "macAddress")]
+    [InlineData("oauthApplicationEvidence", "displayName")]
+    [InlineData("processEvidence", "imageFile.fileName")]
+    [InlineData("registryKeyEvidence", "registryKey")]
+    [InlineData("registryValueEvidence", "registryKey")]
+    [InlineData("sasTokenEvidence", "signatureHash")]
+    [InlineData("securityGroupEvidence", "displayName")]
+    [InlineData("servicePrincipalEvidence", "servicePrincipalName")]
+    [InlineData("submissionMailEvidence", "subject")]
+    [InlineData("teamsMessageEvidence", "subject")]
+    [InlineData("urlEvidence", "url")]
+    [InlineData("userEvidence", "userAccount.userPrincipalName")]
+    public void Every_kind_has_a_name(string type, string property)
+    {
+        var item = new JsonObject { ["@odata.type"] = $"#microsoft.graph.security.{type}" };
+        var parts = property.Split('.');
+        item[parts[0]] = parts.Length == 1 ? "x" : new JsonObject { [parts[1]] = parts.Length == 2 ? "x" : new JsonObject { [parts[2]] = "x" } };
+        Assert.Equal("x", Assert.Single(Evidence.From(Incident(item.ToText()))).Name);
     }
 
     [Fact]

@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.2
+
+- The evidence of an incident names more kinds of things: IoT devices, network adapters, container images and registries, SAS tokens, sign-in requests and some Google Cloud resources. They all showed as "Name not given", and because equal lines are put together, several devices looked like one.
+- Pods, secrets and other parts of Kubernetes show their namespace, and those of the same name in two namespaces stay apart. A GitHub repository shows its owner.
+- All 48 kinds of evidence in Microsoft's published schema now have a name.
+
 ## 0.29.1
 
 - `gitops validate` warns about a Sentinel rule that calls `FileProfile()`, `DeviceFromIP()`, `SeenBy()` or `AssignedIPAddresses()`. Only Defender's advanced hunting has these, so Sentinel refuses such a rule. This is easily overlooked in a query that was copied from Defender.
