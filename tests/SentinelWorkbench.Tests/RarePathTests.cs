@@ -4,6 +4,7 @@ using SentinelWorkbench.Config;
 using SentinelWorkbench.Defender;
 using SentinelWorkbench.Diagnostics;
 using SentinelWorkbench.GitOps;
+using SentinelWorkbench.Http;
 using SentinelWorkbench.MockTenant;
 using SentinelWorkbench.Sentinel;
 
@@ -141,6 +142,34 @@ public sealed class RarePathTests
 
         Assert.All(await SignIns(Wanted.ToUpperInvariant()), c => Assert.Equal(CheckStatus.Pass, c.Status));
         Assert.All(await SignIns(Other), c => Assert.Equal((CheckStatus.Fail, $"Run 'az login --tenant {Wanted}'."), (c.Status, c.Fix)));
+    }
+
+    [Theory]
+    [InlineData(null, CheckStatus.Fail)]
+    [InlineData("33333333-3333-3333-3333-333333333333", CheckStatus.Skip)]
+    public async Task Doctor_does_not_ask_for_a_role_that_is_there_already(string? workspaceId, CheckStatus expected)
+    {
+        // Somebody with a Sentinel role, for whom Azure allows the rules and not the workspace itself.
+        var http = new FakeHttp(r => r.Url.AbsolutePath.EndsWith("/workspaces/ws", StringComparison.Ordinal)
+            ? Make.Error(HttpStatusCode.Forbidden, "AuthorizationFailed", "No access.") : Make.Json("""{"value":[{"actions":["*"]}],"tables":[]}"""));
+        var config = WorkbenchConfig.Parse("", "/tmp", null, _ => null) with { Workspace = Make.Workspace with { WorkspaceId = workspaceId } };
+        var report = await new Doctor(Make.Api(http, Make.Token(new { upn = "a@b.c" })), config).RunAsync(default);
+
+        var check = report.Checks.Single(c => c.Name == "Read workspace");
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(CheckStatus.Pass, report.Checks.Single(c => c.Name == "Read analytics rules").Status);
+        Assert.Equal(workspaceId is not null, report.Checks.Where(c => c.Area == "Azure (ARM)").All(c => c.Status != CheckStatus.Fail));
+        if (workspaceId is null)
+        {
+            Assert.StartsWith("Set workspace.workspaceId in sentinel-workbench.yaml", check.Fix);
+            Assert.Contains("'Log Analytics Reader'", check.Fix);
+            Assert.DoesNotContain("Sentinel Reader", check.Fix);
+
+            // A query says the same, because it needs the ID.
+            var client = new SentinelClient(Make.Api(http), config.Workspace);
+            var error = await Assert.ThrowsAsync<ApiException>(() => client.GetWorkspaceIdAsync(default));
+            Assert.Equal(check.Fix, AccessDiagnosis.For(error)!.Fix);
+        }
     }
 
     [Fact]

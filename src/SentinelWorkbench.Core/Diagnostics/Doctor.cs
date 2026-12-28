@@ -65,6 +65,11 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
             ProbeAsync(AzureArea, "Read analytics rules", Operations.ReadAlertRules, HttpMethod.Get,
                 $"{scope}/providers/Microsoft.SecurityInsights/alertRules?api-version={config.Workspace.ApiVersion}", null, cancellationToken),
             CheckWriteAsync(scope, cancellationToken));
+        if (config.Workspace.WorkspaceId is not null && checks[0] is { Status: CheckStatus.Fail } denied && denied.Detail.StartsWith("HTTP 403", StringComparison.Ordinal))
+        {
+            checks[0] = denied with { Status = CheckStatus.Skip, Detail = "Not allowed, and not needed either, because workspace.workspaceId is set.", Fix = null };
+        }
+
         return [token, .. checks];
     }
 

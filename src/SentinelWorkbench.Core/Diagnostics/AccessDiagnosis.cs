@@ -34,6 +34,14 @@ public sealed record AccessDiagnosis(AccessProblem Problem, string Summary, stri
                     "Check that tenantId matches the workspace's tenant, then sign in again.");
             }
 
+            if (operation == Operations.ReadWorkspace)
+            {
+                // Whoever has a Sentinel role already would be sent in circles by the advice to assign one.
+                return new(AccessProblem.AzureRbac,
+                    $"Azure RBAC denied {operation.AzureAction}, which is only needed to look up the ID of the workspace.",
+                    $"Set workspace.workspaceId in sentinel-workbench.yaml to the Workspace ID, which is on the workspace's Overview page in Azure. Or assign the Azure role '{operation.AzureRole}' on {workspaceScope ?? "the workspace"}.");
+            }
+
             return new(AccessProblem.AzureRbac,
                 $"Azure RBAC denied {operation.AzureAction}.",
                 $"Assign the Azure role '{operation.AzureRole}' on {workspaceScope ?? "the workspace's resource group"}. " +

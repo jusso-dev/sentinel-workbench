@@ -2,8 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.29.2
+## 0.29.3
 
+- When Azure lets you read the rules and not the workspace itself, `auth doctor` and queries say what helps: set `workspace.workspaceId`, or get the role Log Analytics Reader. They asked for Microsoft Sentinel Reader, also when you had it. That role lists what is inside a workspace, and Microsoft does not say whether it includes the workspace.
+- `auth doctor` no longer fails over this when `workspace.workspaceId` is set, because nothing else needs that access.
 - The evidence of an incident names more kinds of things: IoT devices, network adapters, container images and registries, SAS tokens, sign-in requests and some Google Cloud resources. They all showed as "Name not given", and because equal lines are put together, several devices looked like one.
 - Pods, secrets and other parts of Kubernetes show their namespace, and those of the same name in two namespaces stay apart. A GitHub repository shows its owner.
 - All 48 kinds of evidence in Microsoft's published schema now have a name.

@@ -171,6 +171,8 @@ To use `browser` or `device-code` without the Azure CLI, also give the app the d
 | Read alerts | | `SecurityAlert.Read.All` | Security data basics (Read), or Security Reader |
 | Advanced hunting | Microsoft Sentinel Reader, if the query reads Sentinel tables | `ThreatHunting.Read.All` | Security data basics (Read), or Security Reader. For email tables, also Email & collaboration metadata (Read) |
 
+Queries need the ID of the workspace, and the tool looks it up in Azure. If your role does not allow that, set `workspace.workspaceId` in `sentinel-workbench.yaml`.
+
 A signed-in person needs both the Graph permission on the app and the Defender or Entra role on their account. A pipeline identity needs no Defender or Entra role, only the Graph application permission and the Azure roles in the table.
 
 `auth doctor` tests all of this with read-only calls. For example:

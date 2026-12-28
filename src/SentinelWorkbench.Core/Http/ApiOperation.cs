@@ -39,10 +39,15 @@ public static class Operations
 {
     private const string DetectionRoles = "Security Administrator (or Security Operator, if Defender for Endpoint RBAC is off)";
 
+    /// <summary>
+    /// Only for the ID of the workspace. The Sentinel roles allow "workspaces/*/read", and Microsoft does not say whether that
+    /// includes the workspace itself. This one allows everything that ends in "/read":
+    /// https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/monitor#log-analytics-reader.
+    /// </summary>
     public static readonly ApiOperation ReadWorkspace = new(ApiResource.Arm, "read the Log Analytics workspace")
     {
         AzureAction = "Microsoft.OperationalInsights/workspaces/read",
-        AzureRole = "Microsoft Sentinel Reader",
+        AzureRole = "Log Analytics Reader",
     };
 
     public static readonly ApiOperation ReadPermissions = new(ApiResource.Arm, "read your effective Azure permissions")
