@@ -53,12 +53,15 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
     /// The version of each rule template that is installed in the workspace, by its ID. Null when they cannot be read, because
     /// they are only ever an extra: https://learn.microsoft.com/rest/api/securityinsights/content-templates/list.
     /// </summary>
-    public async Task<IReadOnlyDictionary<string, string>?> TemplateVersionsAsync(CancellationToken cancellationToken)
+    /// <param name="patience">How long to wait for all of them. Half a minute when left out.</param>
+    public async Task<IReadOnlyDictionary<string, string>?> TemplateVersionsAsync(CancellationToken cancellationToken, TimeSpan? patience = null)
     {
         var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(patience ?? TimeSpan.FromSeconds(30));
         try
         {
-            await foreach (var item in api.ListAsync(Operations.ReadTemplates, $"{workspace.ResourcePath}/providers/Microsoft.SecurityInsights/contentTemplates?api-version={workspace.ApiVersion}", cancellationToken))
+            await foreach (var item in api.ListAsync(Operations.ReadTemplates, $"{workspace.ResourcePath}/providers/Microsoft.SecurityInsights/contentTemplates?api-version={workspace.ApiVersion}", deadline.Token))
             {
                 if ("AnalyticsRule".Equals(item.Str("properties", "contentKind"), StringComparison.OrdinalIgnoreCase)
                     && item.Str("properties", "contentId") is { } id && item.Str("properties", "version") is { } version)
@@ -67,7 +70,7 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
                 }
             }
         }
-        catch (WorkbenchException)
+        catch (Exception ex) when (ex is WorkbenchException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return null;
         }

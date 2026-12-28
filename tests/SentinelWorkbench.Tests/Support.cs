@@ -16,6 +16,16 @@ internal sealed record SentRequest(HttpMethod Method, Uri Url, string? Body, str
     public Dictionary<string, string> Form => Body!.Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => WebUtility.UrlDecode(p[1]));
 }
 
+/// <summary>A service that takes the request and never answers.</summary>
+internal sealed class HangingHandler : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        throw new InvalidOperationException();
+    }
+}
+
 /// <summary>Answers HTTP calls from a function and records what was sent.</summary>
 internal sealed class FakeHttp(Func<SentRequest, HttpResponseMessage> respond) : HttpMessageHandler
 {

@@ -192,6 +192,19 @@ public sealed class DeterminationTests
 
 public sealed class RuleTemplateTests
 {
+    /// <summary>Everything else that a health check says must not have to wait for it.</summary>
+    [Fact]
+    public async Task Templates_that_take_too_long_are_left_out()
+    {
+        var client = new SentinelClient(new Http.ApiClient(new HttpClient(new HangingHandler()), new FakeTokens(), Auth.Endpoints.Public), Make.Workspace);
+        var reading = client.TemplateVersionsAsync(default, TimeSpan.FromMilliseconds(100));
+        Assert.Same(reading, await Task.WhenAny(reading, Task.Delay(TimeSpan.FromSeconds(20))));
+        Assert.Null(await reading);
+
+        using var stopped = new CancellationTokenSource(100);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.TemplateVersionsAsync(stopped.Token));
+    }
+
     [Theory]
     [InlineData("1.0.2", "2.0.0", HealthLevel.Warning)]
     [InlineData("1.0.2", "1.1.0", HealthLevel.Info)]

@@ -225,13 +225,4 @@ public sealed class ApiTests
     [InlineData("[]", false)]
     public void Azure_permissions_are_evaluated_like_arm_does(string entries, bool allowed) =>
         Assert.Equal(allowed, AzurePermissions.Allows(JsonNodes.ParseObject($$"""{"value":{{entries}}}""", "test"), "Microsoft.SecurityInsights/alertRules/write"));
-
-    private sealed class HangingHandler : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-            throw new InvalidOperationException();
-        }
-    }
 }

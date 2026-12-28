@@ -2,22 +2,17 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
-## 0.22.3
-
-- `incidents classify` and `incidents close` refuse a determination that contradicts the classification, such as `falsePositive` with `phishing`, and say which ones fit. Such pairs were saved, and then counted in the statistics of your incidents. The help lists the determinations for each classification. The web page always offered only those that fit.
-- A comment that is longer than Defender allows is refused before it is sent.
-
-## 0.22.2
-
-- The table in a pull request comment, and the Drift page, say that a rule which is removed from Git stays on in the tenant and keeps raising alerts. Apply only deletes rules with `--prune`, and the pipelines do not use that by themselves. Before, this was only in a note that is folded away.
-- `gitops init` no longer writes a Workspace ID of zeros when you do not give one. Queries went to a workspace that does not exist. The ID is now looked up in Azure, also when your file still has the zeros.
-
-## 0.22.1
+## 0.22.4
 
 - `gitops validate`, `gitops plan` and the pull request comment say so when a folder for rules does not exist. With a typing mistake in `gitops.sentinelPath`, there were no rules to deploy, and the pipeline reported success. If you only use one of the two products, leave the other out of `gitops.sources`.
 - `kql run` checks a query for certain mistakes before it sends it, as the KQL page does.
 - `show` and `get` both work for rules, detections and incidents. A command that does not exist is answered with the closest one, and no longer with "Did you mean -h".
 - When no workspace is configured, the message says how to create the config file.
+- The table in a pull request comment, and the Drift page, say that a rule which is removed from Git stays on in the tenant and keeps raising alerts. Apply only deletes rules with `--prune`, and the pipelines do not use that by themselves. Before, this was only in a note that is folded away.
+- `gitops init` no longer writes a Workspace ID of zeros when you do not give one. Queries went to a workspace that does not exist. The ID is now looked up in Azure, also when your file still has the zeros.
+- `incidents classify` and `incidents close` refuse a determination that contradicts the classification, such as `falsePositive` with `phishing`, and say which ones fit. Such pairs were saved, and then counted in the statistics of your incidents. The help lists the determinations for each classification. The web page always offered only those that fit.
+- A comment that is longer than Defender allows is refused before it is sent.
+- `rules health` waits half a minute at most for the versions of the installed rule templates. If Sentinel did not answer that one question, the whole check stood still for minutes.
 
 ## 0.22.0
 

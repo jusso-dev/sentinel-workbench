@@ -127,7 +127,7 @@ public sealed partial record WorkbenchConfig(
                 Setting("SENTINEL_SUBSCRIPTION_ID", "workspace", "subscriptionId"),
                 Setting("SENTINEL_RESOURCE_GROUP", "workspace", "resourceGroup"),
                 Setting("SENTINEL_WORKSPACE_NAME", "workspace", "name"),
-                // Until 0.22.1 "gitops init" wrote zeros here. Without a value it is looked up in Azure.
+                // Up to 0.22.0, "gitops init" wrote zeros here. Without a value it is looked up in Azure.
                 Setting("SENTINEL_WORKSPACE_ID", "workspace", "workspaceId") is { } id && id != Guid.Empty.ToString() ? id : null,
                 document.Str("workspace", "apiVersion") ?? StableApiVersion,
                 document.Str("workspace", "previewApiVersion") ?? DefaultPreviewApiVersion),
