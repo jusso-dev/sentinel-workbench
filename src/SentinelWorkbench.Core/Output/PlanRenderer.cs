@@ -79,11 +79,17 @@ public static partial class PlanRenderer
     /// Renders a pull request comment. GitHub rejects comments over 65,536 characters, so later details are
     /// dropped once the limit is near. The summary table always comes first.
     /// </summary>
-    public static string Markdown(Plan plan, int maxLength = 60_000)
+    /// <param name="commit">The commit it is about. A comment stays when a later push fails, and would then look up to date.</param>
+    public static string Markdown(Plan plan, int maxLength = 60_000, string? commit = null)
     {
         var output = new StringBuilder();
         output.Append(Marker).Append("\n## Sentinel Workbench plan\n\n");
         output.Append(plan.HasChanges ? Summary(plan) : "No changes. Git and the tenant match.").Append("\n\n");
+        if (!string.IsNullOrWhiteSpace(commit))
+        {
+            output.Append("For commit ").Append(Escape(commit.Trim() is { Length: > 10 } full ? full[..10] : commit.Trim())).Append(".\n\n");
+        }
+
         foreach (var warning in plan.Warnings)
         {
             output.Append("> **Warning:** ").Append(Escape(warning)).Append("\n\n");

@@ -49,7 +49,7 @@ New service principals can take a minute to appear. If a step fails with "does n
    - `AZURE_PLAN_CLIENT_ID`, the ID printed for `sentinel-plan`
    - `AZURE_APPLY_CLIENT_ID`, the ID printed for `sentinel-apply`
 2. Under **Settings > Environments**, create `sentinel-production`. Limit it to the `main` branch, and add required reviewers if you want approval before each deployment.
-3. Protect `main` and make the `validate` and `plan` checks required. A pull request that changes no detections skips `plan`, which GitHub counts as passed.
+3. Protect `main` and make the `validate` and `plan` checks required. A pull request that changes no detections skips `plan`, which GitHub counts as passed. When it did change some and a later push takes them out again, the plan runs once more to correct its comment.
 
 The apply identity only trusts the `sentinel-production` environment, so step 2 is what keeps other branches from using it.
 

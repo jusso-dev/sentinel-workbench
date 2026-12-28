@@ -20,11 +20,15 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SENTINEL_WORKBENCH_VERSION: v0.20.5
+  SENTINEL_WORKBENCH_VERSION: v0.20.6
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To see whether an earlier push left a plan in a comment.
+      pull-requests: read
     outputs:
       needs-plan: ${{ steps.changes.outputs.needs-plan }}
     steps:
@@ -36,11 +40,20 @@ jobs:
 
       - name: Look for changes to detections
         id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # If Git cannot tell, the plan is made.
+          # If Git or GitHub cannot tell, the plan is made.
           needs_plan=true
           if git diff --quiet HEAD^1 HEAD -- detections sentinel-workbench.yaml .github/workflows/sentinel-plan.yml; then needs_plan=false; fi
+          # When a later push takes the changes out again, the comment from before still lists them. A new plan corrects it.
+          if [ "$needs_plan" = false ]; then
+            comment_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sentinel-workbench-plan -->"))) | .id' | sed -n 1p) || comment_id=unknown
+            if [ -n "$comment_id" ]; then needs_plan=true; fi
+          fi
           echo "needs-plan=$needs_plan" | tee -a "$GITHUB_OUTPUT"
 
       - name: Install sentinel-workbench
@@ -87,9 +100,10 @@ jobs:
       - name: Plan
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          sentinel-workbench gitops plan --base-ref "$BASE_SHA" --comment-file "$RUNNER_TEMP/plan.md"
+          sentinel-workbench gitops plan --base-ref "$BASE_SHA" --comment-file "$RUNNER_TEMP/plan.md" --comment-commit "$HEAD_SHA"
           cat "$RUNNER_TEMP/plan.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment on the pull request

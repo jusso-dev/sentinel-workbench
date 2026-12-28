@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.6
+
+- The plan in a pull request says which commit it is for. The comment stays when a later push fails its checks, and then looked up to date although it was about an older version.
+- When a later push takes the changes to detections out of a pull request again, the GitHub plan runs once more and corrects its comment. It was skipped, which counts as passed, and the comment went on listing changes that were gone.
+- To get this, update your pipelines with `gitops init --provider github --force` or `--provider azdo --force`, and check the difference in Git. The `validate` job on GitHub now also asks for `pull-requests: read`, to see whether there is a comment. In your own pipelines, `gitops plan` has `--comment-commit`.
+
 ## 0.20.5
 
 - A pipeline no longer succeeds without deploying anything when `gitops.sources` is not a list. With `sources: sentinel`, `gitops plan` and `gitops apply` found no rules at all and reported success. One name now works as well as a list, and an empty list is an error.

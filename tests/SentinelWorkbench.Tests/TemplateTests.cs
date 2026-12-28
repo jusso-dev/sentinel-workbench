@@ -14,6 +14,7 @@ namespace SentinelWorkbench.Tests;
 public sealed partial class TemplateTests : IAsyncLifetime
 {
     private const string RuleId = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+    private const string Head = "0123456789abcdef0123456789abcdef01234567";
     private const string Query = "detections/sentinel/password-spray-against-entra-id-accounts.kql";
     private readonly TempRepo _repo = new("tenantId: contoso.example\nworkspace:\n  subscriptionId: sub\n  resourceGroup: rg\n  name: ws\n");
     private readonly string _runner = Directory.CreateTempSubdirectory("swb-runner-").FullName;
@@ -58,7 +59,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
     [Fact]
     public async Task GitHub_plan_posts_one_comment_and_keeps_it_up_to_date()
     {
-        var steps = GitHubSteps("github-actions/sentinel-plan.yml", "plan", new() { ["github.event.pull_request.base.sha"] = await ShaAsync("HEAD^1"), ["github.event.pull_request.number"] = "7" });
+        var steps = GitHubSteps("github-actions/sentinel-plan.yml", "plan", new() { ["github.event.pull_request.base.sha"] = await ShaAsync("HEAD^1"), ["github.event.pull_request.head.sha"] = Head, ["github.event.pull_request.number"] = "7" });
         foreach (var step in steps)
         {
             var result = await RunAsync(step);
@@ -72,6 +73,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
         // The marker alone does not make a comment ours: anyone can write one that starts with it.
         Assert.Equal(["<!-- sentinel-workbench-plan --> not the bot", Read("plan.md")], Comments());
         Assert.Contains("| modified | sentinel |", Read("plan.md"));
+        Assert.Contains("\n\nFor commit 0123456789.\n\n", Read("plan.md"));
         Assert.Equal(Read("plan.md"), Read("summary"));
 
         _repo.Write(Query, _repo.Read(Query).Replace("threshold = 25", "threshold = 30"));
@@ -94,7 +96,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
         Assert.Null(Child(Child(Child(workflow, "on"), "pull_request"), "paths"));
         Assert.StartsWith("needs.validate.outputs.needs-plan == 'true' && ", Child(Child(Child(workflow, "jobs"), "plan"), "if")!.ToString());
 
-        var step = GitHubSteps("github-actions/sentinel-plan.yml", "validate", []).Single(s => s.Name == "Look for changes to detections");
+        var step = GitHubSteps("github-actions/sentinel-plan.yml", "validate", new() { ["github.event.pull_request.number"] = "7" }).Single(s => s.Name == "Look for changes to detections");
         foreach (var (file, expected) in new[]
         {
             (Query, "true"), ("README.md", "false"), ("detections/defender/new.yaml", "true"), ("docs/detections/notes.md", "false"), ("sentinel-workbench.yaml", "true"), (".github/workflows/sentinel-plan.yml", "true"),
@@ -104,6 +106,17 @@ public sealed partial class TemplateTests : IAsyncLifetime
             await CommitAsync(file);
             Assert.Equal(expected, await NeedsPlanAsync());
         }
+
+        // An earlier push left a plan, which lists changes that are not in the pull request any more.
+        var comments = Read("comments.json");
+        _repo.Write("README.md", "changed again");
+        await CommitAsync("README.md again");
+        await File.WriteAllTextAsync(Path.Combine(_runner, "comments.json"), """[{"id":2,"user":{"login":"github-actions[bot]"},"body":"<!-- sentinel-workbench-plan -->\nold"}]""");
+        Assert.Equal("true", await NeedsPlanAsync());
+        File.Delete(Path.Combine(_runner, "comments.json"));
+        Assert.Equal("true", await NeedsPlanAsync());
+        await File.WriteAllTextAsync(Path.Combine(_runner, "comments.json"), comments);
+        Assert.Equal("false", await NeedsPlanAsync());
 
         // In a checkout without the commit before it, Git cannot tell.
         await _repo.GitAsync("checkout", "--quiet", "--orphan", "alone");
@@ -150,6 +163,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
 
         var thread = Assert.Single(JsonNode.Parse(Read("threads.json"))!["value"]!.AsArray(), t => t.Int("status") == 4);
         Assert.Equal(Read("plan.md"), thread.Arr("comments")![0].Str("content"));
+        Assert.Contains("For commit 0123456789.", Read("plan.md"));
         Assert.Contains("| modified | sentinel |", Read("plan.md"));
     }
 
@@ -286,6 +300,7 @@ public sealed partial class TemplateTests : IAsyncLifetime
             ["AGENT_TEMPDIRECTORY"] = _runner,
             ["SYSTEM_PULLREQUEST_TARGETBRANCH"] = "refs/heads/main",
             ["SYSTEM_PULLREQUEST_PULLREQUESTID"] = "7",
+            ["SYSTEM_PULLREQUEST_SOURCECOMMITID"] = Head,
             ["SYSTEM_COLLECTIONURI"] = "https://dev.azure.example/contoso/",
             ["SYSTEM_TEAMPROJECTID"] = "project",
             ["BUILD_REPOSITORY_ID"] = "repository",

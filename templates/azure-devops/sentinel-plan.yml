@@ -21,7 +21,7 @@ pool:
 variables:
   - group: sentinel-workbench
   - name: SENTINEL_WORKBENCH_VERSION
-    value: v0.20.5
+    value: v0.20.6
 
 steps:
   - checkout: self
@@ -53,7 +53,8 @@ steps:
       inlineScript: |
         set -euo pipefail
         target="${SYSTEM_PULLREQUEST_TARGETBRANCH:-refs/heads/main}"
-        sentinel-workbench gitops plan --base-ref "origin/${target#refs/heads/}" --comment-file "$AGENT_TEMPDIRECTORY/plan.md"
+        sentinel-workbench gitops plan --base-ref "origin/${target#refs/heads/}" --comment-file "$AGENT_TEMPDIRECTORY/plan.md" \
+          --comment-commit "${SYSTEM_PULLREQUEST_SOURCECOMMITID:-$BUILD_SOURCEVERSION}"
         echo "##vso[task.uploadsummary]$AGENT_TEMPDIRECTORY/plan.md"
     env:
       SENTINEL_WORKBENCH_AUTH: azure-cli
