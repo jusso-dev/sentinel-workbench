@@ -33,6 +33,9 @@ public sealed class DetectionRule(JsonObject raw)
 
     public DateTimeOffset? LastModified => Raw.Date("lastModifiedDateTime");
 
+    /// <summary>Name of the person or application.</summary>
+    public string? LastModifiedBy => Raw.Str("lastModifiedBy");
+
     /// <summary>Response actions that run without an analyst, such as isolateDevices.</summary>
     public IReadOnlyList<string> AutomatedActions => ActionsIn(Raw);
 

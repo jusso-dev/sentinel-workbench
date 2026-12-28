@@ -159,6 +159,7 @@ public static partial class PlanRenderer
                 ["kind"] = item.RuleKind,
                 ["file"] = item.File,
                 ["note"] = item.Note,
+                ["changed"] = item.Changed is not { } changed ? null : new JsonObject { ["at"] = changed.At.UtcDateTime.ToString("O"), ["by"] = changed.By, ["deleted"] = changed.IsDeletion },
                 ["automatedActions"] = item.AutomatedActions.ToArrayNode(),
                 ["consequences"] = item.Consequences.ToArrayNode(),
                 ["fields"] = fields,
@@ -225,6 +226,11 @@ public static partial class PlanRenderer
         if (item.Note is not null)
         {
             yield return item.Note;
+        }
+
+        if (item.Changed is not null)
+        {
+            yield return item.Changed.ToString();
         }
 
         if (item.AutomatedActions.Count > 0)

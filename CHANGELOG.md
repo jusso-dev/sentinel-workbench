@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.20.0
+
+- The plan says when a rule was changed in the tenant, and who did it, so you know whom to ask before you overwrite it. This covers rules that drifted and rules that are only in the tenant. For a Sentinel rule that is gone from the tenant, it says who deleted it. `gitops plan`, the pull request comment and the Drift page all have this.
+- Defender names the person with each detection. For Sentinel rules the name comes from the `SentinelAudit` table, which Sentinel fills once **Auditing and health monitoring** is turned on in its settings. Without it, the plan only has the time. A name is left out when the record does not match the rule's last change.
+
 ## 0.19.0
 
 - `rules health --runs 7d` also checks how the runs of the last days went, and finds rules that are on but detect nothing because every run fails. Sentinel only turns a rule off after many errors of a lasting kind, such as a missing table, and never for a query that times out, so such a rule looked healthy. It also finds rules that missed time windows, because all six tries for them failed, rules that have no record of any run, and entities that are missing from alerts. With `--fail-on critical`, a scheduled check hears about these too.

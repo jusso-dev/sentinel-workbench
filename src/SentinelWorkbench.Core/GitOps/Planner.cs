@@ -38,6 +38,15 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
 
     public LiveRule? Live { get; init; }
 
+    /// <summary>When the tenant's version came about, or when the rule was deleted there. Null when that is not known, or Git explains the change.</summary>
+    public RuleChange? Changed { get; init; }
+
+    /// <summary>True when the audit log can say more about a change that somebody made in the tenant.</summary>
+    internal bool IsAudited => Source == RuleSource.Sentinel && (Change is ChangeKind.Drifted or ChangeKind.Unmanaged || (Change == ChangeKind.Added && WasInBase));
+
+    /// <summary>True when the base revision has the rule too.</summary>
+    internal bool WasInBase { get; init; }
+
     /// <summary>Unattended response actions the desired rule would run.</summary>
     public IReadOnlyList<string> AutomatedActions { get; init; } = [];
 
@@ -128,7 +137,7 @@ public static class Planner
 
             items.Add(current is not null
                 ? Compare(rule, current, previous)
-                : Item(ChangeKind.Added, rule, null) with { AutomatedActions = DetectionRule.ActionsIn(rule.Body) });
+                : Item(ChangeKind.Added, rule, null) with { AutomatedActions = DetectionRule.ActionsIn(rule.Body), WasInBase = previous is not null });
         }
 
         // Only rules that Git does not have. Two files with one query can be on purpose, such as for two thresholds.
@@ -177,6 +186,26 @@ public static class Planner
             removed.ForEach(n => cleared[n] = new JsonArray());
             rule = rule with { Body = cleared };
         }
+    }
+
+    /// <summary>
+    /// Adds who made the changes in the tenant. The record can have gaps, and then its last entry is about an earlier change. So
+    /// a name is only used when the time is that of the version in the tenant.
+    /// </summary>
+    public static async Task<Plan> WithAuditAsync(Plan plan, Func<Task<IReadOnlyDictionary<string, RuleChange>>> readAudit)
+    {
+        if (!plan.Items.Any(i => i.IsAudited))
+        {
+            return plan;
+        }
+
+        var audit = await readAudit();
+        return plan with
+        {
+            Items = [.. plan.Items.Select(i => i.IsAudited && audit.TryGetValue(i.Id, out var known)
+                && (i.Change == ChangeKind.Added ? known.IsDeletion : !known.IsDeletion && i.Changed is { } live && (known.At - live.At).Duration() < TimeSpan.FromMinutes(5))
+                    ? i with { Changed = i.Changed is null ? known : i.Changed with { By = known.By } } : i)],
+        };
     }
 
     /// <summary>
@@ -248,5 +277,10 @@ public static class Planner
     }
 
     private static PlanItem Item(ChangeKind change, RuleDocument rule, LiveRule? live) =>
-        new(change, rule.Source, rule.Id, rule.DisplayName, rule.Kind, rule.File) { Desired = change is ChangeKind.Deleted or ChangeKind.Unmanaged ? null : rule, Live = live };
+        new(change, rule.Source, rule.Id, rule.DisplayName, rule.Kind, rule.File) 
+        {
+            Desired = change is ChangeKind.Deleted or ChangeKind.Unmanaged ? null : rule,
+            Live = live,
+            Changed = change is ChangeKind.Drifted or ChangeKind.Unmanaged && live?.LastModified is { } time ? new(time, live.LastModifiedBy) : null,
+        };
 }

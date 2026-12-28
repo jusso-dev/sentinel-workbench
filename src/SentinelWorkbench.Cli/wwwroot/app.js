@@ -993,10 +993,11 @@ async function driftView() {
         effects.length > 0 && h("span", { class: "effects" }, effects.map((e, i) => [i > 0 && " ", e === "Apply turns it off." ? h("strong", {}, e) : e])), h("span", { class: "file" }, item.file || (item.source === "sentinel" ? "Sentinel" : "Defender"))),
       h("div", { class: "body" },
         item.note && h("p", {}, item.note),
+        item.changed && h("p", {}, `${item.changed.deleted ? "Deleted" : "Last changed"} in the tenant on `, when(item.changed.at), item.changed.by ? ` by ${item.changed.by}.` : "."),
         fields.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Setting", "Tenant", "Git"].map(t => h("th", {}, t)))),
           h("tbody", {}, fields.map(f => h("tr", {}, h("td", { class: "tight" }, h("code", {}, f.path)), h("td", {}, f.live ?? "not set"), h("td", {}, f.desired ?? "not set")))))) : null,
         item.fields.filter(isQuery).map(f => [h("p", { class: "legend" }, h("span", { class: "del" }, "Query in the tenant"), h("span", { class: "add" }, "Query in Git")), diff(f.live || "", f.desired || "")]),
-        !item.note && !item.fields.length && h("p", {}, "The whole rule is new.")));
+        !item.note && !item.changed && !item.fields.length && h("p", {}, "The whole rule is new.")));
   }
 }
 

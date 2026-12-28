@@ -141,6 +141,37 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Plan_names_who_changed_or_deleted_a_rule_in_the_tenant()
+    {
+        const string Spray = "73e01a99-5cd7-4139-a149-9f2736ff2ab5", Nrt = "c9d8e7f6-a5b4-4c3d-8e2f-1a2b3c4d0004";
+        _tenant.AlertRules["a4b7e2d1-93c6-4f0b-8f0f-6b7c8d9e0003"]["properties"]!["queryPeriod"] = "PT1H";
+        Assert.Equal(0, (await Run("gitops", "pull")).ExitCode);
+        await _repo.GitAsync("init", "--quiet", "-b", "main");
+        await _repo.GitAsync("add", ".");
+        await _repo.GitAsync("commit", "--quiet", "-m", "Pull");
+
+        _tenant.AlertRules[Spray]["properties"]!["severity"] = "Low";
+        _tenant.AlertRules.Remove(Nrt);
+        _tenant.RuleChanges![Nrt] = (new(2026, 12, 27, 9, 30, 0, TimeSpan.Zero), "[sam](https://evil.example)", true);
+        var detection = _tenant.Detections.Values.First();
+        detection["displayName"] = "Renamed";
+        var plan = await Run("gitops", "plan");
+        Assert.True(plan.ExitCode == 0, plan.Error);
+        Assert.Contains("note: Last changed in the tenant on 2026-12-18 03:12 UTC by alex@example.com.", plan.Out);
+        Assert.Contains("note: Deleted in the tenant on 2026-12-27 09:30 UTC by [sam](https://evil.example).", plan.Out);
+        Assert.Equal(2, plan.Out.Split("Last changed in the tenant on ").Length - 1);
+        Assert.DoesNotContain("[sam](https://evil", (await Run("gitops", "plan", "--format", "markdown")).Out);
+
+        // Without the record, only what the rule itself says is left.
+        _tenant.RuleChanges = null;
+        plan = await Run("gitops", "plan");
+        Assert.Equal(0, plan.ExitCode);
+        Assert.Contains("note: Last changed in the tenant on 2026-12-18 03:12 UTC.", plan.Out);
+        Assert.DoesNotContain("Deleted in the tenant", plan.Out);
+        Assert.DoesNotContain("warning", plan.Error);
+    }
+
+    [Fact]
     public async Task Health_check_can_look_at_the_runs_too()
     {
         // The one rule that Sentinel turned off is not what this is about.

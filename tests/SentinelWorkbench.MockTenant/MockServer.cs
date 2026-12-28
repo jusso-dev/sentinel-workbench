@@ -36,6 +36,12 @@ public sealed class MockServer : IAsyncDisposable
     /// <param name="LastSuccess">In minutes before now, as is LastFailure.</param>
     public sealed record RuleRunRow(string Id, int? LastSuccess = null, int? LastFailure = null, int Missed = 0, string Problem = "", int Dropped = 0);
 
+    /// <summary>Who changed or deleted each rule last, or null when Sentinel keeps no record.</summary>
+    public Dictionary<string, (DateTimeOffset At, string By, bool Deleted)>? RuleChanges { get; set; } = new()
+    {
+        ["73e01a99-5cd7-4139-a149-9f2736ff2ab5"] = (new(2026, 12, 18, 3, 12, 10, TimeSpan.Zero), "alex@example.com", false),
+    };
+
     /// <summary>The detection library as GitHub would serve it, by path. Change it to act out a new version.</summary>
     public Dictionary<string, string> Library { get; } = LibraryArchive.Seed();
 
@@ -168,11 +174,25 @@ public sealed class MockServer : IAsyncDisposable
                 return Error(400, "BadArgumentError", "The request had some invalid properties");
             }
 
-            if (query.StartsWith("_SentinelHealth()", StringComparison.Ordinal))
+            if (query.StartsWith("_Sentinel", StringComparison.Ordinal))
             {
-                if (RuleRuns is null)
+                var isAudit = query.StartsWith("_SentinelAudit()", StringComparison.Ordinal);
+                if (isAudit ? RuleChanges is null : RuleRuns is null)
                 {
                     return Error(400, "BadArgumentError", "The request had some invalid properties");
+                }
+
+                if (isAudit)
+                {
+                    return Json(new JsonObject
+                    {
+                        ["tables"] = new JsonArray(new JsonObject
+                        {
+                            ["name"] = "PrimaryResult",
+                            ["columns"] = new JsonArray(Column("RuleId", "string"), Column("TimeGenerated", "datetime"), Column("OperationName", "string"), Column("Caller", "string")),
+                            ["rows"] = new JsonArray([.. RuleChanges!.Select(c => (JsonNode)new JsonArray(c.Key, c.Value.At.ToString("O"), $"Microsoft.SecurityInsights/alertRules/{(c.Value.Deleted ? "Delete" : "Write")}", c.Value.By))]),
+                        }),
+                    });
                 }
 
                 static JsonNode? Ago(int? minutes) => minutes is { } known ? DateTimeOffset.UtcNow.AddMinutes(-known).ToString("O") : null;
@@ -183,7 +203,7 @@ public sealed class MockServer : IAsyncDisposable
                     {
                         ["name"] = "PrimaryResult",
                         ["columns"] = new JsonArray([.. names.Select(n => (JsonNode)Column(n, n is "RuleId" or "Description" ? "string" : n is "Missed" or "Dropped" ? "long" : "datetime"))]),
-                        ["rows"] = new JsonArray([.. RuleRuns.Select(r => (JsonNode)new JsonArray(r.Id, Ago(7 * 24 * 60), Ago(r.LastSuccess), r.Missed > 0 ? Ago(r.LastFailure) : null, r.Missed, r.Dropped, Ago(r.LastFailure), r.Problem))]),
+                        ["rows"] = new JsonArray([.. RuleRuns!.Select(r => (JsonNode)new JsonArray(r.Id, Ago(7 * 24 * 60), Ago(r.LastSuccess), r.Missed > 0 ? Ago(r.LastFailure) : null, r.Missed, r.Dropped, Ago(r.LastFailure), r.Problem))]),
                     }),
                 });
             }

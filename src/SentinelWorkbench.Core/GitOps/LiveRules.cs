@@ -8,9 +8,12 @@ public sealed record LiveRule(RuleDocument Document, bool AutoDisabled, string? 
 {
     public DateTimeOffset? LastModified { get; init; }
 
-    public static LiveRule From(AlertRule rule) => new(RuleDocument.From(rule), rule.IsAutoDisabled, rule.Etag);
+    /// <summary>Only Defender says so.</summary>
+    public string? LastModifiedBy { get; init; }
 
-    public static LiveRule From(DetectionRule rule) => new(RuleDocument.From(rule), rule.IsAutoDisabled, null) { LastModified = rule.LastModified };
+    public static LiveRule From(AlertRule rule) => new(RuleDocument.From(rule), rule.IsAutoDisabled, rule.Etag) { LastModified = rule.LastModified };
+
+    public static LiveRule From(DetectionRule rule) => new(RuleDocument.From(rule), rule.IsAutoDisabled, null) { LastModified = rule.LastModified, LastModifiedBy = rule.LastModifiedBy };
 }
 
 /// <summary>Everything currently deployed for the chosen sources.</summary>

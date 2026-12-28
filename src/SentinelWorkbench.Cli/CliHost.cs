@@ -208,6 +208,7 @@ public sealed class Workbench
         var baseRules = GitBase.LoadAsync(host.Processes, config, baseRef, cancellationToken);
         var live = LiveRules.FetchAsync(Sentinel, Defender, config.Sources, cancellationToken);
         await Task.WhenAll(baseRules, live);
-        return (Planner.Build(desired.Rules, await live, (await baseRules)?.Rules, baseWasDeployed: baseRef is not null), desired);
+        var plan = Planner.Build(desired.Rules, await live, (await baseRules)?.Rules, baseWasDeployed: baseRef is not null);
+        return (await Planner.WithAuditAsync(plan, () => RuleAudit.ReadAsync(Kql, cancellationToken)), desired);
     }
 }

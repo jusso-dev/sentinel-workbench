@@ -829,6 +829,38 @@ public sealed class PlannerTests
     private static PlanItem Plan(RuleDocument? git, JsonObject? live, RuleDocument? previous) =>
         Assert.Single(Planner.Build(git is null ? [] : [git], new LiveRules(live is null ? [] : [Make.Live(live)], []), previous is null ? null : [previous]).Items);
 
+    /// <summary>The live rule was changed at noon. Times in the audit log are in minutes after that.</summary>
+    [Theory]
+    [InlineData("drifted", 0.1, false, "Last changed in the tenant on 2026-12-26 12:00 UTC by alex.")]
+    [InlineData("drifted", -60.0, false, "Last changed in the tenant on 2026-12-26 12:00 UTC.")] // The record of the last change is missing.
+    [InlineData("drifted", 0.1, true, "Last changed in the tenant on 2026-12-26 12:00 UTC.")]
+    [InlineData("drifted", null, false, "Last changed in the tenant on 2026-12-26 12:00 UTC.")]
+    [InlineData("unmanaged", 0.1, false, "Last changed in the tenant on 2026-12-26 12:00 UTC by alex.")]
+    [InlineData("gone", 30.0, true, "Deleted in the tenant on 2026-12-26 12:30 UTC by alex.")]
+    [InlineData("gone", 30.0, false, null)] // Written, and then it went with the workspace or by a deletion that has no record yet.
+    [InlineData("new", 30.0, true, null)]
+    [InlineData("modified", 0.1, false, null)]
+    public async Task Plan_says_who_made_a_change_in_the_tenant_only_when_that_is_certain(string change, double? minutes, bool deleted, string? expected)
+    {
+        var noon = new DateTimeOffset(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
+        var live = change is "gone" or "new" ? null : Make.Scheduled().With("lastModifiedUtc", noon.ToString("O"));
+        var plan = Planner.Build(change == "unmanaged" ? [] : [Edited], new LiveRules(live is null ? [] : [LiveRule.From(new AlertRule(live))], []), change switch { "drifted" or "gone" => [Edited], "modified" => [Original], _ => [] });
+        var asked = 0;
+        plan = await Planner.WithAuditAsync(plan, () =>
+        {
+            asked++;
+            var changes = new Dictionary<string, RuleChange>();
+            if (minutes is { } known)
+            {
+                changes[plan.Items[0].Id] = new(noon.AddMinutes(known), "alex", deleted);
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<string, RuleChange>>(changes);
+        });
+        Assert.Equal(expected, plan.Items[0].Changed?.ToString());
+        Assert.Equal(change is "new" or "modified" ? 0 : 1, asked);
+    }
+
     [Fact]
     public void Each_kind_of_change_is_named_correctly()
     {
