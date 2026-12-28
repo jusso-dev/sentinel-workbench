@@ -9,8 +9,12 @@ namespace SentinelWorkbench.GitOps;
 /// <summary>Reads the detection folders as they were at a Git revision, without touching the working tree.</summary>
 public static partial class GitBase
 {
+    /// <summary>How far back to look for the version of a rule that the tenant has.</summary>
+    private const int MaxCommits = 20;
+
     /// <summary>Returns null when there is no Git history to compare with.</summary>
-    public static async Task<RuleSet?> LoadAsync(IProcessRunner processes, WorkbenchConfig config, string? requestedRef, CancellationToken cancellationToken)
+    /// <param name="only">Files to read. All of them when left out.</param>
+    public static async Task<RuleSet?> LoadAsync(IProcessRunner processes, WorkbenchConfig config, string? requestedRef, CancellationToken cancellationToken, IReadOnlySet<string>? only = null)
     {
         var reference = requestedRef ?? "HEAD";
         if (!RefPattern().IsMatch(reference))
@@ -56,7 +60,8 @@ public static partial class GitBase
             using var tar = new TarReader(stream);
             while (await tar.GetNextEntryAsync(copyData: false, cancellationToken) is { } entry)
             {
-                if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile && RuleRepository.IsRuleFile(entry.Name) && entry.DataStream is { } data)
+                if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile && RuleRepository.IsRuleFile(entry.Name)
+                    && only?.Contains($"{config.PathFor(source)}/{entry.Name}") != false && entry.DataStream is { } data)
                 {
                     using var reader = new StreamReader(data);
                     files[$"{config.PathFor(source)}/{entry.Name}"] = await reader.ReadToEndAsync(cancellationToken);
@@ -74,6 +79,61 @@ public static partial class GitBase
                 ? throw new WorkbenchException($"The earlier version of the rules could not be read, because {result.Error.TrimEnd('.')}.", fix: "Try again. If it keeps happening, check whether 'git status' is slow in this folder too.")
                 : result;
         }
+    }
+
+    /// <summary>
+    /// Finds changes that were committed and not applied. Next to the last commit, such a change looks like one that somebody made
+    /// in the tenant. It is not when the tenant still has an earlier version from Git, and got it before the commit that replaced
+    /// that one. After that commit, somebody put the old version back.
+    /// </summary>
+    public static async Task<Plan> WithHistoryAsync(IProcessRunner processes, WorkbenchConfig config, Plan plan, CancellationToken cancellationToken)
+    {
+        var open = plan.Items.Where(i => i is { Change: ChangeKind.Drifted, Live.LastModified: not null, Desired.File: not null }).ToDictionary(i => i.Desired!.Key);
+        var files = open.Values.SelectMany(i => new[] { i.Desired!.File, i.Desired.QueryFile }).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var committed = new Dictionary<string, DateTimeOffset>();
+        if (open.Count == 0)
+        {
+            return plan;
+        }
+
+        try
+        {
+            // Windows limits how long a command line can be.
+            var paths = files.Count <= 100 ? files : config.Sources.Select(config.PathFor);
+            var log = await processes.RunAsync("git", ["log", "-n", $"{MaxCommits}", "--format=%H %ct", "--", .. paths], config.RootDirectory, TimeSpan.FromSeconds(30), cancellationToken);
+            var commits = log is not { ExitCode: 0 } ? [] : log.OutputText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l => l.Split(' '))
+                .Select(p => (Id: p[0], Time: DateTimeOffset.FromUnixTimeSeconds(long.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))).ToList();
+
+            // The newest is what the plan was made with.
+            for (var i = 1; i < commits.Count && open.Count > 0; i++)
+            {
+                foreach (var earlier in (await LoadAsync(processes, config, commits[i].Id, cancellationToken, files))?.Rules ?? [])
+                {
+                    if (open.TryGetValue(earlier.Key, out var item) && Planner.Build([item.Desired!], new LiveRules([item.Live!], []), [earlier]).Items[0].Change == ChangeKind.Modified)
+                    {
+                        open.Remove(earlier.Key);
+                        if (item.Live!.LastModified < commits[i - 1].Time)
+                        {
+                            committed[earlier.Key] = commits[i - 1].Time;
+                        }
+                    }
+                }
+            }
+        }
+        catch (WorkbenchException)
+        {
+            // This only makes the plan clearer.
+        }
+
+        return committed.Count == 0 ? plan : plan with
+        {
+            Items = Planner.Sorted(plan.Items.Select(i => i.Desired is { } rule && committed.TryGetValue(rule.Key, out var time) ? i with
+            {
+                Change = ChangeKind.Modified,
+                Changed = null,
+                Note = $"Committed on {time.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)} and not applied yet.",
+            } : i)),
+        };
     }
 
     /// <summary>

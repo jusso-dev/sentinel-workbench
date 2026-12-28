@@ -40,6 +40,47 @@ public sealed class CliTests : IAsyncLifetime
     }, args);
 
     [Fact]
+    public async Task Change_that_was_committed_and_not_applied_is_not_blamed_on_the_tenant()
+    {
+        const string Id = "73e01a99-5cd7-4139-a149-9f2736ff2ab5";
+        const string Rule = "detections/sentinel/password-spray-against-entra-id-accounts.yaml";
+        async Task Commit(string message)
+        {
+            await _repo.GitAsync("add", ".");
+            await _repo.GitAsync("commit", "--quiet", "-m", message);
+        }
+
+        async Task<JsonNode> Planned() => JsonNodes.ParseObject((await Run("gitops", "plan", "--source", "sentinel", "--format", "json")).Out, "The plan").Arr("changes")!.Single(i => i.Str("id") == Id)!;
+
+        await Run("gitops", "pull", "--source", "sentinel");
+        const string Download = "detections/sentinel/mass-download-from-sharepoint.yaml";
+        _repo.Write(Download, _repo.Read(Download).Replace("queryPeriod: PT30M", "queryPeriod: PT1H"));
+        await _repo.GitAsync("init", "--quiet");
+        await Commit("pull");
+        _repo.Write(Rule, _repo.Read(Rule).Replace("severity: High", "severity: Low"));
+        await Commit("lower it");
+        _repo.Write("detections/sentinel/note.txt", "x");
+        await Commit("something else");
+
+        var mine = await Planned();
+        Assert.Equal("modified", mine.Str("change"));
+        Assert.Matches(@"^Committed on \d{4}-\d\d-\d\d and not applied yet\.$", mine.Str("note"));
+        Assert.DoesNotContain("made in the tenant", mine.ToText());
+
+        // An edit on top that is not committed changes nothing about that.
+        _repo.Write(Rule, _repo.Read(Rule).Replace("severity: Low", "severity: Medium"));
+        Assert.Equal("modified", (await Planned()).Str("change"));
+
+        // A real change in the tenant is still one, also when it only puts an old version back.
+        Assert.Equal(0, (await Run("gitops", "apply", "--source", "sentinel", "--yes")).ExitCode);
+        await Commit("medium");
+        await Task.Delay(1100);
+        _tenant.AlertRules[Id]["properties"]!["severity"] = "High";
+        _tenant.AlertRules[Id]["properties"]!["lastModifiedUtc"] = DateTimeOffset.UtcNow.AddMinutes(1).ToString("O");
+        Assert.Equal("drifted", (await Planned()).Str("change"));
+    }
+
+    [Fact]
     public async Task GitOps_round_trip_pull_plan_change_apply()
     {
         Assert.Equal(0, (await Run("gitops", "pull")).ExitCode);

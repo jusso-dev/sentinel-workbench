@@ -185,10 +185,13 @@ public static class Planner
         }
 
         return new Plan(
-            [.. items.OrderBy(i => i.Change).ThenBy(i => i.Source).ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)],
+            Sorted(items),
             kept.Count == 0 ? live.Warnings : [.. live.Warnings,
                 $"{kept.Count} rule(s) have settings in the tenant that their files do not hold, such as {kept[0]}. Apply keeps them. Run 'gitops pull' to add them to the files."]);
     }
+
+    internal static IReadOnlyList<PlanItem> Sorted(IEnumerable<PlanItem> items) =>
+        [.. items.OrderBy(i => i.Change).ThenBy(i => i.Source).ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
     /// Until 0.10.4 the settings that only the preview API has were not read, so files from then lack them. Leaving them out is

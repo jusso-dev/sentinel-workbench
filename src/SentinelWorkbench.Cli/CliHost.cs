@@ -216,6 +216,8 @@ public sealed class Workbench
         await Task.WhenAll(baseRules, live);
         var plan = Planner.Build(desired.Rules, await live, (await baseRules)?.Rules, baseWasDeployed: baseRef is not null);
 
+        plan = baseRef is null ? await GitBase.WithHistoryAsync(host.Processes, config, plan, cancellationToken) : plan;
+
         // A pipeline names the revision, and checks out the one it is for.
         var behind = baseRef is null ? await GitBase.BehindAsync(host.Processes, config, cancellationToken) : null;
         plan = plan with { Warnings = [.. behind is null ? [] : new[] { behind }, .. RuleRepository.MissingFolders(config), .. plan.Warnings] };

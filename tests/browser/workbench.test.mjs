@@ -265,6 +265,24 @@ test("an incident can be taken with one click, and found again", async t => {
   assert.deepEqual(await page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash)), [INCIDENT, "#/incidents/4809"]);
 });
 
+test("an incident goes to whoever is signed in now", async t => {
+  const { page } = await workbench(t, { person: true });
+  await page.go(INCIDENT);
+  assert.equal(await page.enabled("Assign to me"), true);
+  // Somebody else signs in, in a terminal, while the page is open.
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = (url, options) => url === "/api/me" ? Promise.resolve(new Response(JSON.stringify({ user: "sam@example.com" }))) : real(url, options);
+  });
+  await page.go("#/access");
+  await page.click("Check again");
+  await page.wait("the checks", () => !document.querySelector("main [aria-busy], main .ghost") && document.querySelector("main .check"));
+  await page.go(INCIDENT);
+  await page.click("Assign to me");
+  await page.wait("the new owner", () => document.querySelector(".toast")?.textContent === "Incident assigned to you.");
+  assert.equal(await page.value("Owner"), "sam@example.com");
+});
+
 test("an incident can be marked as in progress, closed and reopened", async t => {
   const { page } = await workbench(t);
   const fact = name => page.run(n => [...document.querySelectorAll("main dt")].find(d => d.textContent === n).nextSibling.textContent, name);
