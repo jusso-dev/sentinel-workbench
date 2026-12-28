@@ -2,6 +2,11 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.17.0
+
+- An alert on the incident page opens to show what it says: its description, the custom details that the rule attached to it, when the activity started and ended, and the recommended actions. Before, there was only a title, so the custom details you set in a rule could not be seen here. When an incident has one alert, it is open from the start.
+- `incidents show` prints the description and the custom details of each alert.
+
 ## 0.16.0
 
 - An incident shows its tags, both Microsoft's own, such as "Attack disruption", and the ones your team has set. It also shows Microsoft's priority score, the attack summary, and the note that someone wrote when they closed it. Before, these were only in the Defender portal.

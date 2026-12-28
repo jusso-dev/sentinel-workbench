@@ -58,7 +58,17 @@
               "displayName": null
             }
           }
-        ]
+        ],
+        "description": "203.0.113.24 failed to sign in to 63 accounts within an hour.",
+        "recommendedActions": "1. Block the address.\n2. Check which of the accounts signed in from it.\n3. Reset their passwords and revoke their sessions.",
+        "firstActivityDateTime": "2026-12-26T00:15:00Z",
+        "lastActivityDateTime": "2026-12-26T01:14:00Z",
+        "customDetails": {
+          "@odata.type": "#microsoft.graph.security.dictionary",
+          "FailedAccounts": "63",
+          "Countries": "[\"NL\",\"DE\"]",
+          "Note": "<img src=x onerror=alert(1)>"
+        }
       },
       {
         "id": "sn-2",
@@ -203,7 +213,8 @@
               "userPrincipalName": null
             }
           }
-        ]
+        ],
+        "description": "winword.exe started PowerShell with an encoded command on ws-042."
       }
     ],
     "systemTags": [],

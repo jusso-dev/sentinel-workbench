@@ -118,6 +118,20 @@ internal static class IncidentCommands
                 a.Str("severity"), a.Str("status"), a.Date("createdDateTime")?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), a.Str("productName") ?? a.Str("serviceSource"), a.Str("title"), a.Str("id"),
             }));
 
+            foreach (var alert in alerts.Where(a => a.Str("description") is not null || CustomDetails(a).Count > 0))
+            {
+                output.WriteLine($"\n{Text.Printable(alert.Str("title"))}");
+                if (alert.Str("description") is { Length: > 0 } text)
+                {
+                    output.WriteLine($"  {Text.Printable(text)}");
+                }
+
+                foreach (var (key, value) in CustomDetails(alert))
+                {
+                    output.WriteLine($"  {Text.Printable(key)}: {Text.Printable(value)}");
+                }
+            }
+
             if (Evidence.From(incident) is { Count: > 0 } evidence)
             {
                 const int Most = 50;
@@ -142,6 +156,10 @@ internal static class IncidentCommands
         });
         return command;
     }
+
+    /// <summary>What a rule attached to its alert. Graph adds the type of the collection, which says nothing.</summary>
+    private static List<(string Key, string Value)> CustomDetails(JsonNode? alert) =>
+        [.. (alert.Obj("customDetails") ?? []).Where(p => !p.Key.Contains("@odata.", StringComparison.Ordinal) && p.Value is not null).Select(p => (p.Key, p.Value.Str() ?? p.Value.ToText()))];
 
     private static Command Assign(CommandContext context)
     {

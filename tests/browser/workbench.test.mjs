@@ -261,6 +261,32 @@ test("an incident shows its tags, its priority and what others wrote", async t =
   assert.deepEqual(page.faults, []);
 });
 
+test("an alert says what happened and what to do", async t => {
+  const { page } = await workbench(t);
+  await page.go(INCIDENT);
+  const detail = () => page.run(() => document.querySelector("tr.detail").hidden ? null : document.querySelector("tr.detail").innerText);
+  assert.equal(await detail(), null);
+  assert.equal(await page.run(() => document.querySelectorAll("button.plain").length), 1, "only for an alert that says more");
+  await page.run(() => document.querySelector("button.plain").click());
+  const text = await detail();
+  for (const part of [/^203\.0\.113\.24 failed to sign in to 63 accounts/, /Custom details\s+FailedAccounts\s+63/, /Countries\s+NL, DE/, /Note\s+<img src=x onerror=alert\(1\)>/, /First activity/, /Recommended actions\s+1\. Block the address\.\s+2\./]) assert.match(text, part);
+  assert.doesNotMatch(text, /odata/);
+  assert.equal(await page.run(() => document.querySelectorAll("main img").length), 0);
+
+  // It stays open when something else on the page is saved.
+  await page.fill("Owner", "sam@example.com");
+  await page.click("Assign");
+  await page.wait("the answer", () => document.body.textContent.includes("Owner saved."));
+  assert.match(await detail(), /Block the address/);
+  await page.run(() => document.querySelector("button.plain").click());
+  assert.equal(await detail(), null);
+
+  // With one alert there is nothing to choose, so it is open.
+  await page.go("#/incidents/4820");
+  assert.match(await detail(), /winword\.exe started PowerShell/);
+  assert.deepEqual(page.faults, []);
+});
+
 test("an app is not offered incidents of its own", async t => {
   const { page } = await workbench(t);
   await page.go(INCIDENT);

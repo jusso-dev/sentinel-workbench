@@ -310,6 +310,8 @@ public sealed class CliTests : IAsyncLifetime
 
         var evidence = (await Run("incidents", "show", "4821")).Out;
         Assert.Contains("Evidence (3)", evidence);
+        Assert.Contains("Password spray against Entra ID accounts\n  203.0.113.24 failed to sign in to 63 accounts within an hour.\n  FailedAccounts: 63\n  Countries: [\"NL\",\"DE\"]\n", evidence.ReplaceLineEndings("\n"));
+        Assert.DoesNotContain("@odata", evidence);
         Assert.Matches(@"priorityScore: +92 of 100\s+tags: +Attack disruption, VIP", evidence);
         Assert.Contains("Attack summary\nOne address failed to sign in to 63 accounts", evidence.ReplaceLineEndings("\n"));
         var closed = (await Run("incidents", "show", "4809")).Out;

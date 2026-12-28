@@ -434,6 +434,34 @@ const tagsOf = incident => [...new Set([...(incident.systemTags || []), ...(inci
 // The bounds are from https://learn.microsoft.com/graph/api/resources/security-incident.
 const priority = score => `${score > 85 ? "Top" : score < 15 ? "Low" : "Medium"} (${score}/100)`;
 
+// What a rule attached to its alert. Sentinel writes each value as a list, such as ["NL","DE"].
+function customDetails(alert) {
+  const list = value => { try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : [value]; } catch { return [value]; } };
+  return Object.entries(alert.customDetails || {}).filter(([key, value]) => !key.includes("@odata.") && value !== null && value !== "").map(([key, value]) => [key, [].concat(typeof value === "string" ? list(value) : value).join(", ")]);
+}
+
+// Two table rows for one alert. The second holds what the alert says, and is shown when asked for. "opened" has the IDs of
+// those that are shown, so that they stay open when the page is drawn again.
+function alertRows(alert, opened) {
+  const url = safeLink(alert.alertWebUrl), details = customDetails(alert);
+  const has = alert.description || alert.recommendedActions || details.length > 0;
+  const more = has && h("tr", { class: "detail", hidden: !opened.has(alert.id) }, h("td", { colspan: 6 },
+    alert.description && h("p", { class: "text" }, alert.description),
+    (alert.firstActivityDateTime || alert.lastActivityDateTime) && h("dl", { class: "facts" },
+      alert.firstActivityDateTime && fact(`First activity (${zone})`, when(alert.firstActivityDateTime)), alert.lastActivityDateTime && fact(`Last activity (${zone})`, when(alert.lastActivityDateTime))),
+    // Under a heading, so that a value from a rule is not taken for one from Microsoft.
+    details.length > 0 && [h("strong", {}, "Custom details"), h("dl", { class: "facts" }, details.map(([key, value]) => fact(key, value)))],
+    alert.recommendedActions && [h("strong", {}, "Recommended actions"), h("p", { class: "text" }, alert.recommendedActions)]));
+  const button = has && h("button", { type: "button", class: "plain", "aria-expanded": String(opened.has(alert.id)), "aria-label": `Details of ${alert.title}`, onclick: () => {
+    more.hidden = !more.hidden;
+    button.setAttribute("aria-expanded", String(!more.hidden));
+    if (more.hidden) opened.delete(alert.id); else opened.add(alert.id);
+  } }, "Details");
+  return [h("tr", {}, h("td", { class: "tight" }, severity(alert.severity)), h("td", { class: "tight more" }, words(alert.status)),
+    h("td", {}, url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, alert.title) : alert.title, button),
+    h("td", { class: "more" }, alert.productName || words(alert.serviceSource)), h("td", {}, (alert.mitreTechniques || []).join(", ")), h("td", { class: "tight" }, when(alert.createdDateTime))), more];
+}
+
 async function incidentsView() {
   const page = visit;
   const filters = readFilters(incidentDefaults);
@@ -556,9 +584,12 @@ async function incidentView(id) {
   const comment = h("textarea", { rows: 3, value: kept?.comment, oninput: () => keep() });
   const reason = h("input", { value: kept?.reason, oninput: () => keep() });
   let draft = kept?.draft || null;
+  const opened = new Set();
   const keep = () => { if (comment.value || reason.value || draft) notes.set(id, { comment: comment.value, reason: reason.value, draft }); else notes.delete(id); };
   try { [incident] = await Promise.all([api(`/incidents/${encodeURIComponent(id)}`), whoAmI()]); }
   catch (error) { if (mine === visit) render(main, back("incidents", "Incidents"), problem(error)); return; }
+  // With only one alert there is nothing to choose from.
+  if (incident.alerts?.length === 1) opened.add(incident.alerts[0].id);
   draw();
 
   async function update(button, change, message, saved) {
@@ -643,12 +674,7 @@ async function incidentView(id) {
           h("h2", {}, "Alerts"),
           alerts.length === 0 ? h("p", {}, "This incident has no alerts you can see.") : capped(alerts, 20, part => h("div", { class: "table" }, h("table", {},
             h("thead", {}, h("tr", {}, ["Severity", "Status", "Title", "Product", "Techniques", `Created (${zone})`].map(t => h("th", { class: (t === "Status" || t === "Product") && "more" }, t)))),
-            h("tbody", {}, part.map(a => {
-              const url = safeLink(a.alertWebUrl);
-              return h("tr", {}, h("td", { class: "tight" }, severity(a.severity)), h("td", { class: "tight more" }, words(a.status)),
-                h("td", {}, url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, a.title) : a.title),
-                h("td", { class: "more" }, a.productName || words(a.serviceSource)), h("td", {}, (a.mitreTechniques || []).join(", ")), h("td", { class: "tight" }, when(a.createdDateTime)));
-            }))))),
+            h("tbody", {}, part.map(a => alertRows(a, opened)))))),
           incident.evidence?.length > 0 && [h("h2", {}, "Evidence"), capped(incident.evidence, 20, part => h("div", { class: "table" }, h("table", {},
             h("thead", {}, h("tr", {}, ["Type", "Name", "Verdict", "Role", "Details"].map((t, i) => h("th", { class: i > 2 && "more" }, t)))),
             h("tbody", {}, part.map(e => h("tr", {}, h("td", { class: "tight" }, e.type), h("td", { class: "value" }, e.name),

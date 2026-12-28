@@ -131,6 +131,13 @@ td button { height: 28px; min-width: 72px; padding: 0 8px; }
 .results td { height: 32px; font: 12.5px/1.4 var(--mono); max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .results td.open { white-space: pre-wrap; overflow-wrap: anywhere; }
 .show-more { margin-top: 12px; }
+button.plain { display: flex; justify-content: flex-start; gap: 6px; height: auto; min-width: 0; padding: 5px 0; border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 400; }
+button.plain::before { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+button.plain[aria-expanded="true"]::before { transform: rotate(135deg); }
+tr.detail td { padding: 4px 12px 14px; white-space: normal; }
+tr:has(+ tr.detail:not([hidden])) td { border-bottom: 0; }
+tr.detail td > :last-child { margin-bottom: 0; }
+tr.detail strong + .facts { margin-top: 6px; }
 
 .ghost > div { display: flex; align-items: center; gap: 24px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line); }
 .ghost > div:last-child { border-bottom: 0; }
