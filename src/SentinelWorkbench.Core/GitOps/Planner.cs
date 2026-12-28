@@ -47,6 +47,9 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
     /// <summary>The same as a sentence, or null.</summary>
     public string? AlsoOnNote => AlsoOn is null ? null : Twins.Note(AlsoOn);
 
+    /// <summary>True when Git never had another version of a rule that is different in the tenant, so that either side can have changed it.</summary>
+    public bool IsUnclear { get; init; }
+
     /// <summary>When the tenant's version came about, or when the rule was deleted there. Null when that is not known, or Git explains the change.</summary>
     public RuleChange? Changed { get; init; }
 
@@ -96,7 +99,7 @@ public sealed record PlanItem(ChangeKind Change, RuleSource Source, string Id, s
 
             if (Change == ChangeKind.Drifted)
             {
-                found.Add("Apply undoes a change made in the tenant.");
+                found.Add(IsUnclear ? "Apply may undo a change made in the tenant." : "Apply undoes a change made in the tenant.");
             }
 
             return found;
@@ -189,6 +192,8 @@ public static class Planner
             kept.Count == 0 ? live.Warnings : [.. live.Warnings,
                 $"{kept.Count} rule(s) have settings in the tenant that their files do not hold, such as {kept[0]}. Apply keeps them. Run 'gitops pull' to add them to the files."]);
     }
+
+    internal const string UnclearNote = "Git has no earlier version of this rule, so the plan cannot tell whether it was changed here or in the tenant. Commit right after 'gitops pull', before you edit, and it can.";
 
     internal const string RemovedNote = "Stays in the tenant unless you run 'gitops apply --prune'.";
 
@@ -304,7 +309,8 @@ public static class Planner
         {
             Fields = fields,
             AutomatedActions = actions,
-            Note = changedInTenant && changedInGit ? "Changed both in Git and in the tenant. Apply overwrites the tenant's version." : null,
+            IsUnclear = previous is null,
+            Note = previous is null ? UnclearNote : changedInTenant && changedInGit ? "Changed both in Git and in the tenant. Apply overwrites the tenant's version." : null,
         };
     }
 

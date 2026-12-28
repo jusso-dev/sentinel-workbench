@@ -174,6 +174,14 @@ public static partial class GitBase
             }
         }
 
+        // Whoever pulls a rule and edits it before the first commit leaves no trace of the tenant's version. It can also have changed
+        // between the two, so all that is certain is that nobody changed it after that commit.
+        var added = open.Count == 0 ? [] : await AddedAsync(processes, config, paths, cancellationToken);
+        var unclear = open.Where(p => added.TryGetValue(p.Value.Desired!.File!, out var time) && p.Value.Live!.LastModified < time).Select(p => p.Key).ToHashSet();
+        plan = unclear.Count == 0 ? plan : plan with
+        {
+            Items = [.. plan.Items.Select(i => i.Desired is { } rule && unclear.Contains(rule.Key) ? i with { IsUnclear = true, Note = Planner.UnclearNote } : i)],
+        };
         return committed.Count == 0 ? plan : plan with
         {
             Items = Planner.Sorted(plan.Items.Select(i => i.Desired is { } rule && committed.TryGetValue(rule.Key, out var time) ? i with
@@ -183,6 +191,25 @@ public static partial class GitBase
                 Note = $"Committed on {time.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)} and not applied yet.",
             } : i)),
         };
+    }
+
+    /// <summary>When each file came to Git, or last came back. A file that was moved counts as new.</summary>
+    private static async Task<Dictionary<string, DateTimeOffset>> AddedAsync(IProcessRunner processes, WorkbenchConfig config, IEnumerable<string> paths, CancellationToken cancellationToken)
+    {
+        var added = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var log = await processes.RunAsync("git", ["-c", "core.quotePath=false", "log", "--diff-filter=A", "--no-renames", "--name-only", "--relative", "--format=%x00%ct", "--", .. paths],
+            config.RootDirectory, TimeSpan.FromSeconds(30), cancellationToken);
+        foreach (var commit in log is { ExitCode: 0 } ? log.OutputText.Split('\0', StringSplitOptions.RemoveEmptyEntries) : [])
+        {
+            var lines = commit.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var time = DateTimeOffset.FromUnixTimeSeconds(long.Parse(lines[0], System.Globalization.CultureInfo.InvariantCulture));
+            foreach (var file in lines.Skip(1))
+            {
+                added.TryAdd(file, time);
+            }
+        }
+
+        return added;
     }
 
     /// <summary>

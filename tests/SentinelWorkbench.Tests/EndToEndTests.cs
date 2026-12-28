@@ -39,6 +39,124 @@ public sealed class CliTests : IAsyncLifetime
         ["AZURE_CLIENT_SECRET"] = "secret",
     }, args);
 
+    /// <summary>
+    /// Every state that a file and its rule in the tenant can be in, without a --base-ref. The tenant "changed" after everything
+    /// that is in Git. Null means that there is nothing to say.
+    /// </summary>
+    private static readonly (string File, string Tenant, string? Change, string? Says)[] States =
+    [
+        ("unchanged", "same", null, null),
+        ("unchanged", "changed", "drifted", "Apply undoes a change made in the tenant."),
+        ("unchanged", "missing", "added", null),
+        ("edited", "same", "modified", null),
+        ("edited", "changed", "drifted", "Changed both in Git and in the tenant."),
+        ("edited", "missing", "added", null),
+        ("edited and committed", "same", "modified", "and not applied yet."),
+        ("edited and committed", "changed", "drifted", "Apply undoes a change made in the tenant."),
+        ("edited and committed", "missing", "added", null),
+        ("committed and edited again", "same", "modified", "and not applied yet."),
+        ("committed and edited again", "changed", "drifted", "Changed both in Git and in the tenant."),
+        ("removed", "same", "deleted", "Stays in the tenant unless you run 'gitops apply --prune'."),
+        ("removed", "changed", "deleted", "Stays in the tenant unless you run 'gitops apply --prune'."),
+        ("removed", "missing", null, null),
+        ("removed and committed", "same", "deleted", "Stays in the tenant unless you run 'gitops apply --prune'."),
+        ("removed and committed", "changed", "deleted", "Stays in the tenant unless you run 'gitops apply --prune'."),
+        ("removed and committed", "missing", null, null),
+        ("new", "same", null, null),
+        ("new", "missing", "added", null),
+        ("new and committed", "same", null, null),
+        ("new and committed", "missing", "added", null),
+        ("new and edited", "same", "drifted", "cannot tell whether it was changed here or in the tenant"),
+        ("new and edited", "changed", "drifted", "cannot tell whether it was changed here or in the tenant"),
+        ("new, edited and committed", "same", "drifted", "cannot tell whether it was changed here or in the tenant"),
+        ("new, edited and committed", "changed", "drifted", "Apply undoes a change made in the tenant."),
+        ("none", "same", "unmanaged", "Not in Git. Run 'gitops pull' to add it."),
+    ];
+
+    [Fact]
+    public async Task Plan_apply_and_the_drift_page_agree_on_every_state()
+    {
+        static string Id(int i) => $"00000000-0000-0000-0000-{i:000000000000}";
+        JsonObject Rule(int i, string severity, string modified) => Make.Scheduled(Id(i), $"{States[i].File} / {States[i].Tenant}", query: $"SigninLogs\n| where Number == {i}\n| project TimeGenerated, IPAddress")
+            .With("severity", severity).With("lastModifiedUtc", modified);
+        void Files(string severity, params string[] files)
+        {
+            for (var i = 0; i < States.Length; i++)
+            {
+                if (files.Contains(States[i].File))
+                {
+                    _repo.WriteRule(Rule(i, severity, ""));
+                }
+            }
+        }
+
+        void Remove(string files)
+        {
+            for (var i = 0; i < States.Length; i++)
+            {
+                if (States[i].File == files)
+                {
+                    File.Delete(Path.Combine(_repo.Root, $"detections/sentinel/{Id(i)}.yaml"));
+                    File.Delete(Path.Combine(_repo.Root, $"detections/sentinel/{Id(i)}.kql"));
+                }
+            }
+        }
+
+        async Task Commit(string message)
+        {
+            await _repo.GitAsync("add", ".");
+            await _repo.GitAsync("commit", "--quiet", "-m", message);
+        }
+
+        _tenant.AlertRules.Clear();
+        for (var i = 0; i < States.Length; i++)
+        {
+            if (States[i].Tenant != "missing")
+            {
+                _tenant.AlertRules[Id(i)] = States[i].Tenant == "same" ? Rule(i, "Medium", "2026-12-01T00:00:00Z") : Rule(i, "High", DateTimeOffset.UtcNow.AddDays(1).ToString("O"));
+            }
+        }
+
+        await _repo.GitAsync("init", "--quiet");
+        Files("Medium", "unchanged", "edited", "edited and committed", "committed and edited again", "removed", "removed and committed");
+        await Commit("pull");
+        Files("Low", "edited and committed", "committed and edited again");
+        Remove("removed and committed");
+        await Commit("edit and remove");
+        Files("Medium", "new and committed");
+        Files("Low", "new, edited and committed");
+        await Commit("more rules");
+        Files("Low", "edited", "new and edited");
+        Files("Informational", "committed and edited again");
+        Files("Medium", "new");
+        Remove("removed");
+
+        var plan = JsonNodes.ParseObject((await Run("gitops", "plan", "--source", "sentinel", "--format", "json")).Out, "The plan").Arr("changes")!;
+        var wrong = new List<string>();
+        for (var i = 0; i < States.Length; i++)
+        {
+            var item = plan.FirstOrDefault(c => c.Str("id") == Id(i));
+            var says = $"{item.Str("note")} {string.Join(' ', item.Strings("consequences"))}";
+            if (item.Str("change") != States[i].Change || !says.Contains(States[i].Says ?? "") || (says.Contains("cannot tell") && says.Contains("undoes")))
+            {
+                wrong.Add($"{States[i].File} / {States[i].Tenant}: {item.Str("change") ?? "nothing"}, {says}");
+            }
+        }
+
+        Assert.Equal([], wrong);
+
+        // The other two get the same plan.
+        var text = (await Run("gitops", "plan", "--source", "sentinel")).Out;
+        Assert.StartsWith(text, (await Run("gitops", "apply", "--source", "sentinel")).Out);
+        var host = Cli.Host(_repo.Root, new SocketsHttpHandler(), new() { [Endpoints.TestEndpointVariable] = _tenant.Url, ["AZURE_CLIENT_ID"] = "client", ["AZURE_CLIENT_SECRET"] = "secret" });
+        await using var server = new WebServer(host, new Workbench(host, WorkbenchConfig.Load(null, _repo.Root, host.Env)), 0);
+        await server.StartAsync(default);
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add(WebServer.KeyHeader, server.Key);
+        var page = JsonNodes.ParseObject(await http.GetStringAsync(server.BaseUrl + "/api/plan"), "The page's plan").Arr("changes")!.Where(c => c.Str("source") == "sentinel");
+        Assert.Equal(plan.Select(c => c.ToText()), page.Select(c => c.ToText()));
+    }
+
     [Fact]
     public async Task Change_that_was_committed_and_not_applied_is_not_blamed_on_the_tenant()
     {

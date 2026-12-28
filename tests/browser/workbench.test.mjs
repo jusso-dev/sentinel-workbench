@@ -609,14 +609,16 @@ test("a folded change still says what it does", async t => {
     const real = window.fetch;
     const item = (change, displayName, consequences = []) => ({ change, source: "sentinel", id: displayName, displayName, file: null, note: null, automatedActions: [], consequences, fields: [{ path: "severity", live: "High", desired: "Low" }] });
     const undoes = "Apply undoes a change made in the tenant.";
-    const changes = [item("modified", "A", ["Apply turns it off.", "Apply lets it act without an analyst (isolateDevices)."]), item("drifted", "B", [undoes]), item("drifted", "C", ["Apply turns it on.", undoes]), item("modified", "D"), item("added", "E"), item("modified", "F")];
+    const changes = [item("modified", "A", ["Apply turns it off.", "Apply lets it act without an analyst (isolateDevices)."]), item("drifted", "B", [undoes]), item("drifted", "C", ["Apply turns it on.", undoes]), item("modified", "D"), item("added", "E"), item("modified", "F"),
+      { ...item("drifted", "G", ["Apply may undo a change made in the tenant."]), unclear: true }];
     window.fetch = (address, options) => address === "/api/plan" ? Promise.resolve(new Response(JSON.stringify({ hasChanges: true, summary: { inSync: 0 }, changes, warnings: [] }))) : real(address, options);
   });
   await page.go("#/drift");
-  await page.wait("the changes", () => document.querySelectorAll(".change").length === 6);
+  await page.wait("the changes", () => document.querySelectorAll(".change").length === 7);
   assert.equal(await page.run(() => document.querySelectorAll(".change[open]").length), 0);
   assert.deepEqual(await page.run(() => [...document.querySelectorAll(".change")].map(c => c.querySelector("summary .effects")?.textContent ?? "")),
-    ["Apply turns it off. Apply lets it act without an analyst (isolateDevices).", "", "Apply turns it on.", "", "", ""]);
+    ["Apply turns it off. Apply lets it act without an analyst (isolateDevices).", "", "Apply turns it on.", "", "", "", "Apply may undo a change made in the tenant."]);
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".kind.drifted")].map(k => k.textContent)), ["Changed in the tenant", "Changed in the tenant", "Different in the tenant"]);
   assert.deepEqual(await page.run(() => [...document.querySelectorAll(".effects strong")].map(e => e.textContent)), ["Apply turns it off."]);
   assert.deepEqual(page.faults, []);
 });

@@ -320,7 +320,7 @@ detections/
 You can sort files into subfolders. `gitops pull` keeps each file where you put it. Rules can share one query file through `queryFile`. When the query of one of them changes in the tenant, pull saves it in a new file and leaves the shared one alone. Pull also keeps a file with changes that you have not committed to Git, and says so. Add `--force` to replace it. See [`examples/`](examples) for complete rules.
 
 ```bash
-sentinel-workbench gitops pull       # save live rules to files
+sentinel-workbench gitops pull       # save live rules to files, then commit them
 sentinel-workbench gitops validate   # check them, offline
 sentinel-workbench gitops plan       # compare with the tenant
 sentinel-workbench gitops apply      # deploy, after asking you to confirm
@@ -336,7 +336,7 @@ sentinel-workbench gitops apply      # deploy, after asking you to confirm
 | --- | --- | --- |
 | added | In Git, not in the tenant | Creates it |
 | modified | Changed in Git | Updates it |
-| drifted | Changed in the tenant, outside Git | Overwrites it with the Git version |
+| drifted | Changed in the tenant, outside Git. For a rule that was edited between the pull and its first commit, the plan says that it cannot tell which side changed | Overwrites it with the Git version |
 | AUTO DISABLED | Turned off by Microsoft after repeated failures | Updates it if the query or the schedule in Git has changed, and the query works. Otherwise skips it |
 | deleted | Removed from Git | Keeps it, unless you add `--prune` |
 | unmanaged | In the tenant, never in Git | Keeps it, unless you add `--prune` |

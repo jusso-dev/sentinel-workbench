@@ -172,6 +172,7 @@ public static partial class PlanRenderer
                 ["kind"] = item.RuleKind,
                 ["file"] = item.File,
                 ["note"] = item.Note,
+                ["unclear"] = item.IsUnclear,
                 ["changed"] = item.Changed is not { } changed ? null : new JsonObject { ["at"] = changed.At.UtcDateTime.ToString("O"), ["by"] = changed.By, ["deleted"] = changed.IsDeletion },
                 ["automatedActions"] = item.AutomatedActions.ToArrayNode(),
                 ["consequences"] = item.Consequences.ToArrayNode(),

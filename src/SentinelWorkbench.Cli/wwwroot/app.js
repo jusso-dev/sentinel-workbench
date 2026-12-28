@@ -1042,9 +1042,9 @@ async function driftView() {
     const isQuery = f => f.path === "query" || f.path === "queryCondition.queryText";
     const fields = item.fields.filter(f => !isQuery(f));
     // In the heading, because the rest is folded when there are many. The last one repeats "Changed in the tenant".
-    const effects = item.change === "drifted" ? item.consequences.slice(0, -1) : item.consequences;
+    const effects = item.change === "drifted" && !item.unclear ? item.consequences.slice(0, -1) : item.consequences;
     return h("details", { class: "change", open: few },
-      h("summary", {}, h("span", { class: item.change === "autoDisabled" ? "badge" : `kind ${item.change}` }, changeText[item.change]), h("strong", {}, item.displayName),
+      h("summary", {}, h("span", { class: item.change === "autoDisabled" ? "badge" : `kind ${item.change}` }, item.unclear ? "Different in the tenant" : changeText[item.change]), h("strong", {}, item.displayName),
         effects.length > 0 && h("span", { class: "effects" }, effects.map((e, i) => [i > 0 && " ", e === "Apply turns it off." ? h("strong", {}, e) : e])), h("span", { class: "file" }, item.file || (item.source === "sentinel" ? "Sentinel" : "Defender"))),
       h("div", { class: "body" },
         item.note && h("p", {}, item.note),
