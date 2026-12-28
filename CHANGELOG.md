@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.18.2
+
+- When there is no incident with a number, the message explains the most likely reason: Sentinel numbers incidents by itself, and tickets often have that number. It gives a query that shows the number in Defender. Before, it only said "HTTP 404".
+
 ## 0.18.1
 
 - The KQL page shows large numbers with all of their digits, and so do its CSV and JSON exports. Whole numbers in Kusto can be larger than a browser can count exactly, so an ID such as `ProcessUniqueId` ended in other digits, and a search for it found nothing. In a JSON export, such a number is text now. `kql run` always had them right.

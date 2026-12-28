@@ -234,6 +234,11 @@ test("an incident is found by its name or number", async t => {
   assert.equal(await page.text("main .empty"), "Incident 4821 is not in this list. The filters may be hiding it.\n\nOpen incident 4821");
   await page.run(() => document.querySelector("[data-search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   await page.wait("the incident", () => document.querySelector("h1")?.textContent.startsWith("Password spray followed by"));
+
+  // A number from a ticket can be Sentinel's own.
+  await page.run(() => { location.hash = "#/incidents/99999"; });
+  await page.wait("the message", () => document.querySelector("main .note.error"));
+  assert.match(await page.text("main .note.error"), /Defender has no incident 99999\.[\s\S]+IncidentNumber == 99999/);
   assert.deepEqual(page.faults, []);
 });
 

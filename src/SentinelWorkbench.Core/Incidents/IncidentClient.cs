@@ -89,11 +89,11 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         ReadAsync(Operations.ReadAlerts, AlertsPath, filter, AlertStatuses, 100, cancellationToken);
 
     public Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken) =>
-        api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, $"{IncidentPath(id)}?$expand=alerts", null, cancellationToken);
+        SendAsync(Operations.ReadIncidents, HttpMethod.Get, id, "?$expand=alerts", null, cancellationToken);
 
     /// <summary>The parts that analysts change, without the alerts, which can be large.</summary>
     public async Task<IncidentState> GetStateAsync(string id, CancellationToken cancellationToken) =>
-        IncidentState.Of(await api.SendAsync(Operations.ReadIncidents, HttpMethod.Get, IncidentPath(id), null, cancellationToken));
+        IncidentState.Of(await SendAsync(Operations.ReadIncidents, HttpMethod.Get, id, "", null, cancellationToken));
 
     /// <param name="seen">
     /// The incident as the user last saw it, or null to skip the check. Graph has no version tag for incidents, so it is read
@@ -115,7 +115,7 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
             }
         }
 
-        return await api.SendAsync(Operations.WriteIncidents, HttpMethod.Patch, IncidentPath(id), body, cancellationToken);
+        return await SendAsync(Operations.WriteIncidents, HttpMethod.Patch, id, "", body, cancellationToken);
     }
 
     /// <summary>Throws when a value is not one that can be set, so that a mistake is reported before anything is read or asked.</summary>
@@ -164,7 +164,7 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
             throw new WorkbenchException("The comment is empty.");
         }
 
-        return api.SendAsync(Operations.WriteIncidents, HttpMethod.Post, $"{IncidentPath(id)}/comments", new JsonObject
+        return SendAsync(Operations.WriteIncidents, HttpMethod.Post, id, "/comments", new JsonObject
         {
             ["@odata.type"] = "microsoft.graph.security.alertComment",
             ["comment"] = comment,
@@ -235,7 +235,25 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
         return new([.. items.OrderByDescending(i => i.Date("createdDateTime"))], checkedOnly);
     }
 
-    private static string IncidentPath(string id) => $"{IncidentsPath}/{Uri.EscapeDataString(id)}";
+    /// <summary>
+    /// Calls Graph about one incident. Sentinel numbers incidents by itself, and a ticket often has that number, so when there is no
+    /// such incident the message says how to get from one to the other. The columns are from
+    /// https://learn.microsoft.com/azure/azure-monitor/reference/tables/securityincident.
+    /// </summary>
+    private async Task<JsonObject> SendAsync(ApiOperation operation, HttpMethod method, string id, string suffix, JsonObject? body, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await api.SendAsync(operation, method, $"{IncidentsPath}/{Uri.EscapeDataString(id)}{suffix}", body, cancellationToken);
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.NotFound)
+        {
+            var isNumber = id.Length is > 0 and < 19 && id.All(char.IsAsciiDigit);
+            throw new WorkbenchException($"Defender has no incident {(isNumber ? id : "with this ID")}.", ex, isNumber
+                ? $"Sentinel numbers incidents by itself. If this is a number from there, run this query over a time range that includes the incident, to see the one in Defender: SecurityIncident | where IncidentNumber == {id} | summarize arg_max(TimeGenerated, ProviderIncidentId, Title)"
+                : "An incident ID is a number. Run 'incidents list' to see them.");
+        }
+    }
 
     private static string Match(string name, string value, string[] allowed) =>
         allowed.FirstOrDefault(a => a.Equals(value, StringComparison.OrdinalIgnoreCase))

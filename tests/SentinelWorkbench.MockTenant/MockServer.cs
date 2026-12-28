@@ -258,6 +258,11 @@ public sealed class MockServer : IAsyncDisposable
         _app.MapPatch("/v1.0/security/incidents/{id}", async (string id, HttpRequest request) => await PatchAsync(Incidents, id, request));
         _app.MapPost("/v1.0/security/incidents/{id}/comments", async (string id, HttpRequest request) =>
         {
+            if (!Incidents.ContainsKey(id))
+            {
+                return Error(404, "NotFound", "Incident not found.");
+            }
+
             var comment = (string)(await JsonNode.ParseAsync(request.Body))!["comment"]!;
             var comments = Incidents[id]["comments"]!.AsArray();
             comments.Add(new JsonObject { ["comment"] = comment, ["createdByDisplayName"] = "Mock Analyst", ["createdDateTime"] = DateTimeOffset.UtcNow.ToString("O") });

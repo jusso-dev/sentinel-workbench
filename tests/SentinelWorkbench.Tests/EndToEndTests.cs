@@ -301,6 +301,28 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal((0, "enabled"), (update.ExitCode, _tenant.Detections["lsass-memory-read"].Str("status")));
     }
 
+    [Theory]
+    [InlineData("show", "99999")]
+    [InlineData("comment", "99999", "text")]
+    [InlineData("assign", "99999", "--to", "sam@example.com")]
+    [InlineData("close", "99999", "--as", "truePositive")]
+    public async Task Number_from_sentinel_is_explained(string command, params string[] rest)
+    {
+        var result = await Run(["incidents", command, .. rest]);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("error: Defender has no incident 99999.", result.Error);
+        // Last and without a full stop, so that it can be copied.
+        Assert.EndsWith("SecurityIncident | where IncidentNumber == 99999 | summarize arg_max(TimeGenerated, ProviderIncidentId, Title)", result.Error.TrimEnd());
+    }
+
+    [Fact]
+    public async Task Incident_id_that_is_not_a_number_is_not_put_into_a_query()
+    {
+        var result = await Run("incidents", "show", "1 | union *");
+        Assert.Contains("Defender has no incident with this ID.", result.Error);
+        Assert.DoesNotContain("union", result.Error);
+    }
+
     [Fact]
     public async Task Incident_triage()
     {
