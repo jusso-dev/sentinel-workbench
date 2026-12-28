@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.24.3
+
+- A query that reads `AIAgentsInfo` gets a warning that names `AgentsInfo`, its replacement. Microsoft kept the old table until 1 July 2026. It changed the queries saved in the tenant, but not those in files, so a detection in Git could still have the old name and put it back. `gitops validate`, `kql run` and `rules health` all say so. The new table has other columns, so check those as well.
+
 ## 0.24.2
 
 - `detections migrate` names the Sentinel automation rules that stop working when you convert a rule. An automation rule can be limited to certain analytics rules, and none of them supports custom detections yet. So what it did for this rule, such as running a playbook, ends without a message when you turn the rule off. A rule that has one now "needs changes", and was called ready before.

@@ -158,6 +158,7 @@ public sealed class KqlTests
     [InlineData("let a = 1;\nSigninLogs | join (ThreatIntelligenceIndicator) on X", 2, "'ThreatIntelIndicators'")]
     [InlineData("AADSignInEventsBeta | take 1", 1, "'EntraIdSignInEvents'")]
     [InlineData("AADSpnSignInEventsBeta | take 1", 1, "'EntraIdSpnSignInEvents'")]
+    [InlineData("AIAgentsInfo\n| where AgentStatus == 'Published'", 1, "'AIAgentsInfo' was replaced by 'AgentsInfo'.")]
     public void Replaced_table_is_pointed_out(string query, int line, string message)
     {
         var issue = Assert.Single(KqlAnalysis.Run(query).Issues);
@@ -168,6 +169,7 @@ public sealed class KqlTests
     [Theory]
     [InlineData("union isfuzzy=true ThreatIntelligenceIndicator, ThreatIntelIndicators | take 1")]
     [InlineData("let ThreatIntelligenceIndicator = ThreatIntelIndicators | extend A = 1; ThreatIntelligenceIndicator | take 1")]
+    [InlineData("AgentsInfo | summarize arg_max(Timestamp, *) by AgentId")]
     [InlineData("SigninLogs | where A == 'ThreatIntelligenceIndicator' // ThreatIntelligenceIndicator")]
     public void Query_that_also_reads_the_new_table_is_fine(string query) => Assert.Empty(KqlAnalysis.Run(query).Issues);
 

@@ -5,12 +5,12 @@ public static class KqlTables
 {
     /// <summary>
     /// Tables that hold Defender XDR data. Rules using them are limited to fixed frequencies. All of
-    /// https://learn.microsoft.com/defender-xdr/advanced-hunting-schema-tables, as of December 2026. Microsoft spells
-    /// GraphAPIAuditEvents in two ways.
+    /// https://learn.microsoft.com/defender-xdr/advanced-hunting-schema-tables, as of December 2026, and AIAgentsInfo,
+    /// which was there until July. Microsoft spells GraphAPIAuditEvents in two ways.
     /// </summary>
     public static readonly HashSet<string> Defender =
     [
-        "AADSignInEventsBeta", "AADSpnSignInEventsBeta", "AgentsInfo", "AlertEvidence", "AlertInfo", "BehaviorEntities", "BehaviorInfo", "CallActivityEvents", "CampaignInfo",
+        "AADSignInEventsBeta", "AADSpnSignInEventsBeta", "AgentsInfo", "AIAgentsInfo", "AlertEvidence", "AlertInfo", "BehaviorEntities", "BehaviorInfo", "CallActivityEvents", "CampaignInfo",
         "CloudAppEvents", "CloudAuditEvents", "CloudDnsEvents", "CloudKeyVaultEvents", "CloudPolicyEnforcementEvents", "CloudProcessEvents", "CloudStorageAggregatedEvents",
         "DataSecurityBehaviors", "DataSecurityEvents", "DeviceBaselineComplianceAssessment", "DeviceBaselineComplianceAssessmentKB", "DeviceBaselineComplianceProfiles",
         "DeviceEvents", "DeviceFileCertificateInfo", "DeviceFileEvents", "DeviceImageLoadEvents", "DeviceInfo", "DeviceLogonEvents", "DeviceNetworkEvents", "DeviceNetworkInfo",
@@ -34,12 +34,14 @@ public static class KqlTables
     ];
 
     /// <summary>
-    /// Tables that Microsoft has replaced. A query on one still runs, so nothing else says that it stopped finding things.
-    /// From https://learn.microsoft.com/azure/sentinel/understand-threat-intelligence and the pages of the two Defender tables.
+    /// Tables that Microsoft has replaced. A query on one can still run, and then nothing else says that it stopped finding things.
+    /// From https://learn.microsoft.com/azure/sentinel/understand-threat-intelligence, the pages of the Defender tables and
+    /// https://learn.microsoft.com/defender-xdr/advanced-hunting-schema-changes.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, (string By, string Detail)> Replaced = new Dictionary<string, (string, string)>
     {
         ["ThreatIntelligenceIndicator"] = ("ThreatIntelIndicators", "Microsoft set 31 July 2025 as the last day for new data in the old table, so this may find nothing new. The new one has other columns: https://learn.microsoft.com/azure/sentinel/work-with-stix-objects-indicators."),
+        ["AIAgentsInfo"] = ("AgentsInfo", "Microsoft kept the old table until 1 July 2026 and changed the queries in the tenant, so a file with the old name would undo that. The new one has other columns: https://learn.microsoft.com/defender-xdr/advanced-hunting-agentsinfo-table."),
         ["AADSignInEventsBeta"] = ("EntraIdSignInEvents", "Microsoft replaced it on 19 October 2026 and changed the queries in the tenant, so a file with the old name would undo that."),
         ["AADSpnSignInEventsBeta"] = ("EntraIdSpnSignInEvents", "Microsoft replaced it on 19 October 2026 and changed the queries in the tenant, so a file with the old name would undo that."),
     };
