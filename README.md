@@ -345,7 +345,7 @@ In a pull request comment, the table also says when a change turns a rule on or 
 
 For a change made in the tenant, the plan says when that was and who made it. Defender names the person with each detection. For Sentinel rules this needs **Auditing and health monitoring** in Sentinel's settings, and access to query the workspace. Without them, the plan only has the time.
 
-To tell a Git change from portal drift, `plan` compares with an earlier commit. The default is `HEAD`. A change that you committed and did not apply yet still counts as yours, because the plan finds the tenant's version in the last 20 commits of the file. Use `--base-ref` to choose another, as the pipeline templates do: a pull request is compared with its target branch, and an apply run with the last commit that was applied. With it, the plan also points out a rule that is in Git and was deployed before but is gone from the tenant, because someone may have deleted it there on purpose.
+To tell a Git change from portal drift, `plan` compares with an earlier commit. The default is `HEAD`. A change that you committed and did not apply yet still counts as yours, because the plan finds the tenant's version in the last 20 commits of the file. The same goes for a rule whose file you removed. Use `--base-ref` to choose another, as the pipeline templates do: a pull request is compared with its target branch, and an apply run with the last commit that was applied. With it, the plan also points out a rule that is in Git and was deployed before but is gone from the tenant, because someone may have deleted it there on purpose.
 
 Safety checks in `apply`:
 

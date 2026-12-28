@@ -180,7 +180,7 @@ public static class Planner
             items.Add(Item(known ? ChangeKind.Deleted : ChangeKind.Unmanaged, leftover.Document, leftover) with
             {
                 File = previous?.File,
-                Note = known ? "Stays in the tenant unless you run 'gitops apply --prune'." : "Not in Git. Run 'gitops pull' to add it.",
+                Note = known ? RemovedNote : "Not in Git. Run 'gitops pull' to add it.",
             });
         }
 
@@ -189,6 +189,8 @@ public static class Planner
             kept.Count == 0 ? live.Warnings : [.. live.Warnings,
                 $"{kept.Count} rule(s) have settings in the tenant that their files do not hold, such as {kept[0]}. Apply keeps them. Run 'gitops pull' to add them to the files."]);
     }
+
+    internal const string RemovedNote = "Stays in the tenant unless you run 'gitops apply --prune'.";
 
     internal static IReadOnlyList<PlanItem> Sorted(IEnumerable<PlanItem> items) =>
         [.. items.OrderBy(i => i.Change).ThenBy(i => i.Source).ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)];

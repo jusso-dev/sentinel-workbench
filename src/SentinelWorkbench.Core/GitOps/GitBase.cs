@@ -14,7 +14,7 @@ public static partial class GitBase
 
     /// <summary>Returns null when there is no Git history to compare with.</summary>
     /// <param name="only">Files to read. All of them when left out.</param>
-    public static async Task<RuleSet?> LoadAsync(IProcessRunner processes, WorkbenchConfig config, string? requestedRef, CancellationToken cancellationToken, IReadOnlySet<string>? only = null)
+    public static async Task<RuleSet?> LoadAsync(IProcessRunner processes, WorkbenchConfig config, string? requestedRef, CancellationToken cancellationToken, Func<string, bool>? only = null)
     {
         var reference = requestedRef ?? "HEAD";
         if (!RefPattern().IsMatch(reference))
@@ -61,7 +61,7 @@ public static partial class GitBase
             while (await tar.GetNextEntryAsync(copyData: false, cancellationToken) is { } entry)
             {
                 if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile && RuleRepository.IsRuleFile(entry.Name)
-                    && only?.Contains($"{config.PathFor(source)}/{entry.Name}") != false && entry.DataStream is { } data)
+                    && only?.Invoke($"{config.PathFor(source)}/{entry.Name}") != false && entry.DataStream is { } data)
                 {
                     using var reader = new StreamReader(data);
                     files[$"{config.PathFor(source)}/{entry.Name}"] = await reader.ReadToEndAsync(cancellationToken);
@@ -81,12 +81,68 @@ public static partial class GitBase
         }
     }
 
+    /// <summary>Makes a plan clearer that compares with the last commit, which has what was only just committed too.</summary>
+    public static async Task<Plan> WithHistoryAsync(IProcessRunner processes, WorkbenchConfig config, Plan plan, CancellationToken cancellationToken)
+    {
+        try
+        {
+            plan = await WithCommittedAsync(processes, config, plan, cancellationToken);
+            return await WithRemovedAsync(processes, config, plan, cancellationToken);
+        }
+        catch (WorkbenchException)
+        {
+            // Git did not answer in time. The plan is right without it, only less clear.
+            return plan;
+        }
+    }
+
+    /// <summary>
+    /// Finds rules whose file was removed in a commit. Next to that commit, such a rule looks as if Git never had it, and the advice
+    /// to pull it would bring it back.
+    /// </summary>
+    private static async Task<Plan> WithRemovedAsync(IProcessRunner processes, WorkbenchConfig config, Plan plan, CancellationToken cancellationToken)
+    {
+        var open = plan.Items.Where(i => i is { Change: ChangeKind.Unmanaged, Live: not null }).Select(i => i.Live!.Document.Key).ToHashSet();
+        var removed = new Dictionary<string, string?>();
+        if (open.Count == 0)
+        {
+            return plan;
+        }
+
+        var log = await processes.RunAsync("git", ["-c", "core.quotePath=false", "log", "-n", $"{MaxCommits}", "--diff-filter=D", "--no-renames", "--name-only", "--relative", "--format=%x00%H", "--", .. config.Sources.Select(config.PathFor)],
+            config.RootDirectory, TimeSpan.FromSeconds(30), cancellationToken);
+        foreach (var commit in log is { ExitCode: 0 } ? log.OutputText.Split('\0', StringSplitOptions.RemoveEmptyEntries) : [])
+        {
+            // The query can be in a file that another rule still uses.
+            var lines = commit.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var files = lines.Skip(1).ToHashSet(StringComparer.Ordinal);
+            foreach (var rule in (await LoadAsync(processes, config, lines[0] + "^", cancellationToken, f => files.Contains(f) || f.EndsWith(".kql", StringComparison.OrdinalIgnoreCase)))?.Rules ?? [])
+            {
+                if (open.Remove(rule.Key))
+                {
+                    removed[rule.Key] = rule.File;
+                }
+            }
+
+            if (open.Count == 0)
+            {
+                break;
+            }
+        }
+
+        return removed.Count == 0 ? plan : plan with
+        {
+            Items = Planner.Sorted(plan.Items.Select(i => i.Change == ChangeKind.Unmanaged && removed.TryGetValue(i.Live!.Document.Key, out var file)
+                ? i with { Change = ChangeKind.Deleted, File = file, Changed = null, Note = Planner.RemovedNote } : i)),
+        };
+    }
+
     /// <summary>
     /// Finds changes that were committed and not applied. Next to the last commit, such a change looks like one that somebody made
     /// in the tenant. It is not when the tenant still has an earlier version from Git, and got it before the commit that replaced
     /// that one. After that commit, somebody put the old version back.
     /// </summary>
-    public static async Task<Plan> WithHistoryAsync(IProcessRunner processes, WorkbenchConfig config, Plan plan, CancellationToken cancellationToken)
+    private static async Task<Plan> WithCommittedAsync(IProcessRunner processes, WorkbenchConfig config, Plan plan, CancellationToken cancellationToken)
     {
         var open = plan.Items.Where(i => i is { Change: ChangeKind.Drifted, Live.LastModified: not null, Desired.File: not null }).ToDictionary(i => i.Desired!.Key);
         var files = open.Values.SelectMany(i => new[] { i.Desired!.File, i.Desired.QueryFile }).OfType<string>().ToHashSet(StringComparer.Ordinal);
@@ -96,33 +152,26 @@ public static partial class GitBase
             return plan;
         }
 
-        try
-        {
-            // Windows limits how long a command line can be.
-            var paths = files.Count <= 100 ? files : config.Sources.Select(config.PathFor);
-            var log = await processes.RunAsync("git", ["log", "-n", $"{MaxCommits}", "--format=%H %ct", "--", .. paths], config.RootDirectory, TimeSpan.FromSeconds(30), cancellationToken);
-            var commits = log is not { ExitCode: 0 } ? [] : log.OutputText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l => l.Split(' '))
-                .Select(p => (Id: p[0], Time: DateTimeOffset.FromUnixTimeSeconds(long.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))).ToList();
+        // Windows limits how long a command line can be.
+        var paths = files.Count <= 100 ? files : config.Sources.Select(config.PathFor);
+        var log = await processes.RunAsync("git", ["log", "-n", $"{MaxCommits}", "--format=%H %ct", "--", .. paths], config.RootDirectory, TimeSpan.FromSeconds(30), cancellationToken);
+        var commits = log is not { ExitCode: 0 } ? [] : log.OutputText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l => l.Split(' '))
+            .Select(p => (Id: p[0], Time: DateTimeOffset.FromUnixTimeSeconds(long.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))).ToList();
 
-            // The newest is what the plan was made with.
-            for (var i = 1; i < commits.Count && open.Count > 0; i++)
+        // The newest is what the plan was made with.
+        for (var i = 1; i < commits.Count && open.Count > 0; i++)
+        {
+            foreach (var earlier in (await LoadAsync(processes, config, commits[i].Id, cancellationToken, files.Contains))?.Rules ?? [])
             {
-                foreach (var earlier in (await LoadAsync(processes, config, commits[i].Id, cancellationToken, files))?.Rules ?? [])
+                if (open.TryGetValue(earlier.Key, out var item) && Planner.Build([item.Desired!], new LiveRules([item.Live!], []), [earlier]).Items[0].Change == ChangeKind.Modified)
                 {
-                    if (open.TryGetValue(earlier.Key, out var item) && Planner.Build([item.Desired!], new LiveRules([item.Live!], []), [earlier]).Items[0].Change == ChangeKind.Modified)
+                    open.Remove(earlier.Key);
+                    if (item.Live!.LastModified < commits[i - 1].Time)
                     {
-                        open.Remove(earlier.Key);
-                        if (item.Live!.LastModified < commits[i - 1].Time)
-                        {
-                            committed[earlier.Key] = commits[i - 1].Time;
-                        }
+                        committed[earlier.Key] = commits[i - 1].Time;
                     }
                 }
             }
-        }
-        catch (WorkbenchException)
-        {
-            // This only makes the plan clearer.
         }
 
         return committed.Count == 0 ? plan : plan with

@@ -78,6 +78,17 @@ public sealed class CliTests : IAsyncLifetime
         _tenant.AlertRules[Id]["properties"]!["severity"] = "High";
         _tenant.AlertRules[Id]["properties"]!["lastModifiedUtc"] = DateTimeOffset.UtcNow.AddMinutes(1).ToString("O");
         Assert.Equal("drifted", (await Planned()).Str("change"));
+
+        // A rule that was removed from Git is not one that Git never had, and pulling it would bring it back.
+        const string Removed = "detections/sentinel/break-glass-account-used";
+        var id = _repo.Read(Removed + ".yaml").Split('\n').First(l => l.StartsWith("id: ", StringComparison.Ordinal))["id: ".Length..].Trim();
+        File.Delete(Path.Combine(_repo.Root, Removed + ".yaml"));
+        File.Delete(Path.Combine(_repo.Root, Removed + ".kql"));
+        await Commit("remove it");
+        _repo.Write("detections/sentinel/note.txt", "y");
+        await Commit("something else again");
+        var gone = JsonNodes.ParseObject((await Run("gitops", "plan", "--source", "sentinel", "--format", "json")).Out, "The plan").Arr("changes")!.Single(i => i.Str("id") == id)!;
+        Assert.Equal(("deleted", "Stays in the tenant unless you run 'gitops apply --prune'."), (gone.Str("change"), gone.Str("note")));
     }
 
     [Fact]
