@@ -842,6 +842,32 @@ public sealed class IncidentClientTests
     public void Only_a_decision_that_would_change_is_asked_about(string? owner, string? classification, string? determination, string? newOwner, string? newClassification, string? newDetermination, string? decided) =>
         Assert.Equal(decided, new IncidentState(owner, "active", classification, determination).ReplacedBy(new IncidentUpdate(AssignedTo: newOwner, Classification: newClassification, Determination: newDetermination)));
 
+    [Theory]
+    [InlineData("https://graph.microsoft.com/v1.0/security/incidents/7/alerts?$skip=2", "a,b,c,d")]
+    [InlineData("", "a,b")]
+    [InlineData(null, "a,b")]
+    public async Task Alerts_of_a_large_incident_are_read_to_the_end(string? link, string expected)
+    {
+        // OData can split a list inside an answer too: https://docs.oasis-open.org/odata/odata-json-format/v4.01/odata-json-format-v4.01.html, 4.5.5.
+        var http = new FakeHttp(r => Make.Json(r.Url.Query switch
+        {
+            "?$skip=2" => """{"value":[{"id":"c"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/security/incidents/7/alerts?$skip=3"}""",
+            "?$skip=3" => """{"value":[{"id":"d"},{"id":"b"}]}""",
+            _ => new JsonObject { ["id"] = "7", ["alerts"] = JsonNode.Parse("""[{"id":"a"},{"id":"b"}]"""), ["alerts@odata.nextLink"] = link }.ToText(),
+        }));
+        var incident = await Client(http).GetAsync("7", default);
+        Assert.Equal(expected, string.Join(',', incident.Arr("alerts")!.Select(a => a.Str("id"))));
+        Assert.False(incident.ContainsKey("alerts@odata.nextLink"));
+    }
+
+    [Fact]
+    public async Task Rest_of_the_alerts_that_cannot_be_read_is_an_error()
+    {
+        var http = new FakeHttp(r => r.Url.Query.Contains("skip") ? Make.Error(HttpStatusCode.Forbidden)
+            : Make.Json("""{"id":"7","alerts":[{"id":"a"}],"alerts@odata.nextLink":"https://graph.microsoft.com/v1.0/x?$skip=1"}"""));
+        await Assert.ThrowsAsync<ApiException>(() => Client(http).GetAsync("7", default));
+    }
+
     [Fact]
     public async Task Comment_carries_the_required_type()
     {

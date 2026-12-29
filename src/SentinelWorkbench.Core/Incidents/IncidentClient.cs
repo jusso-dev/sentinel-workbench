@@ -106,8 +106,29 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     public Task<IncidentList> ListAlertsAsync(IncidentFilter filter, CancellationToken cancellationToken) =>
         ReadAsync(Operations.ReadAlerts, AlertsPath, filter, AlertStatuses, 100, cancellationToken);
 
-    public Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken) =>
-        SendAsync(Operations.ReadIncidents, HttpMethod.Get, id, "?$expand=alerts", null, cancellationToken);
+    /// <summary>
+    /// One incident with all of its alerts. Microsoft does not say how many come with it. A list inside an answer can have a link to
+    /// the rest of it, which is part of OData, and without that a large incident would lack alerts and nobody would know.
+    /// </summary>
+    public async Task<JsonObject> GetAsync(string id, CancellationToken cancellationToken)
+    {
+        const string Rest = "alerts@odata.nextLink";
+        var incident = await SendAsync(Operations.ReadIncidents, HttpMethod.Get, id, "?$expand=alerts", null, cancellationToken);
+        if (incident.Str(Rest) is { Length: > 0 } link && incident.Arr("alerts") is { } alerts)
+        {
+            var known = alerts.Select(a => a.Str("id")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            await foreach (var alert in api.ListAsync(Operations.ReadIncidents, link, cancellationToken))
+            {
+                if (known.Add(alert.Str("id")))
+                {
+                    alerts.Add((JsonNode)alert.DeepClone());
+                }
+            }
+        }
+
+        incident.Remove(Rest);
+        return incident;
+    }
 
     /// <summary>
     /// The parts that analysts change, without the alerts, which can be large. Asked before each change, so this throws when the

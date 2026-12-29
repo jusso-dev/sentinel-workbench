@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.17
+
+- An incident with many alerts is read to its end, in the web workbench and with `incidents show`. When Microsoft sends only the first of them with the incident, its answer has a link to the rest. That was passed over, so alerts and evidence would have been missing without a word.
+
 ## 0.29.16
 
 - The Incidents page says so when it cannot check for new incidents any more, since when, and why, such as a sign-in that has expired. It looks every minute, and a failure was not shown, so the queue only looked quiet. The Rules page says so too when it could not check how the rules ran.
