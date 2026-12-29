@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using SentinelWorkbench.Common;
 
 namespace SentinelWorkbench.GitOps;
 
@@ -22,7 +23,7 @@ public static partial class PipelineVersions
         var top = UncommittedFiles.RepositoryOf(directory)?.FullName ?? directory;
         foreach (var folder in new[] { directory, top }.Distinct())
         {
-            foreach (var file in Folders.Select(f => new DirectoryInfo(Path.Combine(folder, f))).Where(d => d.Exists).SelectMany(d => d.EnumerateFiles("*.y*ml")).OrderBy(f => f.FullName, StringComparer.Ordinal))
+            foreach (var file in Folders.Select(f => new DirectoryInfo(Path.Combine(folder, f))).Where(d => d.Exists).SelectMany(d => d.EnumerateFiles("*.y*ml")).Where(f => f.Length <= TextFile.MaxBytes).OrderBy(f => f.FullName, StringComparer.Ordinal))
             {
                 if (Pinned().Match(File.ReadAllText(file.FullName)) is { Success: true } match && Version.Parse(match.Groups[1].Value) is var version && version < running)
                 {

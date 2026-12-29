@@ -266,7 +266,7 @@ public sealed partial class LibraryImporter
 
         foreach (var file in Directory.EnumerateFiles(folder, "*.kql", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }).Order(StringComparer.Ordinal))
         {
-            var text = TextFile.Read(file).ReplaceLineEndings("\n");
+            var text = TextFile.Read(file, Path.GetRelativePath(root, file).Replace('\\', '/')).ReplaceLineEndings("\n");
             var header = string.Join('\n', text.Split('\n').TakeWhile(l => l.StartsWith("//", StringComparison.Ordinal)));
             if (IdLine().Match(header) is { Success: true } id)
             {

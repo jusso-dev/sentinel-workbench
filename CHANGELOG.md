@@ -5,6 +5,8 @@ Each release on GitHub uses the matching section below as its notes.
 ## 0.29.13
 
 - A rule or query file that repeats one pattern hundreds of thousands of times is checked in seconds. Some kept `gitops validate`, `kql validate`, `rules import` and the plan busy for minutes or hours, so a pull request could block a pipeline. The checks look at most 2,000 words and 50 brackets ahead for the end of what they read, and say nothing about what is longer.
+- A detection folder can no longer be reached through a link higher up in its path. With `sentinelPath: x/rules` and a link `x`, a pull request could have rule files read from any folder of the machine that runs the pipeline, and parts of them could show up in its log. A link in or at the detection folder itself was refused already.
+- The size limit of 1 MB also holds for `sentinel-workbench.yaml`, for saved hunting queries, and for the pipelines that are checked for an old version.
 - `kql validate` refuses files over 1 MB, as the detection folders do already. It read them whole, and one of 20 MB needed almost 2 GB of memory, so a large file in a pull request could end a pipeline job.
 - `gitops plan`, `gitops apply` and the Drift page are much faster when Git has many new rules. For 2,000 of them and a tenant with 1,000 rules in each product, a plan took almost a minute, and now takes seconds.
 - `gitops validate` and `kql validate` show the first 100 mistakes of a file and count the others. One damaged file could fill a pipeline log with 30 MB. A message that quotes a very long word is shortened.

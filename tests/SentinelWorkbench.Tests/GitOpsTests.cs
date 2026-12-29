@@ -209,6 +209,49 @@ public sealed class RepositoryTests
         Assert.Contains("Symbolic links", Assert.Single(Errors(repo)).Message);
     }
 
+    [Theory]
+    [InlineData("x/rules", "x")]
+    [InlineData("a/x/rules", "a/x")]
+    [InlineData("x", "x")]
+    public void Link_above_the_detection_folder_does_not_lead_out_of_the_repository(string folder, string link)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var outside = new TempRepo();
+        outside.WriteRule(Make.Scheduled(name: "TOP SECRET"), "r");
+        using var repo = new TempRepo($"gitops:\n  sentinelPath: {folder}\n");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(repo.Root, link))!);
+        Directory.CreateDirectory(Path.Combine(outside.Root, "detections/rules"));
+        File.Copy(Path.Combine(outside.Root, "detections/sentinel/r.yaml"), Path.Combine(outside.Root, "detections/rules/r.yaml"));
+        File.Copy(Path.Combine(outside.Root, "detections/sentinel/r.kql"), Path.Combine(outside.Root, "detections/rules/r.kql"));
+        Directory.CreateSymbolicLink(Path.Combine(repo.Root, link), Path.Combine(outside.Root, link == folder ? "detections/rules" : "detections"));
+
+        var set = RuleRepository.Load(repo.Config);
+        Assert.Empty(set.Rules);
+        var error = Assert.Single(set.Findings, f => f.IsError);
+        Assert.Equal(link, error.File);
+        Assert.Contains("Symbolic links are not allowed", error.Message);
+
+        var findings = new List<Finding>();
+        Assert.Null(RuleRepository.ReadSingle($"{folder}/r.yaml", repo.Root, repo.Config, null, findings));
+        Assert.DoesNotContain("TOP SECRET", Assert.Single(findings).Message);
+    }
+
+    [Fact]
+    public void Files_that_a_pull_request_can_change_are_only_read_up_to_a_size()
+    {
+        using var repo = new TempRepo("tenantId: contoso.example\n" + string.Concat(Enumerable.Repeat("# x\n", 300_000)));
+        Assert.Contains("larger than 1 MB", Assert.Throws<WorkbenchException>(() => WorkbenchConfig.Load(null, repo.Root, _ => null)).Message);
+
+        // A pipeline of that size is no pipeline, and is passed over.
+        repo.Write(".github/workflows/plan.yml", "SENTINEL_WORKBENCH_VERSION: v0.1.0\n" + string.Concat(Enumerable.Repeat("# x\n", 300_000)));
+        repo.Write(".github/workflows/apply.yml", "SENTINEL_WORKBENCH_VERSION: v0.1.0\n");
+        Assert.Equal(".github/workflows/apply.yml", Assert.Single(PipelineVersions.OlderThan(repo.Root, "1.0.0")).File);
+    }
+
     [Fact]
     public async Task Links_that_lead_back_to_their_own_folder_do_not_keep_it_busy()
     {

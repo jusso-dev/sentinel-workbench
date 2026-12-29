@@ -21,7 +21,6 @@ public sealed record RuleSet(IReadOnlyList<RuleDocument> Rules, IReadOnlyList<Fi
 /// </summary>
 public static partial class RuleRepository
 {
-    private const long MaxFileBytes = 1024 * 1024;
     private const int FilesAtOnce = 16;
 
     public static Dictionary<string, string> ReadFiles(WorkbenchConfig config, List<Finding> findings)
@@ -30,6 +29,12 @@ public static partial class RuleRepository
         foreach (var source in config.Sources)
         {
             var folder = Path.Combine(config.RootDirectory, config.PathFor(source));
+            if (LinkIn(config.RootDirectory, config.PathFor(source)) is { } link)
+            {
+                findings.Add(new(true, link, 1, LinkedFolder));
+                continue;
+            }
+
             if (!Directory.Exists(folder))
             {
                 continue;
@@ -54,6 +59,16 @@ public static partial class RuleRepository
         }
 
         return files;
+    }
+
+    /// <summary>
+    /// The first folder on the way to a detection folder that is a link, or null. Such a link can lead to any folder of the machine,
+    /// although the path in the settings stays inside the repository.
+    /// </summary>
+    private static string? LinkIn(string root, string path)
+    {
+        var parts = path.Split('/');
+        return Enumerable.Range(1, parts.Length).Select(n => string.Join('/', parts.Take(n))).FirstOrDefault(p => new DirectoryInfo(Path.Combine(root, p)).LinkTarget is not null);
     }
 
     internal const string LinkedFolder = "This is a link to another folder. Symbolic links are not allowed for rules, so nothing in it was read.";
@@ -208,7 +223,8 @@ public static partial class RuleRepository
         RuleSource? FolderOf(string relative) =>
             Enum.GetValues<RuleSource>().Where(s => relative.StartsWith(config.PathFor(s) + "/", StringComparison.Ordinal)).Select(s => (RuleSource?)s).FirstOrDefault();
 
-        string? FolderPath(RuleSource? folder) => folder is { } known ? Path.Combine(config.RootDirectory, config.PathFor(known)) : null;
+        // Nothing on the way from the top of the repository may be a link.
+        string? FolderPath(RuleSource? folder) => folder is null ? null : config.RootDirectory;
 
         string? ReadQuery(string queryPath)
         {
@@ -345,14 +361,14 @@ public static partial class RuleRepository
         return string.Join('/', parts);
     }
 
-    /// <param name="folder">The detection folder the file is in, whose subfolders must not be links either. Null when it is not in one.</param>
+    /// <param name="folder">The folder below which no folder on the way to the file may be a link either. Null when the file is not in a detection folder.</param>
     private static string? Refusal(FileInfo file, string? folder) =>
         // In CI a pull request could otherwise link to a runner file and have the plan comment print it.
         file.LinkTarget is not null || (folder is not null && IsLinked(file, folder)) ? "Symbolic links are not allowed for rule and query files."
         : TooLarge(file);
 
     /// <summary>Why a file is not read, or null when it is not too large. One of 100 MB, which GitHub takes, needs more memory than a pipeline has.</summary>
-    public static string? TooLarge(FileInfo file) => file.Length > MaxFileBytes ? "The file is larger than 1 MB." : null;
+    public static string? TooLarge(FileInfo file) => file.Length > TextFile.MaxBytes ? "The file is larger than 1 MB." : null;
 
     private static bool IsLinked(FileInfo file, string folder)
     {

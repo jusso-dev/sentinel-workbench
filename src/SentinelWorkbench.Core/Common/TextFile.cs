@@ -19,10 +19,22 @@ public static class TextFile
 {
     private static readonly UTF8Encoding Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    /// <summary>
+    /// Far more than any rule, query or settings file needs. A pull request can bring files of 100 MB, and to check one of those takes
+    /// more memory than a pipeline has.
+    /// </summary>
+    public const long MaxBytes = 1024 * 1024;
+
     /// <summary>Files that say in their first bytes that they are UTF-16, as PowerShell on Windows writes them, are read as that.</summary>
     /// <param name="shown">What to call the file in an error. Its own name when left out.</param>
-    public static string Read(string path, string? shown = null)
+    /// <param name="max">The size that is still read.</param>
+    public static string Read(string path, string? shown = null, long max = MaxBytes)
     {
+        if (new FileInfo(path) is { Exists: true } file && file.Length > max)
+        {
+            throw new WorkbenchException($"{shown ?? Path.GetFileName(path)}: The file is larger than {max / 1024 / 1024} MB.");
+        }
+
         try
         {
             return File.ReadAllText(path, Strict);

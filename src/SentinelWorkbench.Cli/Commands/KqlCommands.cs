@@ -30,7 +30,7 @@ internal static class KqlCommands
         context.Handle(command, async (parse, cancellationToken) =>
         {
             var text = parse.GetValue(file) is { } path
-                ? TextFile.Read(Path.GetFullPath(path, context.Host.WorkingDirectory), path)
+                ? TextFile.Read(Path.GetFullPath(path, context.Host.WorkingDirectory), path, long.MaxValue)
                 : parse.GetValue(query) == "-" ? await TextFile.ReadPipedAsync(context.Host.In, cancellationToken) : parse.GetValue(query);
             if (parse.GetValue(file) is null && text is not null && !text.Any(char.IsWhiteSpace) && text.EndsWith(".kql", StringComparison.OrdinalIgnoreCase))
             {

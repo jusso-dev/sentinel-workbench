@@ -119,7 +119,7 @@ public sealed class PublishedRuleImporter
         IReadOnlyList<ExportedRule> rules;
         try
         {
-            rules = ExportedRules.Read(TextFile.Read(file.FullName));
+            rules = ExportedRules.Read(TextFile.Read(file.FullName, max: ExportedRules.MaxBytes));
         }
         catch (NotUtf8Exception ex)
         {
