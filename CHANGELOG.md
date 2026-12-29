@@ -6,6 +6,7 @@ Each release on GitHub uses the matching section below as its notes.
 
 - `kql run`, `kql test` and the KQL page say so when Log Analytics returned 500,000 rows, the most that it does, because there are mostly more. For Defender's limit of 100,000 rows they said so already. `kql run` now ends with exit code 1 at either limit, as it does for other results that are not complete.
 - `gitops pull`, `rules import --overwrite`, `library update`, `auth setup` and `gitops init --force` write each file whole or leave the one that is there. On a disk that was full, `gitops pull` removed the query file that it was about to replace, and the rule was broken after that.
+- When Azure stops letting you read NRT and other rules of the preview API, the warning names the role that is missing. It said to try again in a few minutes. `gitops apply` gives the advice for a missing role once, and not again for each rule. Where either of two roles is enough, they are no longer written as one name.
 
 ## 0.29.14
 

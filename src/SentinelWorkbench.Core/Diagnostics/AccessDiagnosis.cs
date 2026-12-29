@@ -44,7 +44,7 @@ public sealed record AccessDiagnosis(AccessProblem Problem, string Summary, stri
 
             return new(AccessProblem.AzureRbac,
                 $"Azure RBAC denied {operation.AzureAction}.",
-                $"Assign the Azure role '{operation.AzureRole}' on {workspaceScope ?? "the workspace's resource group"}. " +
+                $"Assign the Azure role '{operation.AzureRole!.Replace(" or ", "' or '", StringComparison.Ordinal)}' on {workspaceScope ?? "the workspace's resource group"}. " +
                 "Defender Unified RBAC and Entra roles do not grant this. New assignments can take up to 10 minutes to apply.");
         }
 

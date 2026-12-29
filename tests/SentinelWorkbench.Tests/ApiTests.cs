@@ -182,6 +182,19 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task Rules_that_may_not_be_read_name_the_role()
+    {
+        // The first version is still answered, and the second is not any more.
+        var client = new SentinelWorkbench.Sentinel.SentinelClient(Make.Api(new FakeHttp(r => r.Url.Query.Contains("preview") ? Make.Error(HttpStatusCode.Forbidden) : Make.Json("""{"value":[]}"""))), Make.Workspace);
+        var warning = (await client.ListAsync(default)).Warning;
+        Assert.Contains("Assign the Azure role 'Microsoft Sentinel Reader'", warning);
+        Assert.DoesNotContain("Try again", warning);
+
+        // Two roles that each are enough are not one with a long name.
+        Assert.Contains("Assign the Azure role 'Microsoft Sentinel Reader' or 'Log Analytics Reader' on", AccessDiagnosis.For(await Fail(Operations.QueryLogs, HttpStatusCode.Forbidden, new { upn = "a@b.c" }))!.Fix);
+    }
+
+    [Fact]
     public async Task Azure_403_names_the_action_and_role()
     {
         var diagnosis = AccessDiagnosis.For(await Fail(Operations.WriteAlertRules, HttpStatusCode.Forbidden, new { upn = "a@b.c" }))!;

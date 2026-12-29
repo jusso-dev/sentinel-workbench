@@ -1705,6 +1705,19 @@ public sealed class ApplierTests
     }
 
     [Fact]
+    public async Task Advice_is_given_once_when_the_role_is_taken_away_halfway()
+    {
+        var calls = 0;
+        var git = Enumerable.Range(0, 5).Select(i => Make.Live(Make.Scheduled($"rule-{i}", $"Rule {i}")).Document).ToList();
+        var (results, _) = await Apply(git, [], new(), _ => ++calls > 2 ? Make.Error(System.Net.HttpStatusCode.Forbidden) : Make.Json("{}"));
+
+        Assert.Equal([ApplyOutcome.Created, ApplyOutcome.Created, ApplyOutcome.Failed, ApplyOutcome.Failed, ApplyOutcome.Failed], results.Select(r => r.Outcome));
+        Assert.Single(results, r => r.Detail?.Contains("Assign the Azure role 'Microsoft Sentinel Contributor'") == true);
+        Assert.All(results.Skip(2), r => Assert.Contains("HTTP 403", r.Detail));
+        Assert.All(results.Skip(3), r => Assert.EndsWith("See the advice above.", r.Detail));
+    }
+
+    [Fact]
     public async Task New_rules_are_created_with_the_required_defaults()
     {
         var body = Sentinel.Body.CloneObject();

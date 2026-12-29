@@ -49,6 +49,7 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender, Fu
     public async Task<IReadOnlyList<ApplyResult>> RunAsync(Plan plan, ApplyOptions options, Action<ApplyResult>? progress, CancellationToken cancellationToken)
     {
         var results = new List<ApplyResult>();
+        var advice = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in plan.Changes)
         {
             ApplyResult result;
@@ -60,7 +61,9 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender, Fu
             {
                 // Carry on, so one bad rule does not block the others. The command still exits with an error.
                 var fix = ex is ApiException api && AccessDiagnosis.For(api) is { } diagnosis ? diagnosis.Fix : ex.Fix;
-                result = new(item, ApplyOutcome.Failed, fix is null ? ex.Message : $"{ex.Message} {fix}");
+                
+                // Without a role, every rule fails for the same reason.
+                result = new(item, ApplyOutcome.Failed, fix is null ? ex.Message : $"{ex.Message} {(advice.Add(fix) ? fix : "See the advice above.")}");
             }
 
             results.Add(result);

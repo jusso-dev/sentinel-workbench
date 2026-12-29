@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using SentinelWorkbench.Common;
 using SentinelWorkbench.Config;
+using SentinelWorkbench.Diagnostics;
 using SentinelWorkbench.GitOps;
 using SentinelWorkbench.Http;
 
@@ -43,7 +44,7 @@ public sealed class SentinelClient(ApiClient api, WorkspaceSettings workspace)
         catch (ApiException ex)
         {
             warning = $"NRT, ML and Threat Intelligence rules, and the sub-techniques of other rules, may be missing: API version {workspace.PreviewApiVersion} failed with HTTP {(int)ex.Status}. " +
-                (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound ? "Set workspace.previewApiVersion to a version your region supports." : "Try again in a few minutes.");
+                (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound ? "Set workspace.previewApiVersion to a version your region supports." : AccessDiagnosis.For(ex)?.Fix ?? "Try again in a few minutes.");
         }
 
         return new AlertRuleList([.. rules.Values.OrderBy(r => r.CleanDisplayName, StringComparer.OrdinalIgnoreCase)], warning);
