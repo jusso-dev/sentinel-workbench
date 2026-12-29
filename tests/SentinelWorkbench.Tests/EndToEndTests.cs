@@ -1160,6 +1160,34 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task Part_of_a_result_is_not_taken_for_all_of_it(int rows)
+    {
+        _repo.WriteRule(Make.Scheduled(), "r");
+        using var handler = new QueryHandler(_ => Make.Json(new JsonObject
+        {
+            ["tables"] = new JsonArray(new JsonObject
+            {
+                ["columns"] = JsonNode.Parse("""[{"name":"TimeGenerated","type":"datetime"},{"name":"IPAddress","type":"string"}]"""),
+                ["rows"] = new JsonArray([.. Enumerable.Range(0, rows).Select(i => (JsonNode)new JsonArray("2026-12-29T00:00:00Z", $"192.0.2.{i}"))]),
+            }),
+            ["error"] = new JsonObject { ["code"] = "PartialError", ["message"] = "The query used too much memory." },
+        }.ToText()));
+
+        var test = await RunWith(handler, "kql", "test", "detections/sentinel/r.yaml");
+        Assert.Contains("The result is not complete, so it is not known whether it would raise an alert.", test.Out);
+        Assert.DoesNotContain("raise an alert now", test.Out);
+        Assert.Contains("The query used too much memory.", test.Error);
+        Assert.Equal(1, test.ExitCode);
+
+        // The rows are still there, but a script has to be able to tell.
+        var run = await RunWith(handler, "kql", "run", "SigninLogs | take 5", "-o", "json");
+        Assert.Equal((1, rows), (run.ExitCode, JsonNode.Parse(run.Out)!.AsArray().Count));
+        Assert.Contains("The query used too much memory.", run.Error);
+    }
+
+    [Theory]
     [InlineData("gitops", "validate", "--live")]
     [InlineData("kql", "validate", "detections", "--live")]
     public async Task Live_check_asks_several_at_once_and_finishes_when_one_query_fails(params string[] command)

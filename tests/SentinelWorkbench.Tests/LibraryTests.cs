@@ -139,6 +139,21 @@ public sealed class LibraryTests : IAsyncLifetime
     private void Publish(string from, string to) => _tenant.Library[Path] = _tenant.Library[Path].Replace(from, to);
 
     [Fact]
+    public async Task Detection_that_could_not_be_read_is_not_called_withdrawn()
+    {
+        Assert.Equal(0, (await Run("library", "import", "lotl_certutil_remote_download")).ExitCode);
+        var text = _tenant.Library[Path];
+        _tenant.Library[Path] = text + string.Concat(Enumerable.Repeat("# x\n", 300_000));
+        var unread = await Run("library", "update");
+        Assert.Contains("larger than 1 MB", unread.Error);
+        Assert.DoesNotContain("is no longer in the library", unread.Error);
+        Assert.Contains("was not found in the library, but not all of it could be read. It was kept.", unread.Error);
+
+        _tenant.Library.Remove(Path);
+        Assert.Contains("is no longer in the library. It was kept.", (await Run("library", "update")).Error);
+    }
+
+    [Fact]
     public async Task Imported_rules_validate_deploy_and_stay_in_sync()
     {
         var import = await Run("library", "import", "--all", "--target", "both");

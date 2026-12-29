@@ -14,7 +14,11 @@ public enum KqlEngine
 
 public sealed record KqlColumn(string Name, string Type);
 
-public sealed record KqlResult(IReadOnlyList<KqlColumn> Columns, IReadOnlyList<JsonNode?[]> Rows, string? Warning);
+public sealed record KqlResult(IReadOnlyList<KqlColumn> Columns, IReadOnlyList<JsonNode?[]> Rows, string? Warning)
+{
+    /// <summary>True when the service stopped early, so that rows can be missing and sums can be wrong. The warning says why.</summary>
+    public bool IsPartial { get; init; }
+}
 
 public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string>> workspaceId, TimeProvider time)
 {
@@ -155,7 +159,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         // A query that hits a limit returns 200 with partial rows and an error object.
         var warning = response.Obj("error") is { } error ? $"Partial results: {error.Str("message") ?? error.Str("code")}" : null;
-        return new KqlResult(columns, rows, tables.Count == 1 ? warning : string.Join(' ', new[] { warning, $"The query has {tables.Count:N0} results, and this is only the first. Run the others by themselves." }.OfType<string>()));
+        return new KqlResult(columns, rows, tables.Count == 1 ? warning : string.Join(' ', new[] { warning, $"The query has {tables.Count:N0} results, and this is only the first. Run the others by themselves." }.OfType<string>())) { IsPartial = warning is not null };
     }
 
     private async Task<KqlResult> RunHuntingAsync(string query, TimeSpan? timespan, CancellationToken cancellationToken)

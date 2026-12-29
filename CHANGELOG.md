@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.14
+
+- When Log Analytics stops early and returns only a part of a result, `kql test` says that it is not known whether the rule would raise an alert. It gave a verdict from the rows that were there. It and `kql run` now also end with exit code 1 then, so that a script does not take the rows for all there are. They are still printed.
+- `rules health --runs` and the Rules page conclude nothing from records of rule runs that could only be read in part. A rule could be listed with "No runs recorded" because its record was cut off.
+- `library update` no longer says that a detection was withdrawn when its file in the library could not be read. When all the detections you imported were gone from the library, it said that nothing was imported yet.
+
 ## 0.29.13
 
 - A rule or query file that repeats one pattern hundreds of thousands of times is checked in seconds. Some kept `gitops validate`, `kql validate`, `rules import` and the plan busy for minutes or hours, so a pull request could block a pipeline. The checks look at most 2,000 words and 50 brackets ahead for the end of what they read, and say nothing about what is longer.

@@ -70,7 +70,8 @@ internal static class KqlCommands
                 context.Host.Error.WriteLine($"warning: {Text.Printable(result.Warning)}");
             }
 
-            return 0;
+            // A script that saves the rows would take them for all there are.
+            return result.IsPartial ? 1 : 0;
         });
         return command;
     }
@@ -283,7 +284,8 @@ internal static class KqlCommands
             var count = result.Rows.Count;
             output.WriteLine($"{Text.Printable(document.DisplayName)}: {count:N0} {(count == 1 ? "row" : "rows")} in the last {KqlLookback.Describe(range)}.");
             var (alerts, reason) = RuleTrigger.Judge(document, count);
-            output.WriteLine(range == own ? $"It {(alerts ? "would" : "would not")} raise an alert now. {reason}{(alerts && RuleTrigger.Volume(document, count) is { } volume ? " " + volume : "")}"
+            output.WriteLine(result.IsPartial ? $"{reason} The result is not complete, so it is not known whether it would raise an alert."
+                : range == own ? $"It {(alerts ? "would" : "would not")} raise an alert now. {reason}{(alerts && RuleTrigger.Volume(document, count) is { } volume ? " " + volume : "")}"
                 : own is { } window ? $"{reason} Each run reads the last {KqlLookback.Describe(window)}, so this is not one run."
                 : $"{reason} " + (RuleTrigger.IsContinuous(document) ? "It looks at events as they arrive, so this is not one run." : "The file does not say how far back it reads, so this may not match one run."));
             var text = AlertText.Of(document, result);
@@ -317,7 +319,7 @@ internal static class KqlCommands
             // The offline checks passed, but only the answer says for certain which columns the rule can use.
             var known = findings.ToList();
             CheckColumns(document, result, findings);
-            return GitOpsCommands.PrintFindings(context, [.. findings.Except(known)]) ? 1 : 0;
+            return GitOpsCommands.PrintFindings(context, [.. findings.Except(known)]) || result.IsPartial ? 1 : 0;
         });
         return command;
     }

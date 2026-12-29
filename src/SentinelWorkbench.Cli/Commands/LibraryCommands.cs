@@ -214,15 +214,17 @@ internal static class LibraryCommands
             var library = await where.LoadAsync(context, workbench, parse, cancellationToken);
             var importer = new LibraryImporter(workbench.Config, library);
             var changes = importer.PlanUpdates(new(Overwrite: parse.GetValue(overwrite)));
-            if (changes.Count == 0)
+            var withdrawn = importer.Withdrawn();
+            if (changes.Count == 0 && withdrawn.Count == 0)
             {
                 context.Host.Out.WriteLine("Nothing here came from the library yet. Use 'library import' first.");
                 return 0;
             }
 
-            foreach (var file in importer.Withdrawn())
+            foreach (var file in withdrawn)
             {
-                context.Host.Error.WriteLine($"warning: {file} is no longer in the library. It was kept.");
+                context.Host.Error.WriteLine(library.Problems.Count == 0 ? $"warning: {file} is no longer in the library. It was kept."
+                    : $"warning: {file} was not found in the library, but not all of it could be read. It was kept.");
             }
 
             var exit = Finish(context, importer, changes, parse.GetValue(dryRun), false);

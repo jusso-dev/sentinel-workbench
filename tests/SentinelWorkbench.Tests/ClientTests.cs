@@ -324,6 +324,22 @@ public sealed class RuleRunTests
         Assert.Equal((HealthLevel.Info, "Alerts of the last 7 days lack 1 entity, because what the query returned did not fit the entity mapping."), (issue.Level, issue.Detail));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("""["other","2026-12-20T01:02:03Z"]""")]
+    public async Task Nothing_is_concluded_from_a_part_of_the_records(string row)
+    {
+        var http = new FakeHttp(_ => Make.Json($$$"""{"tables":[{"columns":[{"name":"RuleId","type":"string"},{"name":"First","type":"datetime"}],"rows":[{{{row}}}]}],"error":{"message":"Too much data."}}"""));
+        var list = await RuleRuns.ReadAsync(new KqlClient(Make.Api(http), _ => Task.FromResult("ws"), TimeProvider.System), TimeSpan.FromDays(7), default);
+
+        // A rule that is missing from it may have run all the same.
+        var quiet = Make.Scheduled("quiet", "Quiet").With("lastModifiedUtc", "2026-12-01T00:00:00Z");
+        Assert.Empty(RuleRuns.Check([new(quiet)], list.Runs, TimeSpan.FromDays(7), Now));
+        Assert.Contains("Too much data.", list.Warning);
+        Assert.Contains("shorter period", list.Warning);
+        Assert.DoesNotContain("Auditing", list.Warning);
+    }
+
     [Fact]
     public async Task Query_is_one_that_the_tool_itself_finds_nothing_wrong_with()
     {

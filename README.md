@@ -249,7 +249,7 @@ Add `--help` to any command for all of its options. Most list commands accept `-
 | `gitops init`, `pull`, `validate`, `plan`, `apply` | Manage detections from Git, described below |
 | `serve` | Start the web workbench |
 
-Exit codes: `0` for success, `1` for a failure, and `2` when `gitops plan` or `library update` finds changes with `--detailed-exitcode`.
+Exit codes: `0` for success, `1` for a failure or a query whose result is not complete, and `2` when `gitops plan` or `library update` finds changes with `--detailed-exitcode`.
 
 CSV exports put an apostrophe in front of text that starts with `=`, `+`, `-` or `@`. Log data can be written by an attacker, and spreadsheets would run it as a formula.
 

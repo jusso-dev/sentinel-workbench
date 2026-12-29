@@ -46,6 +46,12 @@ public static class RuleRuns
         try
         {
             var result = await kql.RunAsync(KqlEngine.LogAnalytics, Query, period, cancellationToken);
+            if (result.IsPartial)
+            {
+                // A rule that is missing may have run, and one whose errors are here may work again.
+                return new([], $"Only a part of the records of rule runs could be read, so nothing is concluded from them. Try a shorter period. {result.Warning}");
+            }
+
             return new([.. result.Rows.Select(r => Read(result.Columns, r))],
                 result.Rows.Count == 0 ? $"There is no record of any rule run in the last {KqlLookback.Describe(period)}. {TurnOn}" : result.Warning);
         }
