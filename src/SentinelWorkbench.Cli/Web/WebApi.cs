@@ -92,12 +92,14 @@ internal static class WebApi
             var templates = workbench.Sentinel.TemplateVersionsAsync(cancellationToken);
             var rules = (await workbench.Sentinel.ListAsync(cancellationToken)).Rules;
             var known = await history;
-            var updated = await templates is { } versions ? RuleTemplates.Check(rules, versions) : [];
+            var installed = await templates;
+            var updated = installed is null ? [] : RuleTemplates.Check(rules, installed);
             return Json(new JsonObject
             {
                 ["issues"] = CommandContext.ToArray(RuleRuns.Check(rules, known.Runs, period, host.Time.GetUtcNow()).Concat(updated).Where(i => i.Level != HealthLevel.Info)
                     .Select(i => new JsonObject { ["ruleId"] = i.RuleId, ["title"] = i.Issue, ["detail"] = i.Detail, ["stopped"] = i.Level == HealthLevel.Critical })),
                 ["warning"] = known.Warning,
+                ["templates"] = installed is null ? "The installed rule templates could not be read, so rules with an older version are not marked." : null,
             });
         });
         api.MapGet("/rules/sentinel/{id}", async (string id, CancellationToken cancellationToken) =>
@@ -112,13 +114,13 @@ internal static class WebApi
         });
         api.MapPost("/rules/sentinel/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
         {
-            var rule = await LiveCheck.SetSentinelAsync(workbench, id, body.Enabled, cancellationToken);
-            return Json(WithTwin(Row(rule), await LiveCheck.AlsoOnAsync(workbench, RuleDocument.From(rule), cancellationToken)));
+            var (rule, unread) = await LiveCheck.SetSentinelAsync(workbench, id, body.Enabled, cancellationToken);
+            return Json(Unchecked(WithTwin(Row(rule), await LiveCheck.AlsoOnAsync(workbench, RuleDocument.From(rule), cancellationToken)), unread));
         });
         api.MapPost("/rules/defender/{id}/enabled", async (string id, EnabledRequest body, CancellationToken cancellationToken) =>
         {
-            var rule = await LiveCheck.SetDefenderAsync(workbench, id, body.Enabled, cancellationToken);
-            return Json(WithTwin(Row(rule), await LiveCheck.AlsoOnAsync(workbench, RuleDocument.From(rule), cancellationToken)));
+            var (rule, unread) = await LiveCheck.SetDefenderAsync(workbench, id, body.Enabled, cancellationToken);
+            return Json(Unchecked(WithTwin(Row(rule), await LiveCheck.AlsoOnAsync(workbench, RuleDocument.From(rule), cancellationToken)), unread));
         });
 
         // Apart from the rule itself, because it reads every rule of the other product, and the page should not wait for that.
@@ -127,14 +129,14 @@ internal static class WebApi
                 ? RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)) : RuleDocument.From(await workbench.Defender.GetAsync(id, cancellationToken)), cancellationToken))));
         api.MapPut("/rules/sentinel/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
         {
-            await CheckAsync(workbench, RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
-            return Json(Row(await workbench.Sentinel.SetQueryAsync(id, body.Query, body.Etag, cancellationToken)));
+            var unread = await CheckAsync(workbench, RuleDocument.From(await workbench.Sentinel.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
+            return Json(Unchecked(Row(await workbench.Sentinel.SetQueryAsync(id, body.Query, body.Etag, cancellationToken)), unread));
         });
         api.MapPut("/rules/defender/{id}/query", async (string id, QueryRequest body, CancellationToken cancellationToken) =>
         {
             var original = body.Original ?? throw new WorkbenchException("The request did not say which query was edited.");
-            await CheckAsync(workbench, RuleDocument.From(await workbench.Defender.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
-            return Json(Row(await workbench.Defender.SetQueryAsync(id, body.Query, original, cancellationToken)));
+            var unread = await CheckAsync(workbench, RuleDocument.From(await workbench.Defender.GetAsync(id, cancellationToken)), body.Query, cancellationToken);
+            return Json(Unchecked(Row(await workbench.Defender.SetQueryAsync(id, body.Query, original, cancellationToken)), unread));
         });
 
         api.MapGet("/incidents", async (string? severity, string? status, string? owner, string? since, int? limit, CancellationToken cancellationToken) =>
@@ -279,6 +281,13 @@ internal static class WebApi
     }
 
     /// <summary>Adds the rule of the other product that is on as well, so that both may raise alerts.</summary>
+    /// <summary>Adds why the query of a rule was not checked before it was saved or turned on, for the page to pass on.</summary>
+    private static JsonObject Unchecked(JsonObject row, string? reason)
+    {
+        row["unchecked"] = reason;
+        return row;
+    }
+
     private static JsonObject WithTwin(JsonObject row, RuleDocument? twin)
     {
         row["alsoOn"] = twin is null ? null : new JsonObject { ["source"] = twin.Source.Key(), ["id"] = twin.Id, ["note"] = Twins.Note(twin) };
@@ -382,7 +391,8 @@ internal static class WebApi
     /// Stops a query from being saved to a live rule when it is broken, or when it breaks the rule around it, such as an entity
     /// that is mapped to a column the query no longer returns. What was already wrong with the rule does not stand in the way.
     /// </summary>
-    private static async Task CheckAsync(Workbench workbench, RuleDocument rule, string query, CancellationToken cancellationToken)
+    /// <returns>Why the service was not asked about it, or null.</returns>
+    private static async Task<string?> CheckAsync(Workbench workbench, RuleDocument rule, string query, CancellationToken cancellationToken)
     {
         if (KqlAnalysis.Run(query).Issues.FirstOrDefault(i => i.IsError) is { } issue)
         {
@@ -392,15 +402,19 @@ internal static class WebApi
         static IEnumerable<string> Errors(RuleDocument document) => RuleValidator.Validate(document).Where(f => f.IsError).Select(f => f.Message);
         var updated = rule.WithQuery(query);
         var broken = Errors(updated).Except(Errors(rule)).ToList();
-        if (broken.Count == 0 && await LiveCheck.ProblemsAsync(workbench, updated, cancellationToken) is { Count: > 0 } refused)
+        string? unread = null;
+        if (broken.Count == 0)
         {
-            broken = [.. refused.Except(await LiveCheck.ProblemsAsync(workbench, rule, cancellationToken))];
+            (var refused, unread) = await LiveCheck.ProblemsAsync(workbench, updated, cancellationToken);
+            broken = refused.Count == 0 ? [] : [.. refused.Except((await LiveCheck.ProblemsAsync(workbench, rule, cancellationToken)).Problems)];
         }
 
         if (broken.Count > 0)
         {
             throw new WorkbenchException($"The query was not saved, because the rule would no longer work. {string.Join(' ', broken)}");
         }
+
+        return unread;
     }
 
     /// <summary>

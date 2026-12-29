@@ -152,8 +152,9 @@ internal static class DetectionCommands
         {
             var workbench = context.Open(parse);
             var found = await RuleLookup.DefenderAsync(workbench, parse.GetValue(id)!, cancellationToken);
-            var rule = await LiveCheck.SetDefenderAsync(workbench, found.Id, enabled, cancellationToken);
+            var (rule, unread) = await LiveCheck.SetDefenderAsync(workbench, found.Id, enabled, cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.DisplayName)} is {Label(rule)}.");
+            RuleCommands.Warn(context, unread);
             await RuleCommands.WarnAlsoOn(context, workbench, RuleDocument.From(rule), cancellationToken);
             return 0;
         });

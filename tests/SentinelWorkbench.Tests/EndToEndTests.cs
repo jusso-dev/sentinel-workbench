@@ -479,6 +479,27 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Failed_rule_that_comes_back_without_a_check_of_its_query_says_so()
+    {
+        const string Id = "0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001";
+        const string File = "detections/sentinel/rare-process-on-domain-controllers";
+        const string Said = "Whether its query works now was not checked. Could not query the Log Analytics workspace: HTTP 503";
+        using var handler = new QueryHandler(_ => Refuse(System.Net.HttpStatusCode.ServiceUnavailable, "Busy."));
+        await Run("rules", "export", "--id", Id, "--dir", "detections/sentinel");
+        var off = _tenant.AlertRules[Id].CloneObject();
+
+        var enable = await RunWith(handler, "rules", "enable", Id);
+        Assert.Equal((0, true), (enable.ExitCode, _tenant.AlertRules[Id].Bool("properties", "enabled")));
+        Assert.Contains("warning: " + Said, enable.Error);
+
+        _tenant.AlertRules[Id] = off;
+        _repo.Write(File + ".yaml", _repo.Read(File + ".yaml").Replace("enabled: false", "enabled: true"));
+        _repo.Write(File + ".kql", "SigninLogs | take 2\n");
+        var apply = await RunWith(handler, "gitops", "apply", "--source", "sentinel", "--yes");
+        Assert.Contains("updated  sentinel  Rare process on domain controllers: " + Said, apply.Out);
+    }
+
+    [Fact]
     public async Task Apply_only_turns_a_failed_rule_back_on_when_its_query_works()
     {
         const string Id = "0c1f3a52-7f3e-4c8e-9f51-2f3a86a1b001";
@@ -1819,6 +1840,10 @@ public sealed class WebServerTests : IAsyncLifetime
         (status, body) = await Send(HttpMethod.Get, "/api/rules/runs");
         Assert.Equal((HttpStatusCode.OK, "Template updated"), (status, Assert.Single(body.Arr("issues")!).Str("title")));
         Assert.Contains("'Auditing and health monitoring'", body.Str("warning"));
+        Assert.Null(body["templates"]);
+
+        _tenant.Templates = null;
+        Assert.Equal("The installed rule templates could not be read, so rules with an older version are not marked.", (await Send(HttpMethod.Get, "/api/rules/runs")).Body.Str("templates"));
     }
 
     [Fact]
@@ -2022,7 +2047,9 @@ public sealed class WebServerTests : IAsyncLifetime
         const string Detection = "/api/rules/defender/office-encoded-powershell";
         var original = (await Send(HttpMethod.Get, Detection)).Body.Str("query");
         _tenant.GraphRoles.RemoveAll(r => r.StartsWith("ThreatHunting", StringComparison.Ordinal));
-        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, Detection + "/query", new JsonObject { ["query"] = "DeviceEvents | where x == 1", ["original"] = original }.ToText())).Status);
+        var saved = await Send(HttpMethod.Put, Detection + "/query", new JsonObject { ["query"] = "DeviceEvents | where x == 1", ["original"] = original }.ToText());
+        Assert.Equal(HttpStatusCode.OK, saved.Status);
+        Assert.StartsWith("Whether its query works now was not checked. Could not run advanced hunting queries: HTTP 403", saved.Body.Str("unchecked"));
     }
 
     [Fact]

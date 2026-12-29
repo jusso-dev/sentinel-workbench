@@ -20,8 +20,8 @@ public enum ApplyOutcome
 
 public sealed record ApplyResult(PlanItem Item, ApplyOutcome Outcome, string? Detail = null);
 
-/// <param name="requireWorking">Throws when the query of a rule does not work. Asked before a rule that Microsoft turned off is turned back on.</param>
-public sealed class Applier(SentinelClient sentinel, DefenderClient defender, Func<RuleDocument, CancellationToken, Task>? requireWorking = null)
+/// <param name="requireWorking">Throws when the query of a rule does not work, and says why when that could not be checked. Asked before a rule that Microsoft turned off is turned back on.</param>
+public sealed class Applier(SentinelClient sentinel, DefenderClient defender, Func<RuleDocument, CancellationToken, Task<string?>>? requireWorking = null)
 {
     /// <summary>Checks the blast radius before anything is written. Throws when a prune looks like a mistake.</summary>
     public static void CheckPrune(Plan plan, IReadOnlyList<RuleDocument> desired, ApplyOptions options)
@@ -78,6 +78,7 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender, Fu
 
     private async Task<ApplyResult> ApplyAsync(PlanItem item, ApplyOptions options, CancellationToken cancellationToken)
     {
+        string? unread = null;
         switch (item.Change)
         {
             case ChangeKind.Deleted or ChangeKind.Unmanaged:
@@ -105,12 +106,12 @@ public sealed class Applier(SentinelClient sentinel, DefenderClient defender, Fu
 
             // A dry run asks too, because this only reads and decides what would happen.
             case ChangeKind.AutoDisabled when item.Desired!.IsEnabled && requireWorking is not null:
-                await requireWorking(item.Desired, cancellationToken);
+                unread = await requireWorking(item.Desired, cancellationToken);
                 break;
         }
 
         var detail = options.DryRun ? null : await WriteAsync(item, cancellationToken);
-        return new(item, item.Change == ChangeKind.Added ? ApplyOutcome.Created : ApplyOutcome.Updated, detail);
+        return new(item, item.Change == ChangeKind.Added ? ApplyOutcome.Created : ApplyOutcome.Updated, unread is null || detail is null ? unread ?? detail : $"{unread} {detail}");
     }
 
     /// <summary>Returns anything the user should know about a write that went through.</summary>

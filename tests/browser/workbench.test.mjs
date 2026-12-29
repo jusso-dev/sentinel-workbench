@@ -426,6 +426,44 @@ test("the rules page says when the runs of rules could not be checked", async t 
   assert.equal(await page.text("main .aside"), "Whether the rules run without errors was not checked. HTTP 503: Busy. Try again in a few minutes.");
 });
 
+test("one failure does not take the button to assign an incident away for good", async t => {
+  const { page } = await workbench(t, { person: true });
+  await page.go("#/kql");
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = (url, options) => url === "/api/me" && !window.failed ? (window.failed = true, Promise.resolve(new Response("{}", { status: 502 }))) : real(url, options);
+  });
+  await page.go(INCIDENT);
+  assert.equal(await page.enabled("Assign to me"), false);
+  await page.go("#/kql");
+  await page.go(INCIDENT);
+  assert.equal(await page.enabled("Assign to me"), true);
+});
+
+test("the page passes on what was not checked", async t => {
+  const { page, rule } = await workbench(t);
+  await page.go("#/kql");
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = async (url, options) => {
+      if (url === "/api/rules/runs") return new Response(JSON.stringify({ issues: [], warning: null, templates: "The templates could not be read." }));
+      const answer = await real(url, options);
+      return /\/(query|enabled)$/.test(url) ? new Response(JSON.stringify({ ...await answer.json(), unchecked: "Its query was not checked." }), { status: answer.status }) : answer;
+    };
+  });
+  await page.go("#/rules");
+  await page.click("Refresh");
+  await page.wait("the note", () => document.querySelector("main .aside")?.textContent === "The templates could not be read.");
+  await page.go(RULE);
+  await page.click("Disable rule");
+  await page.wait("the message", () => document.querySelector(".toast")?.textContent.includes("is disabled. Its query was not checked."));
+  await page.go("#/kql");
+  await page.go(RULE);
+  await page.fill(null, `${normal((await rule(SPRAY)).query)}\n| where Mine == 1`);
+  await page.click("Save query to tenant");
+  await page.wait("the other message", () => document.querySelector(".toast")?.textContent.startsWith("Query saved. Its query was not checked."));
+});
+
 test("a list of incidents says where it ends", async t => {
   const { page } = await workbench(t);
   const rows = () => page.run(() => document.querySelectorAll("tbody tr").length);

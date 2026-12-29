@@ -102,8 +102,9 @@ internal static class RuleCommands
         {
             var workbench = context.Open(parse);
             var found = await RuleLookup.SentinelAsync(workbench, parse.GetValue(id)!, cancellationToken);
-            var rule = await LiveCheck.SetSentinelAsync(workbench, found.Id, enabled, cancellationToken);
+            var (rule, unread) = await LiveCheck.SetSentinelAsync(workbench, found.Id, enabled, cancellationToken);
             context.Host.Out.WriteLine($"{Text.Printable(rule.CleanDisplayName)} is {Status(rule)}.");
+            Warn(context, unread);
             await WarnAlsoOn(context, workbench, RuleDocument.From(rule), cancellationToken);
             return 0;
         });

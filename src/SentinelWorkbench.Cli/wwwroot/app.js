@@ -220,7 +220,7 @@ const statusRank = { autoDisabled: 0, disabled: 1, enabled: 2 };
 
 // How the runs of the last week went. This is a query and can take a while, so the page does not wait for it.
 let runCheck = null;
-let runs = { issues: [], warning: null };
+let runs = { issues: [], warning: null, templates: null };
 
 async function readRuns(force, then) {
   const before = runs;
@@ -231,7 +231,7 @@ async function readRuns(force, then) {
     if (runCheck === mine) runs = answer;
   } catch (error) {
     // Without a word, the page would look as if every rule ran well.
-    if (runCheck === mine) { runCheck = null; runs = { issues: runs.issues, warning: [error.message, error.fix].filter(Boolean).join(" ") }; }
+    if (runCheck === mine) { runCheck = null; runs = { ...runs, warning: [error.message, error.fix].filter(Boolean).join(" ") }; }
   }
   if (runs !== before) then();
 }
@@ -301,6 +301,7 @@ async function rulesView() {
       off > 0 && alarm("error", "autoDisabled", `${off} ${off === 1 ? "rule is" : "rules are"} auto disabled and not detecting anything.`),
       doubtful > 0 && alarm(failing ? "error" : "warning", "attention", `${doubtful} ${doubtful === 1 ? "rule is" : "rules are"} on, but may miss events or hide alerts.${failing ? ` ${failing} of them ${failing === 1 ? "detects" : "detect"} nothing, because every run fails.` : ""}`),
       runs.warning && rules.some(r => r.source === "sentinel") && h("p", { class: "aside" }, `Whether the rules run without errors was not checked. ${runs.warning}`),
+      runs.templates && rules.some(r => r.source === "sentinel") && h("p", { class: "aside" }, runs.templates),
       shown.length === 0
         ? h("p", { class: "empty" }, rules.length ? "No rules match these filters." : "Sentinel analytics rules and Defender custom detections appear here once the workspace has some.")
         : capped(shown, 200, part => h("div", { class: "table list" }, h("table", {},
@@ -333,7 +334,7 @@ async function setEnabled(rule, enabled, after) {
   Object.assign(rule, updated);
   const cached = ruleData?.rules.find(r => r.source === rule.source && r.id === rule.id);
   if (cached) Object.assign(cached, updated);
-  const message = `${rule.name} is ${words(rule.status).toLowerCase()}.${updated.alsoOn ? " " + updated.alsoOn.note : ""}`;
+  const message = `${rule.name} is ${words(rule.status).toLowerCase()}.${updated.unchecked ? " " + updated.unchecked : ""}${updated.alsoOn ? " " + updated.alsoOn.note : ""}`;
   try { await after(rule); } catch { toastUnread(message); return; }
   toast(message, {
     label: "Undo",
@@ -442,7 +443,7 @@ async function ruleView(source, id) {
         // Anything typed in the meantime stays, as an edit of what was just saved.
         if (kql.input.value === query) kql.set(base.query);
         render(messages);
-        const message = "Query saved. Run 'gitops pull' to bring this change into Git.";
+        const message = `Query saved. ${saved.unchecked ? saved.unchecked + " " : ""}Run 'gitops pull' to bring this change into Git.`;
         await reload().then(() => toast(message), () => toastUnread(message));
       } catch (error) {
         render(messages, problem(error));
@@ -644,7 +645,9 @@ async function incidentsView() {
 // The sign-in name of the person, asked for once. An app has none, and then there is no button for it.
 let me;
 async function whoAmI() {
-  if (me === undefined) me = (await api("/me").catch(() => ({}))).user || null;
+  if (me !== undefined) return;
+  // After a failure it is asked again with the next incident.
+  try { me = (await api("/me")).user || null; } catch { /* only the button is missing */ }
 }
 
 // Defender saves any text as the owner, and an incident with a misspelt one is in nobody's queue.

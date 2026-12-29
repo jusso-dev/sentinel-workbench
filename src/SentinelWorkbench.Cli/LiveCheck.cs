@@ -16,13 +16,13 @@ internal static class LiveCheck
     /// <summary>
     /// What the service finds wrong with a rule's query, without fetching rows. It knows its tables and what they return. Nothing
     /// is found when it cannot be asked, such as for someone who may change rules but not run queries, because that says nothing
-    /// about the query.
+    /// about the query. The second value then says so.
     /// </summary>
-    public static async Task<IReadOnlyList<string>> ProblemsAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
+    public static async Task<(IReadOnlyList<string> Problems, string? Unchecked)> ProblemsAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
     {
         if (rule.Query is not { } query)
         {
-            return [];
+            return ([], null);
         }
 
         var findings = new List<Finding>();
@@ -35,14 +35,14 @@ internal static class LiveCheck
         }
         catch (ApiException ex) when (ex.Status == HttpStatusCode.BadRequest)
         {
-            return [KqlCommands.Rejected(ex)];
+            return ([KqlCommands.Rejected(ex)], null);
         }
         catch (Exception ex) when (ex is WorkbenchException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return [];
+            return ([], $"Whether its query works now was not checked. {(ex is WorkbenchException ? ex.Message : "The service did not answer in time.")}");
         }
 
-        return [.. findings.Where(f => f.IsError).Select(f => f.Message)];
+        return ([.. findings.Where(f => f.IsError).Select(f => f.Message)], null);
     }
 
     /// <param name="File">Where the query is, for findings.</param>
@@ -107,24 +107,28 @@ internal static class LiveCheck
     private static bool StopsAll(WorkbenchException ex) =>
         ex is ApiException api ? api.IsAccessDenied || api.Status == HttpStatusCode.TooManyRequests : ex.InnerException is not (ApiException or OperationCanceledException);
 
-    public static async Task<AlertRule> SetSentinelAsync(Workbench workbench, string id, bool enabled, CancellationToken cancellationToken)
+    /// <returns>The rule, and why its query was not checked before it came back on, or null.</returns>
+    public static async Task<(AlertRule Rule, string? Unchecked)> SetSentinelAsync(Workbench workbench, string id, bool enabled, CancellationToken cancellationToken)
     {
+        string? unread = null;
         if (enabled && await workbench.Sentinel.GetAsync(id, cancellationToken) is { IsAutoDisabled: true } rule)
         {
-            await RequireWorkingAsync(workbench, RuleDocument.From(rule), cancellationToken);
+            unread = await RequireWorkingAsync(workbench, RuleDocument.From(rule), cancellationToken);
         }
 
-        return await workbench.Sentinel.SetEnabledAsync(id, enabled, cancellationToken);
+        return (await workbench.Sentinel.SetEnabledAsync(id, enabled, cancellationToken), unread);
     }
 
-    public static async Task<DetectionRule> SetDefenderAsync(Workbench workbench, string id, bool enabled, CancellationToken cancellationToken)
+    /// <inheritdoc cref="SetSentinelAsync"/>
+    public static async Task<(DetectionRule Rule, string? Unchecked)> SetDefenderAsync(Workbench workbench, string id, bool enabled, CancellationToken cancellationToken)
     {
+        string? unread = null;
         if (enabled && await workbench.Defender.GetAsync(id, cancellationToken) is { IsAutoDisabled: true } rule)
         {
-            await RequireWorkingAsync(workbench, RuleDocument.From(rule), cancellationToken);
+            unread = await RequireWorkingAsync(workbench, RuleDocument.From(rule), cancellationToken);
         }
 
-        return await workbench.Defender.SetEnabledAsync(id, enabled, cancellationToken);
+        return (await workbench.Defender.SetEnabledAsync(id, enabled, cancellationToken), unread);
     }
 
     /// <summary>
@@ -153,13 +157,17 @@ internal static class LiveCheck
     }
 
     /// <summary>A rule that was turned off for failing would only fail again, while its status says that it is detecting.</summary>
-    public static async Task RequireWorkingAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
+    /// <returns>Why that could not be checked, or null.</returns>
+    public static async Task<string?> RequireWorkingAsync(Workbench workbench, RuleDocument rule, CancellationToken cancellationToken)
     {
-        if (await ProblemsAsync(workbench, WithoutAlertText(rule), cancellationToken) is { Count: > 0 } problems)
+        var (problems, unread) = await ProblemsAsync(workbench, WithoutAlertText(rule), cancellationToken);
+        if (problems.Count > 0)
         {
             throw new WorkbenchException($"'{Text.Printable(rule.DisplayName)}' was not turned on. {(rule.Source == RuleSource.Sentinel ? "Sentinel" : "Defender")} turned it off because it kept failing, and its query still does not work. {string.Join(' ', problems)}",
                 fix: "Correct the query first, on the rule's page or in its file.");
         }
+
+        return unread;
     }
 
     /// <summary>A rule still runs when a column for its alert text or a response action is missing, so that is no reason to keep it off.</summary>
