@@ -83,7 +83,7 @@ public static class Scaffolder
             if (write)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, file.Content);
+                TextFile.Write(path, file.Content);
             }
 
             results.Add(new(file.Path, write));

@@ -152,6 +152,70 @@ public sealed class ConfigTests
     }
 }
 
+public sealed class TextFileTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("swb-text-").FullName;
+
+    private string File => Path.Combine(_folder, "rule.kql");
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Write_that_breaks_off_leaves_what_was_there(bool exists)
+    {
+        if (exists)
+        {
+            TextFile.Write(File, "old");
+        }
+
+        // As on a disk that fills up.
+        var error = Assert.Throws<IOException>(() => TextFile.Write(File, file =>
+        {
+            System.IO.File.WriteAllText(file, "ne");
+            throw new IOException($"No space left on device : '{file}'");
+        }));
+        Assert.Equal($"No space left on device : '{File}'", error.Message);
+        Assert.Equal(exists ? ["rule.kql"] : [], Directory.GetFiles(_folder).Select(Path.GetFileName));
+        Assert.Equal(exists ? "old" : null, exists ? TextFile.Read(File) : null);
+    }
+
+    [Fact]
+    public void Link_and_permissions_of_a_file_stay()
+    {
+        TextFile.Write(File, "old");
+        TextFile.Write(File, "new");
+        Assert.Equal("new", TextFile.Read(File));
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        System.IO.File.SetUnixFileMode(File, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var link = Path.Combine(_folder, "link.yaml");
+        System.IO.File.CreateSymbolicLink(link, "rule.kql");
+        TextFile.Write(link, "through the link");
+        Assert.NotNull(new FileInfo(link).LinkTarget);
+        Assert.Equal("through the link", TextFile.Read(File));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, System.IO.File.GetUnixFileMode(File));
+
+        // A folder that takes no new files, but whose files may be changed.
+        System.IO.File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            TextFile.Write(File, "in place");
+        }
+        finally
+        {
+            System.IO.File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.Equal("in place", TextFile.Read(File));
+        Assert.Equal(2, Directory.GetFiles(_folder).Length);
+    }
+}
+
 public sealed class RepositoryTests
 {
     private const string Header = "apiVersion: sentinel-workbench/v1\nid: r1\nkind: Scheduled\n";

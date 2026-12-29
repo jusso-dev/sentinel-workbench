@@ -46,6 +46,42 @@ public static class TextFile
     }
 
     /// <summary>
+    /// Writes a whole file or leaves the one that is there. To write over a file empties it first, so on a full disk both the old and
+    /// the new text would be gone.
+    /// </summary>
+    public static void Write(string path, string text) => Write(path, file => File.WriteAllText(file, text));
+
+    internal static void Write(string path, Action<string> write)
+    {
+        // What a link leads to is replaced, and not the link.
+        var target = File.Exists(path) ? File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path : path;
+        var temporary = $"{target}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            write(temporary);
+            if (!OperatingSystem.IsWindows() && File.Exists(target))
+            {
+                File.SetUnixFileMode(temporary, File.GetUnixFileMode(target));
+            }
+
+            File.Move(temporary, target, overwrite: true);
+        }
+        catch (UnauthorizedAccessException) when (File.Exists(target))
+        {
+            // Somebody may be allowed to change the file, and not to add one beside it.
+            write(target);
+        }
+        catch (IOException ex) when (ex.Message.Contains(temporary, StringComparison.Ordinal))
+        {
+            throw new IOException(ex.Message.Replace(temporary, target, StringComparison.Ordinal), ex);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    /// <summary>
     /// Reads what another program pipes in. Windows would take it for the old encoding of its console, and turn each letter with an
     /// accent into two others.
     /// </summary>

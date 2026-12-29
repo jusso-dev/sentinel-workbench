@@ -154,7 +154,7 @@ public sealed partial class LibraryImporter
 
         var path = Path.Combine(_config.RootDirectory, change.File!);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, change.Text);
+        TextFile.Write(path, change.Text!);
     }
 
     private static string Key(LibraryItem item, RuleSource target) => new RuleDocument(target, item.Id, null, []).Key;

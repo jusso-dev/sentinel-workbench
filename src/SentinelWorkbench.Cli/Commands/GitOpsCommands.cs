@@ -135,7 +135,7 @@ internal static class GitOpsCommands
         var names = string.Join(", ", given.Select(s => s.Section is null ? s.Key : $"{s.Section}.{s.Key}"));
         if (text is not null)
         {
-            File.WriteAllText(path, text);
+            TextFile.Write(path, text);
             host.Out.WriteLine($"changed  {names} in {Config.WorkbenchConfig.FileName}");
             return;
         }

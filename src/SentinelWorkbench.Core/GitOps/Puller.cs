@@ -100,10 +100,10 @@ public static class Puller
         {
             var queryPath = queryFile is null ? Path.ChangeExtension(yamlPath, ".kql") : Path.Combine(root, queryFile);
             Directory.CreateDirectory(Path.GetDirectoryName(queryPath)!);
-            File.WriteAllText(queryPath, query.ReplaceLineEndings("\n").TrimEnd() + "\n");
+            TextFile.Write(queryPath, query.ReplaceLineEndings("\n").TrimEnd() + "\n");
             queryName = Path.GetRelativePath(Path.GetDirectoryName(yamlPath)!, queryPath).Replace('\\', '/');
         }
 
-        File.WriteAllText(yamlPath, document.ToYaml(queryName));
+        TextFile.Write(yamlPath, document.ToYaml(queryName));
     }
 }

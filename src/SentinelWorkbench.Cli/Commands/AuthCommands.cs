@@ -176,7 +176,7 @@ internal static class AuthCommands
         }
         else if (after != before)
         {
-            File.WriteAllText(path, after);
+            TextFile.Write(path, after);
             host.Out.WriteLine($"Saved auth.clientId in {path}.");
         }
     }
