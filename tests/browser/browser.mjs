@@ -120,6 +120,14 @@ class Page {
 
   wait(what, code, ...args) { return until(what, () => this.run(code, ...args)); }
 
+  /** Loads the page again. While the browser goes to the new page, the old one can still answer, and then nothing does. */
+  async reload() {
+    await this.run(() => { window.isOld = true; });
+    await this.send("Page.reload");
+    await until("the page to load again", () => this.run(() => !window.isOld).catch(() => false));
+    await this.loaded();
+  }
+
   size(width, height) { return this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }); }
 
   /** Goes to a page of the workbench, and waits until it shows what it loaded. */

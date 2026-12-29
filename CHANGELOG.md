@@ -7,9 +7,6 @@ Each release on GitHub uses the matching section below as its notes.
 - `kql run`, `kql test` and the KQL page say so when Log Analytics returned 500,000 rows, the most that it does, because there are mostly more. For Defender's limit of 100,000 rows they said so already. `kql run` now ends with exit code 1 at either limit, as it does for other results that are not complete.
 - `gitops pull`, `rules import --overwrite`, `library update`, `auth setup` and `gitops init --force` write each file whole or leave the one that is there. On a disk that was full, `gitops pull` removed the query file that it was about to replace, and the rule was broken after that.
 - When Azure stops letting you read NRT and other rules of the preview API, the warning names the role that is missing. It said to try again in a few minutes. `gitops apply` gives the advice for a missing role once, and not again for each rule. Where either of two roles is enough, they are no longer written as one name.
-
-## 0.29.14
-
 - The times of an incident say how far they are from UTC, such as `2026-12-25 17:41 +11:00`. `incidents show` had the incident in UTC, and its alerts and comments in the time of your computer without saying so, so they looked hours apart. In the web workbench, a time from the other half of the year names its own zone, because the one in the heading is off by an hour there with daylight saving.
 - When Log Analytics stops early and returns only a part of a result, `kql test` says that it is not known whether the rule would raise an alert. It gave a verdict from the rows that were there. It and `kql run` now also end with exit code 1 then, so that a script does not take the rows for all there are. They are still printed.
 - `rules health --runs` and the Rules page conclude nothing from records of rule runs that could only be read in part. A rule could be listed with "No runs recorded" because its record was cut off.

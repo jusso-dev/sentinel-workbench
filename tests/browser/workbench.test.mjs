@@ -269,8 +269,7 @@ test("a time says so when its zone is not the one in the heading", async t => {
   const { page } = await workbench(t);
   // Sydney is 11 hours ahead in December and 10 in July.
   await page.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Sydney" });
-  await page.send("Page.reload");
-  await page.loaded();
+  await page.reload();
   await page.run(() => {
     const RealDate = Date;
     const now = RealDate.UTC(2026, 11, 29);
