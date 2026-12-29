@@ -81,8 +81,13 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
         try
         {
             using var deadline = Deadline(cancellationToken);
-            var body = await api.SendAsync(Operations.ReadPermissions, HttpMethod.Get, $"{scope}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01", null, deadline.Token);
-            return AzurePermissions.Allows(body, operation.AzureAction!)
+            var entries = new JsonArray();
+            await foreach (var entry in api.ListAsync(Operations.ReadPermissions, $"{scope}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01", deadline.Token))
+            {
+                entries.Add((JsonNode)entry.DeepClone());
+            }
+
+            return AzurePermissions.Allows(new JsonObject { ["value"] = entries }, operation.AzureAction!)
                 ? new(AzureArea, Name, CheckStatus.Pass, $"{operation.AzureAction} is allowed.")
                 : new(AzureArea, Name, CheckStatus.Warn, $"Read-only: {operation.AzureAction} is not granted.",
                     $"Assign '{operation.AzureRole}' on the workspace's resource group if you need to enable, disable or apply rules.");
@@ -133,13 +138,20 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
     private async Task<DoctorCheck> CheckRecordsAsync(string path, CancellationToken cancellationToken)
     {
         const string Name = "Records of rule runs and changes";
+        var unknown = new DoctorCheck(LogsArea, Name, CheckStatus.Skip, "They could not be read, so it is not known whether Sentinel keeps them.");
         try
         {
             using var deadline = Deadline(cancellationToken);
             var answer = await api.SendAsync(Operations.QueryLogs, HttpMethod.Post, path, new JsonObject { ["query"] = "_SentinelHealth() | take 1", ["timespan"] = "P7D" }, deadline.Token);
-            if (answer.Arr("tables") is [var table, ..] && table.Arr("rows") is { Count: > 0 })
+            var rows = answer.Arr("tables") is [var table, ..] ? table.Arr("rows") : null;
+            if (rows is { Count: > 0 })
             {
                 return new(LogsArea, Name, CheckStatus.Pass, "Sentinel keeps them.");
+            }
+
+            if (rows is null || answer.ContainsKey("error"))
+            {
+                return unknown;
             }
         }
         catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.BadRequest)
@@ -148,7 +160,7 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
         }
         catch (Exception ex) when (ex is WorkbenchException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            return new(LogsArea, Name, CheckStatus.Skip, "They could not be read, so it is not known whether Sentinel keeps them.");
+            return unknown;
         }
 
         return new(LogsArea, Name, CheckStatus.Skip, "Sentinel has kept none in the last 7 days.",
@@ -225,24 +237,25 @@ public sealed class Doctor(ApiClient api, WorkbenchConfig config, TimeSpan? time
             await api.SendAsync(operation, method, path, body, deadline.Token);
             return new(area, name, CheckStatus.Pass, "OK");
         }
-        catch (ApiException ex) when (AccessDiagnosis.For(ex) is { } diagnosis)
-        {
-            return new(area, name, CheckStatus.Fail, $"HTTP {(int)ex.Status}. {diagnosis.Summary}", diagnosis.Fix);
-        }
         catch (ApiException ex)
         {
-            var fix = ex.Status == System.Net.HttpStatusCode.NotFound && operation.Resource == ApiResource.Arm
-                ? "Check the workspace settings, and that Microsoft Sentinel is enabled on that workspace." : ex.Fix;
-            return new(area, name, CheckStatus.Fail, $"HTTP {(int)ex.Status}: {ex.ApiMessage}", fix);
+            return Refused(ex);
         }
         catch (WorkbenchException ex)
         {
             return new(area, name, CheckStatus.Fail, ex.Message, ex.Fix);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            return new(area, name, CheckStatus.Fail, $"No answer after {_timeout.TotalSeconds:0} seconds.", "Check your network, proxy or private link settings.");
+            // There was an answer when it was throttled, and the time to wait is longer than this.
+            return ex.InnerException is ApiException answer ? Refused(answer)
+                : new(area, name, CheckStatus.Fail, $"No answer after {_timeout.TotalSeconds:0} seconds.", "Check your network, proxy or private link settings.");
         }
+
+        DoctorCheck Refused(ApiException ex) => AccessDiagnosis.For(ex) is { } diagnosis
+            ? new(area, name, CheckStatus.Fail, $"HTTP {(int)ex.Status}. {diagnosis.Summary}", diagnosis.Fix)
+            : new(area, name, CheckStatus.Fail, $"HTTP {(int)ex.Status}: {ex.ApiMessage}", ex.Status == System.Net.HttpStatusCode.NotFound && operation.Resource == ApiResource.Arm
+                ? "Check the workspace settings, and that Microsoft Sentinel is enabled on that workspace." : ex.Fix);
     }
 
     private CancellationTokenSource Deadline(CancellationToken cancellationToken)

@@ -64,7 +64,16 @@ public sealed class ApiClient(HttpClient http, ITokenSource tokens, Endpoints en
             {
                 if (attempt < MaxAttempts && ShouldRetry(method, response.StatusCode))
                 {
-                    await _delay(RetryDelay(response, attempt), cancellationToken);
+                    try
+                    {
+                        await _delay(RetryDelay(response, attempt), cancellationToken);
+                    }
+                    catch (OperationCanceledException ex)
+                    {
+                        // Whoever ran out of patience can say that there was an answer, and which.
+                        throw new OperationCanceledException(ex.Message, Failure(operation, method, response, await response.Content.ReadAsStringAsync(CancellationToken.None), token), cancellationToken);
+                    }
+
                     continue;
                 }
 

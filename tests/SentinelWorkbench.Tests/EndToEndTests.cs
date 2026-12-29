@@ -517,6 +517,12 @@ public sealed class CliTests : IAsyncLifetime
         // Without access, the general advice is left.
         _tenant.AutomationRules = null;
         Assert.Contains("Check which playbooks depend on this rule.", (await Run("detections", "migrate", "--rule", Spray)).Out);
+
+        // The list has no room for that, and would call a rule ready that loses its playbook.
+        foreach (var format in new[] { "table", "json" })
+        {
+            Assert.Contains("warning: The automation rules could not be read", (await Run("detections", "migrate", "-o", format)).Error);
+        }
     }
 
     [Fact]

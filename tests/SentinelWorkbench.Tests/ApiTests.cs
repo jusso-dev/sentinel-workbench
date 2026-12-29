@@ -267,6 +267,52 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task Doctor_tells_throttling_from_a_network_that_is_down()
+    {
+        // The time that Microsoft asks for is longer than the doctor waits.
+        var http = new FakeHttp(_ =>
+        {
+            var response = Make.Error(HttpStatusCode.TooManyRequests, "TooManyRequests", "Slow down.");
+            response.Headers.RetryAfter = new(TimeSpan.FromSeconds(50));
+            return response;
+        });
+        var doctor = new Doctor(new ApiClient(new HttpClient(http), new FakeTokens(), Endpoints.Public), Config, TimeSpan.FromMilliseconds(300));
+        var checks = (await doctor.RunAsync(default).WaitAsync(TimeSpan.FromSeconds(20))).Checks.Where(c => c.Status == CheckStatus.Fail).ToList();
+
+        Assert.NotEmpty(checks);
+        Assert.All(checks, c => Assert.Equal("HTTP 429: Slow down.", c.Detail));
+        Assert.All(checks, c => Assert.Contains("Wait a few minutes", c.Fix));
+
+        // Whoever stops the program still stops it.
+        using var stop = new CancellationTokenSource(300);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new Doctor(new ApiClient(new HttpClient(http), new FakeTokens(), Endpoints.Public), Config).RunAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(20)));
+    }
+
+    [Theory]
+    [InlineData("""{"value":[{"actions":["*/read"]}],"nextLink":"https://management.azure.com/more?page=2"}""", CheckStatus.Pass)]
+    [InlineData("""{"value":[{"actions":["*/read"]}]}""", CheckStatus.Warn)]
+    [InlineData("{}", CheckStatus.Skip)]
+    public async Task Doctor_reads_all_permissions_before_it_says_that_one_is_missing(string first, CheckStatus expected)
+    {
+        var http = new FakeHttp(r => Make.Json(r.Url.AbsolutePath == "/more" ? """{"value":[{"actions":["Microsoft.SecurityInsights/*"]}]}"""
+            : r.Url.AbsolutePath.EndsWith("/permissions", StringComparison.Ordinal) ? first : """{"value":[],"tables":[]}"""));
+        var report = await new Doctor(Make.Api(http, Make.Token(new { upn = "a@b.c" })), Config).RunAsync(default);
+        Assert.Equal(expected, report.Checks.Single(c => c.Name == "Change analytics rules").Status);
+    }
+
+    [Theory]
+    [InlineData("""{"tables":[{"rows":[[1]]}]}""", "Sentinel keeps them.")]
+    [InlineData("""{"tables":[{"rows":[]}]}""", "Sentinel has kept none in the last 7 days.")]
+    [InlineData("""{"tables":[{"rows":[]}],"error":{"message":"Too much data."}}""", "They could not be read, so it is not known whether Sentinel keeps them.")]
+    [InlineData("{}", "They could not be read, so it is not known whether Sentinel keeps them.")]
+    public async Task Doctor_only_says_that_there_are_no_records_when_it_knows(string answer, string detail)
+    {
+        var http = new FakeHttp(r => Make.Json(r.Url.AbsolutePath.EndsWith("/query", StringComparison.Ordinal) ? answer : """{"value":[],"properties":{"customerId":"11111111-1111-1111-1111-111111111111"}}"""));
+        var report = await new Doctor(Make.Api(http, Make.Token(new { upn = "a@b.c" })), Config).RunAsync(default);
+        Assert.Equal(detail, report.Checks.Single(c => c.Name == "Records of rule runs and changes").Detail);
+    }
+
+    [Fact]
     public async Task Doctor_gives_up_on_an_api_that_never_answers()
     {
         var doctor = new Doctor(new ApiClient(new HttpClient(new HangingHandler()), new FakeTokens(), Endpoints.Public), Config, TimeSpan.FromMilliseconds(100));

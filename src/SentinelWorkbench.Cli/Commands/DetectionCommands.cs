@@ -225,6 +225,7 @@ internal static class DetectionCommands
                 var list = await workbench.Sentinel.ListAsync(cancellationToken);
                 var assessments = list.Rules.Select(r => Migration.Assess(r, detections, automation)).ToList();
                 RuleCommands.Warn(context, list.Warning);
+                RuleCommands.Warn(context, automation is null ? "The automation rules could not be read. One that is limited to certain rules stops working when such a rule is converted, and the list cannot say which those are." : null);
                 if (parse.GetValue(format) == "json")
                 {
                     context.WriteJson(CommandContext.ToArray(assessments.Select(ToJson)));

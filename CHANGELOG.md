@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.16
+
+- `detections migrate` warns when the automation rules could not be read. A rule that one of them is made for was then listed as ready, although its playbook stops working when it is converted.
+- `auth doctor` reports that Microsoft limits requests, when that is so. It said that there was no answer, and to check your network, because the time to wait was longer than its own limit.
+- `auth doctor` reads all of your permissions before it calls the access read-only, and says so when it does not know whether Sentinel keeps records. It advised to turn them on after an answer that was cut short.
+
 ## 0.29.15
 
 - `kql run`, `kql test` and the KQL page say so when Log Analytics returned 500,000 rows, the most that it does, because there are mostly more. For Defender's limit of 100,000 rows they said so already. `kql run` now ends with exit code 1 at either limit, as it does for other results that are not complete.
