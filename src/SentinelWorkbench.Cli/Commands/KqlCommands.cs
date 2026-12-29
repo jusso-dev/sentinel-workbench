@@ -132,6 +132,12 @@ internal static class KqlCommands
                         continue;
                     }
 
+                    if (!queries.ContainsKey(path) && RuleRepository.TooLarge(new FileInfo(full)) is { } reason)
+                    {
+                        findings.Add(new(true, path, 1, reason));
+                        continue;
+                    }
+
                     string query;
                     try
                     {
@@ -206,11 +212,11 @@ internal static class KqlCommands
         {
             try
             {
-                texts[i] = TextFile.Read(found[i]);
+                // One that is too large, or not UTF-8, is reported later.
+                texts[i] = RuleRepository.TooLarge(new FileInfo(found[i])) is null ? TextFile.Read(found[i]) : null;
             }
             catch (NotUtf8Exception)
             {
-                // It is read again by itself, and reported then.
             }
         });
         var files = new List<string>();
@@ -226,13 +232,21 @@ internal static class KqlCommands
 
                 files.Add(name);
             }
-            else if ((texts[i] ?? File.ReadAllText(found[i])).Contains(RuleDocument.ApiVersion, StringComparison.Ordinal))
+            else if ((texts[i] ?? Start(found[i])).Contains(RuleDocument.ApiVersion, StringComparison.Ordinal))
             {
                 files.Add(name);
             }
         }
 
         return files.Count > 0 ? files : throw new WorkbenchException($"There are no rules or .kql files in {path}.");
+
+        // Enough to tell a rule from other YAML, whatever its size.
+        static string Start(string file)
+        {
+            using var reader = new StreamReader(file);
+            var start = new char[64 * 1024];
+            return new string(start, 0, reader.ReadBlock(start));
+        }
     }
 
     private static Command Test(CommandContext context)

@@ -1396,6 +1396,22 @@ public sealed class RuleFileTests : IDisposable
     private void Rule(string path, string queryFile, JsonObject? raw = null) => _repo.Write(path, Make.Live(raw ?? Make.Scheduled()).Document.ToYaml(queryFile));
 
     [Fact]
+    public async Task File_that_is_too_large_is_not_read()
+    {
+        var lines = string.Concat(Enumerable.Repeat("| where a == 1\n", 80_000));
+        _repo.Write("hunting/big.kql", "T\n" + lines);
+        _repo.Write("hunting/ok.kql", "T | take 1\n");
+        _repo.Write("hunting/rule.yaml", "apiVersion: sentinel-workbench/v1\nsource: sentinel\n# " + lines.Replace("\n", "\n# "));
+        _repo.Write("hunting/other.yaml", "openapi: 3.0.0\n# " + lines.Replace("\n", "\n# "));
+
+        var folder = await Run("kql", "validate", "hunting");
+        Assert.Equal(1, folder.ExitCode);
+        Assert.Equal(["hunting/big.kql:1: error: The file is larger than 1 MB.", "hunting/rule.yaml:1: error: The file is larger than 1 MB."],
+            folder.Error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal));
+        Assert.Contains("hunting/big.kql:1: error: The file is larger than 1 MB.", (await Run("kql", "validate", "hunting/big.kql")).Error);
+    }
+
+    [Fact]
     public async Task File_with_countless_mistakes_does_not_flood_the_log()
     {
         _repo.Write("q.kql", "T | where " + string.Concat(Enumerable.Repeat("a = 1 and ", 5000)) + "1 == 1");

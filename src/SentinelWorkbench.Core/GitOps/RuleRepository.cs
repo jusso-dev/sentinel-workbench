@@ -349,8 +349,10 @@ public static partial class RuleRepository
     private static string? Refusal(FileInfo file, string? folder) =>
         // In CI a pull request could otherwise link to a runner file and have the plan comment print it.
         file.LinkTarget is not null || (folder is not null && IsLinked(file, folder)) ? "Symbolic links are not allowed for rule and query files."
-        : file.Length > MaxFileBytes ? "The file is larger than 1 MB."
-        : null;
+        : TooLarge(file);
+
+    /// <summary>Why a file is not read, or null when it is not too large. One of 100 MB, which GitHub takes, needs more memory than a pipeline has.</summary>
+    public static string? TooLarge(FileInfo file) => file.Length > MaxFileBytes ? "The file is larger than 1 MB." : null;
 
     private static bool IsLinked(FileInfo file, string folder)
     {
