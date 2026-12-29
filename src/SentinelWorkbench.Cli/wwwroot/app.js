@@ -102,14 +102,16 @@ const state = value => h("span", { class: ["autoDisabled", "fail", "malicious"].
 const severity = value => h("span", { class: `severity ${value || "unknown"}` }, words(value));
 
 // Tables show local time, while query results and the APIs use UTC. The zone is in each heading and both are in the tooltip.
-const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date()).find(p => p.type === "timeZoneName").value;
+// It changes with daylight saving, so a time from the other half of the year names its own.
+let zones;
+const zone = (date = new Date()) => (zones ??= new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })).formatToParts(date).find(p => p.type === "timeZoneName").value;
 
 function when(value) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return h("time", { datetime: value, title: `${date.toLocaleString()} ${zone}\n${date.toISOString()} UTC` },
-    date.toLocaleString(undefined, { day: "numeric", month: "short", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "2-digit", minute: "2-digit" }));
+  return h("time", { datetime: value, title: `${date.toLocaleString()} ${zone(date)}\n${date.toISOString()} UTC` },
+    date.toLocaleString(undefined, { day: "numeric", month: "short", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "2-digit", minute: "2-digit" }) + (zone(date) === zone() ? "" : ` ${zone(date)}`));
 }
 
 function select(options, value, onchange, label) {
@@ -299,7 +301,7 @@ async function rulesView() {
       shown.length === 0
         ? h("p", { class: "empty" }, rules.length ? "No rules match these filters." : "Sentinel analytics rules and Defender custom detections appear here once the workspace has some.")
         : capped(shown, 200, part => h("div", { class: "table list" }, h("table", {},
-            h("thead", {}, h("tr", {}, column("status", "Status"), column("severity", "Severity"), column("name", "Name"), column("source", "Source"), column("kind", "Kind"), column("modified", `Modified (${zone})`), h("th", { class: "more" }, h("span", { class: "unseen" }, "Action")), h("th"))),
+            h("thead", {}, h("tr", {}, column("status", "Status"), column("severity", "Severity"), column("name", "Name"), column("source", "Source"), column("kind", "Kind"), column("modified", `Modified (${zone()})`), h("th", { class: "more" }, h("span", { class: "unseen" }, "Action")), h("th"))),
             h("tbody", {}, part.map(r => openRow(ruleLink(r),
               h("td", { class: "tight" }, state(r.status)),
               h("td", { class: "tight" }, severity(r.severity)),
@@ -456,7 +458,7 @@ async function ruleView(source, id) {
     h("div", { class: "head" }, h("h1", {}, rule.name), h("span", { class: "grow" }), switcher),
     h("dl", { class: "facts" },
       fact("Status", status), fact("Severity", severity(rule.severity)), fact("Source", source === "sentinel" ? "Microsoft Sentinel" : "Defender custom detection"),
-      fact("Kind", rule.kind), fact(`Modified (${zone})`, modified), fact("ID", rule.id),
+      fact("Kind", rule.kind), fact(`Modified (${zone()})`, modified), fact("ID", rule.id),
       rule.automatedActions?.length ? fact("Acts without an analyst", rule.automatedActions.join(", ")) : null),
     rule.description && h("p", { class: "text" }, rule.description),
     problems,
@@ -502,7 +504,7 @@ function alertRows(alert, opened) {
   const more = has && h("tr", { class: "detail", hidden: !opened.has(alert.id) }, h("td", { colspan: 6 },
     alert.description && h("p", { class: "text" }, alert.description),
     (alert.firstActivityDateTime || alert.lastActivityDateTime) && h("dl", { class: "facts" },
-      alert.firstActivityDateTime && fact(`First activity (${zone})`, when(alert.firstActivityDateTime)), alert.lastActivityDateTime && fact(`Last activity (${zone})`, when(alert.lastActivityDateTime))),
+      alert.firstActivityDateTime && fact(`First activity (${zone()})`, when(alert.firstActivityDateTime)), alert.lastActivityDateTime && fact(`Last activity (${zone()})`, when(alert.lastActivityDateTime))),
     // Under a heading, so that a value from a rule is not taken for one from Microsoft.
     details.length > 0 && [h("strong", {}, "Custom details"), h("dl", { class: "facts" }, details.map(([key, value]) => fact(key, value)))],
     alert.recommendedActions && [h("strong", {}, "Recommended actions"), h("p", { class: "text" }, alert.recommendedActions)]));
@@ -589,7 +591,7 @@ async function incidentsView() {
       ? h("div", { class: "empty" }, h("p", {}, unlisted ? `Incident ${text} is not in this list. The filters may be hiding it.` : incidents.length === 0 ? "No incidents match these filters." : "No incident in this list has that in its name or tags. The filters may be hiding it."),
           unlisted && h("a", { class: "button", href: only }, `Open incident ${text}`))
       : h("div", { class: "table list" }, h("table", {},
-          h("thead", {}, h("tr", {}, ["ID", "Severity", "Status", "Name", "Owner", "Classification", `Created (${zone})`, ""].map((t, i) => h("th", { class: i === 0 ? "num" : i > 3 && t && "more" }, t)))),
+          h("thead", {}, h("tr", {}, ["ID", "Severity", "Status", "Name", "Owner", "Classification", `Created (${zone()})`, ""].map((t, i) => h("th", { class: i === 0 ? "num" : i > 3 && t && "more" }, t)))),
           h("tbody", {}, found.map(i => {
             const href = `#/incidents/${encodeURIComponent(i.id)}`;
             return openRow(href,
@@ -733,7 +735,7 @@ async function incidentView(id) {
         fact("Status", state(incident.status)), fact("Severity", severity(incident.severity)), typeof incident.priorityScore === "number" && fact("Priority", priority(incident.priorityScore)), fact("Owner", incident.assignedTo || "Unassigned"),
         fact("Classification", words(incident.classification)), known(incident.determination) && fact("Determination", words(incident.determination)),
         tags.length > 0 && fact("Tags", tags.join(", ")),
-        fact(`Created (${zone})`, when(incident.createdDateTime)), fact(`Updated (${zone})`, when(incident.lastUpdateDateTime)), fact("ID", incident.id)),
+        fact(`Created (${zone()})`, when(incident.createdDateTime)), fact(`Updated (${zone()})`, when(incident.lastUpdateDateTime)), fact("ID", incident.id)),
       incident.description && h("p", { class: "text" }, incident.description),
       incident.resolvingComment && h("p", { class: "text" }, h("strong", {}, "Closing note: "), incident.resolvingComment),
       incident.redirectIncidentId && h("div", { class: "note warning" }, h("p", {}, "Defender merged this incident into ", h("a", { href: `#/incidents/${encodeURIComponent(incident.redirectIncidentId)}` }, `incident ${incident.redirectIncidentId}`), ", which has the alerts of both. Work on that one.")),
@@ -743,7 +745,7 @@ async function incidentView(id) {
           incident.summary && [h("h2", {}, "Attack summary"), h("p", { class: "text" }, incident.summary)],
           h("h2", {}, "Alerts"),
           alerts.length === 0 ? h("p", {}, "This incident has no alerts you can see.") : capped(alerts, 20, part => h("div", { class: "table" }, h("table", {},
-            h("thead", {}, h("tr", {}, ["Severity", "Status", "Title", "Product", "Techniques", `Created (${zone})`].map(t => h("th", { class: (t === "Status" || t === "Product") && "more" }, t)))),
+            h("thead", {}, h("tr", {}, ["Severity", "Status", "Title", "Product", "Techniques", `Created (${zone()})`].map(t => h("th", { class: (t === "Status" || t === "Product") && "more" }, t)))),
             h("tbody", {}, part.map(a => alertRows(a, opened)))))),
           incident.evidence?.length > 0 && [h("h2", {}, "Evidence"), capped(incident.evidence, 20, part => h("div", { class: "table" }, h("table", {},
             h("thead", {}, h("tr", {}, ["Type", "Name", "Verdict", "Role", "Details"].map((t, i) => h("th", { class: i > 2 && "more" }, t)))),

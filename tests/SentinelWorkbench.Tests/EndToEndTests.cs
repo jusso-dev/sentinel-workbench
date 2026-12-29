@@ -210,6 +210,21 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Every_time_of_an_incident_says_its_zone()
+    {
+        _tenant.Incidents["4817"]["comments"] = new JsonArray(new JsonObject { ["comment"] = "Checked", ["createdByDisplayName"] = "Sam", ["createdDateTime"] = "2026-07-15T06:41:00Z" });
+        var local = _tenant.Incidents["4817"].Date("createdDateTime")!.Value.ToLocalTime();
+        var expected = local.ToString("yyyy-MM-dd HH:mm zzz");
+
+        Assert.Contains(expected, (await Run("incidents", "list", "--since", "3650d", "--status", "active")).Out + (await Run("incidents", "list", "--since", "3650d", "--status", "inProgress")).Out);
+        var show = (await Run("incidents", "show", "4817")).Out;
+        Assert.Contains($"createdDateTime:     {expected}", show);
+        var times = System.Text.RegularExpressions.Regex.Matches(show, @"\d{4}-\d\d-\d\d[T ]\d\d:\d\d\S*( \S+)?").Select(m => m.Value).ToList();
+        Assert.True(times.Count >= 4, show);
+        Assert.All(times, t => Assert.Matches(@" [+-]\d\d:\d\d$", t));
+    }
+
+    [Fact]
     public async Task GitOps_round_trip_pull_plan_change_apply()
     {
         Assert.Equal(0, (await Run("gitops", "pull")).ExitCode);

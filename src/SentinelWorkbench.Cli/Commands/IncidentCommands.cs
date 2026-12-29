@@ -61,7 +61,7 @@ internal static class IncidentCommands
 
             context.WriteTable(["ID", "Severity", "Status", "Created", "Owner", alerts ? "Title" : "Name"], items.Select(i => new[]
             {
-                i.Str("id"), i.Str("severity"), i.Str("status"), i.Date("createdDateTime")?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                i.Str("id"), i.Str("severity"), i.Str("status"), Time(i, "createdDateTime"),
                 i.Str("assignedTo") ?? "", i.Str("displayName") ?? i.Str("title"),
             }));
             context.Host.Out.WriteLine($"{items.Count} {(items.Count == 1 ? noun[..^1] : noun)}{(items.Count == filter.Limit ? " (limit reached, use --limit for more)" : "")}.");
@@ -94,7 +94,7 @@ internal static class IncidentCommands
 
             foreach (var key in new[] { "status", "severity", "assignedTo", "classification", "determination", "createdDateTime", "lastUpdateDateTime", "incidentWebUrl", "resolvingComment" })
             {
-                if (incident.Str(key) is { Length: > 0 } value)
+                if ((key.EndsWith("DateTime", StringComparison.Ordinal) ? Time(incident, key) : incident.Str(key)) is { Length: > 0 } value)
                 {
                     output.WriteLine($"  {key + ":",-21}{Text.Printable(value)}");
                 }
@@ -126,7 +126,7 @@ internal static class IncidentCommands
             output.WriteLine($"\nAlerts ({alerts.Count})");
             context.WriteTable(["Severity", "Status", "Created", "Product", "Title", "ID"], alerts.Select(a => new[]
             {
-                a.Str("severity"), a.Str("status"), a.Date("createdDateTime")?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), a.Str("productName") ?? a.Str("serviceSource"), a.Str("title"), a.Str("id"),
+                a.Str("severity"), a.Str("status"), Time(a, "createdDateTime"), a.Str("productName") ?? a.Str("serviceSource"), a.Str("title"), a.Str("id"),
             }));
 
             foreach (var alert in alerts.Where(a => a.Str("description") is not null || CustomDetails(a).Count > 0))
@@ -159,7 +159,7 @@ internal static class IncidentCommands
 
             foreach (var comment in incident.Arr("comments") ?? [])
             {
-                output.WriteLine($"\n{comment.Date("createdDateTime")?.ToLocalTime():yyyy-MM-dd HH:mm} {Text.Printable(comment.Str("createdByDisplayName"))}");
+                output.WriteLine($"\n{Time(comment, "createdDateTime")} {Text.Printable(comment.Str("createdByDisplayName"))}");
                 output.WriteLine($"  {Text.Printable(comment.Str("comment"))}");
             }
 
@@ -167,6 +167,13 @@ internal static class IncidentCommands
         });
         return command;
     }
+
+    /// <summary>
+    /// The time on this computer, with how far that is from UTC. Queries return UTC, and next to one of those a bare time looks like
+    /// another moment. The distance is that of the day itself, because it changes with daylight saving.
+    /// </summary>
+    private static string? Time(JsonNode? item, string key) =>
+        item.Date(key)?.ToLocalTime().ToString("yyyy-MM-dd HH:mm zzz", System.Globalization.CultureInfo.InvariantCulture) ?? item.Str(key);
 
     /// <summary>What a rule attached to its alert. Graph adds the type of the collection, which says nothing.</summary>
     private static List<(string Key, string Value)> CustomDetails(JsonNode? alert) =>

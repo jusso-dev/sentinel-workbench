@@ -265,6 +265,33 @@ test("an incident can be taken with one click, and found again", async t => {
   assert.deepEqual(await page.run(() => [...document.querySelectorAll("tbody a")].map(a => a.hash)), [INCIDENT, "#/incidents/4809"]);
 });
 
+test("a time says so when its zone is not the one in the heading", async t => {
+  const { page } = await workbench(t);
+  // Sydney is 11 hours ahead in December and 10 in July.
+  await page.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Sydney" });
+  await page.send("Page.reload");
+  await page.loaded();
+  await page.run(() => {
+    const RealDate = Date;
+    const now = RealDate.UTC(2026, 11, 29);
+    window.Date = class extends RealDate { constructor(...given) { super(...(given.length ? given : [now])); } static now() { return now; } };
+  });
+  const times = ["2026-12-25T06:41:00Z", "2026-07-15T06:41:00Z"];
+  await page.run(created => {
+    const real = window.fetch;
+    const incidents = created.map((createdDateTime, i) => ({ id: String(i + 1), displayName: `Incident ${i + 1}`, status: "active", severity: "high", createdDateTime, lastUpdateDateTime: createdDateTime }));
+    window.fetch = (url, options) => url.startsWith("/api/incidents?") ? Promise.resolve(new Response(JSON.stringify({ incidents, warning: null }))) : real(url, options);
+  }, times);
+  await page.go("#/incidents?status=any&since=any");
+  await page.wait("both", () => document.querySelectorAll("tbody time").length === 2);
+  const shown = await page.run(() => [...document.querySelectorAll("tbody time")].map(n => [n.dateTime, n.textContent, n.title]));
+  const [december, july] = times.map(time => shown.find(s => s[0] === time));
+  assert.doesNotMatch(december[1], /GMT|AE[DS]T/);
+  assert.match(july[1], /(GMT\+10|AEST)$/);
+  assert.match(july[2], /(GMT\+10|AEST)\n/);
+  assert.match(december[2], /(GMT\+11|AEDT)\n/);
+});
+
 test("an incident goes to whoever is signed in now", async t => {
   const { page } = await workbench(t, { person: true });
   await page.go(INCIDENT);

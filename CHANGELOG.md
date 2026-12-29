@@ -4,21 +4,16 @@ Each release on GitHub uses the matching section below as its notes.
 
 ## 0.29.14
 
+- The times of an incident say how far they are from UTC, such as `2026-12-25 17:41 +11:00`. `incidents show` had the incident in UTC, and its alerts and comments in the time of your computer without saying so, so they looked hours apart. In the web workbench, a time from the other half of the year names its own zone, because the one in the heading is off by an hour there with daylight saving.
 - When Log Analytics stops early and returns only a part of a result, `kql test` says that it is not known whether the rule would raise an alert. It gave a verdict from the rows that were there. It and `kql run` now also end with exit code 1 then, so that a script does not take the rows for all there are. They are still printed.
 - `rules health --runs` and the Rules page conclude nothing from records of rule runs that could only be read in part. A rule could be listed with "No runs recorded" because its record was cut off.
 - `library update` no longer says that a detection was withdrawn when its file in the library could not be read. When all the detections you imported were gone from the library, it said that nothing was imported yet.
-
-## 0.29.13
-
 - A rule or query file that repeats one pattern hundreds of thousands of times is checked in seconds. Some kept `gitops validate`, `kql validate`, `rules import` and the plan busy for minutes or hours, so a pull request could block a pipeline. The checks look at most 2,000 words and 50 brackets ahead for the end of what they read, and say nothing about what is longer.
 - A detection folder can no longer be reached through a link higher up in its path. With `sentinelPath: x/rules` and a link `x`, a pull request could have rule files read from any folder of the machine that runs the pipeline, and parts of them could show up in its log. A link in or at the detection folder itself was refused already.
 - The size limit of 1 MB also holds for `sentinel-workbench.yaml`, for saved hunting queries, and for the pipelines that are checked for an old version.
 - `kql validate` refuses files over 1 MB, as the detection folders do already. It read them whole, and one of 20 MB needed almost 2 GB of memory, so a large file in a pull request could end a pipeline job.
 - `gitops plan`, `gitops apply` and the Drift page are much faster when Git has many new rules. For 2,000 of them and a tenant with 1,000 rules in each product, a plan took almost a minute, and now takes seconds.
 - `gitops validate` and `kql validate` show the first 100 mistakes of a file and count the others. One damaged file could fill a pipeline log with 30 MB. A message that quotes a very long word is shortened.
-
-## 0.29.12
-
 - `gitops plan`, `gitops apply` and the Drift page no longer report a change that you committed, and did not apply yet, as made in the tenant. Without `--base-ref` they compare with the last commit, which has your change already, so it was `drifted`, "Apply undoes a change made in the tenant". Now it is `modified`, with the day of the commit. When somebody put an old version back in the portal, that still counts as a change in the tenant.
 - The same for a rule whose file you removed in a commit. It was `unmanaged`, with the advice to run `gitops pull`, which would bring the file back. Now it is `deleted`, and the plan says that it stays in the tenant unless you use `--prune`.
 - When a rule was pulled and edited before its first commit, the plan says that it cannot tell whether it was changed here or in the tenant. It said that apply undoes a change made in the tenant, which was mostly not so. Commit right after `gitops pull`, and it can tell.
