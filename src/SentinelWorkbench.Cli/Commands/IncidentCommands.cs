@@ -53,9 +53,17 @@ internal static class IncidentCommands
                 context.Host.Error.WriteLine($"warning: {warning}");
             }
 
+            var cut = items.Count < filter.Limit ? null
+                : filter.Limit < IncidentClient.MaxListed ? $"These are the newest {items.Count:N0}. Use --limit for more."
+                : $"These are the newest {items.Count:N0}, the most that can be listed. Use --since, --status, --severity or --owner to see others.";
             if (parse.GetValue(format) == "json")
             {
                 context.WriteJson(CommandContext.ToArray(items));
+                if (cut is not null)
+                {
+                    context.Host.Error.WriteLine($"note: {cut}");
+                }
+
                 return 0;
             }
 
@@ -64,7 +72,7 @@ internal static class IncidentCommands
                 i.Str("id"), i.Str("severity"), i.Str("status"), Time(i, "createdDateTime"),
                 i.Str("assignedTo") ?? "", i.Str("displayName") ?? i.Str("title"),
             }));
-            context.Host.Out.WriteLine($"{items.Count} {(items.Count == 1 ? noun[..^1] : noun)}{(items.Count == filter.Limit ? " (limit reached, use --limit for more)" : "")}.");
+            context.Host.Out.WriteLine($"{items.Count} {(items.Count == 1 ? noun[..^1] : noun)}.{(cut is null ? "" : " " + cut)}");
             return 0;
         });
         return command;

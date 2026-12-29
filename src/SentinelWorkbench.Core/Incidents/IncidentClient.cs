@@ -38,6 +38,9 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
     /// </summary>
     public const int MaxChecked = 2000;
 
+    /// <summary>How many items one list can have.</summary>
+    public const int MaxListed = 1000;
+
     public static readonly string[] Severities = ["high", "medium", "low", "informational"];
     public static readonly string[] Statuses = ["active", "inProgress", "resolved", "redirected", "awaitingAction"];
 
@@ -214,9 +217,9 @@ public sealed class IncidentClient(ApiClient api, TimeProvider time)
 
     private async Task<IncidentList> ReadAsync(ApiOperation operation, string path, IncidentFilter filter, string[] statuses, int pageSize, CancellationToken cancellationToken)
     {
-        if (filter.Limit is < 1 or > 1000)
+        if (filter.Limit is < 1 or > MaxListed)
         {
-            throw new WorkbenchException("The limit must be between 1 and 1000.");
+            throw new WorkbenchException($"The limit must be between 1 and {MaxListed}.");
         }
 
         var clauses = new List<string>();

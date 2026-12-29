@@ -209,6 +209,40 @@ public sealed class CliTests : IAsyncLifetime
         Assert.Equal(("deleted", "Stays in the tenant unless you run 'gitops apply --prune'."), (gone.Str("change"), gone.Str("note")));
     }
 
+    [Theory]
+    [InlineData("table")]
+    [InlineData("json")]
+    public async Task List_of_incidents_that_stops_at_the_limit_says_so(string format)
+    {
+        _tenant.Incidents.Clear();
+        for (var i = 0; i < 1001; i++)
+        {
+            _tenant.Incidents[$"{i}"] = new JsonObject { ["id"] = $"{i}", ["status"] = "active", ["createdDateTime"] = $"2026-12-20T{i / 60:00}:{i % 60:00}:00Z" };
+        }
+
+        async Task<string> Said(params string[] more)
+        {
+            var result = await Run(["incidents", "list", "-o", format, .. more]);
+            Assert.Equal(0, result.ExitCode);
+            if (format == "json")
+            {
+                Assert.Equal(System.Text.Json.JsonValueKind.Array, JsonNode.Parse(result.Out)!.GetValueKind());
+            }
+
+            return format == "json" ? result.Error : result.Out;
+        }
+
+        Assert.Contains("These are the newest 50. Use --limit for more.", await Said());
+        Assert.Contains("These are the newest 1,000, the most that can be listed. Use --since, --status, --severity or --owner to see others.", await Said("--limit", "1000"));
+
+        foreach (var id in _tenant.Incidents.Keys.Skip(20).ToList())
+        {
+            _tenant.Incidents.Remove(id);
+        }
+
+        Assert.DoesNotContain("newest", await Said());
+    }
+
     [Fact]
     public async Task Every_time_of_an_incident_says_its_zone()
     {

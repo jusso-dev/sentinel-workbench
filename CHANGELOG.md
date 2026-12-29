@@ -5,6 +5,7 @@ Each release on GitHub uses the matching section below as its notes.
 ## 0.29.16
 
 - The Incidents page says so when it cannot check for new incidents any more, since when, and why, such as a sign-in that has expired. It looks every minute, and a failure was not shown, so the queue only looked quiet. The Rules page says so too when it could not check how the rules ran.
+- `incidents list` and `incidents alerts` say with `-o json` too when the list stops at the limit, which is 50 unless you change it. The note goes to the error output, so the JSON stays as it is. At 1,000, the most that can be listed, they no longer advise a higher limit.
 - The query of a rule is tried before a rule that Microsoft turned off comes back on, and before a query is saved in the web workbench. When it cannot be tried, such as without the right to run queries, the change is still made, and now you are told. This covers `rules enable`, `detections enable`, `gitops apply` and the page.
 - The Rules page says so when the installed templates could not be read, as `rules health` does. Rules with an older version were just not marked.
 - **Assign to me** no longer stays away until the page is loaded again when your name could not be read once.
