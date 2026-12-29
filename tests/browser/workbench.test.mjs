@@ -380,6 +380,52 @@ test("the list says when there are new incidents, and waits to be asked", async 
   assert.equal(await page.run(() => window.asked), asked);
 });
 
+test("a queue that cannot be checked for new incidents says so", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/incidents?since=any");
+  await page.run(() => {
+    const real = window.fetch;
+    window.down = true;
+    window.asked = 0;
+    window.fetch = (address, options) => {
+      if (!address.startsWith("/api/incidents?")) return real(address, options);
+      window.asked++;
+      return window.down ? Promise.resolve(new Response(JSON.stringify({ error: "The sign-in has expired.", fix: "Sign in again." }), { status: 403 })) : real(address, options);
+    };
+  });
+  const comeBack = async () => {
+    const asked = await page.run(() => { const before = window.asked; document.dispatchEvent(new Event("visibilitychange")); return before; });
+    await page.wait("the question", n => window.asked > n, asked);
+    await page.run(() => new Promise(resolve => setTimeout(resolve, 50)));
+    return page.text("main [role=status]");
+  };
+
+  // Once can be chance, and the next time is a minute later.
+  assert.equal(await comeBack(), "");
+  assert.match(await comeBack(), /^No check for new incidents has worked since .+\. The sign-in has expired\. Sign in again\./);
+  assert.equal(await page.run(() => document.querySelectorAll("tbody tr").length), 3);
+
+  await page.run(() => { window.down = false; });
+  assert.equal(await comeBack(), "");
+
+  // After a night in the background, once is enough.
+  await page.run(() => { window.down = true; const now = Date.now(); Date.now = () => now + 8 * 3600_000; });
+  assert.match(await comeBack(), /^No check for new incidents has worked since /);
+});
+
+test("the rules page says when the runs of rules could not be checked", async t => {
+  const { page } = await workbench(t);
+  await page.go("#/kql");
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = (url, options) => url === "/api/rules/runs" ? Promise.resolve(new Response(JSON.stringify({ error: "HTTP 503: Busy.", fix: "Try again in a few minutes." }), { status: 502 })) : real(url, options);
+  });
+  await page.go("#/rules");
+  await page.click("Refresh");
+  await page.wait("the note", () => document.querySelector("main .aside"));
+  assert.equal(await page.text("main .aside"), "Whether the rules run without errors was not checked. HTTP 503: Busy. Try again in a few minutes.");
+});
+
 test("a list of incidents says where it ends", async t => {
   const { page } = await workbench(t);
   const rows = () => page.run(() => document.querySelectorAll("tbody tr").length);

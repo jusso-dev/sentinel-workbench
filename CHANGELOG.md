@@ -4,6 +4,7 @@ Each release on GitHub uses the matching section below as its notes.
 
 ## 0.29.16
 
+- The Incidents page says so when it cannot check for new incidents any more, since when, and why, such as a sign-in that has expired. It looks every minute, and a failure was not shown, so the queue only looked quiet. The Rules page says so too when it could not check how the rules ran.
 - `detections migrate` warns when the automation rules could not be read. A rule that one of them is made for was then listed as ready, although its playbook stops working when it is converted.
 - `auth doctor` reports that Microsoft limits requests, when that is so. It said that there was no answer, and to check your network, because the time to wait was longer than its own limit.
 - `auth doctor` reads all of your permissions before it calls the access read-only, and says so when it does not know whether Sentinel keeps records. It advised to turn them on after an answer that was cut short.

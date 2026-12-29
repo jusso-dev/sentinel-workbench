@@ -229,7 +229,10 @@ async function readRuns(force, then) {
   try {
     const answer = await mine;
     if (runCheck === mine) runs = answer;
-  } catch { if (runCheck === mine) runCheck = null; }
+  } catch (error) {
+    // Without a word, the page would look as if every rule ran well.
+    if (runCheck === mine) { runCheck = null; runs = { issues: runs.issues, warning: [error.message, error.fix].filter(Boolean).join(" ") }; }
+  }
   if (runs !== before) then();
 }
 
@@ -521,7 +524,7 @@ function alertRows(alert, opened) {
 async function incidentsView() {
   const page = visit;
   const filters = readFilters(incidentDefaults);
-  const arrived = h("div", { role: "status" });
+  const arrived = h("div"), lost = h("div");
   const body = h("div");
   const count = h("span", { class: "count" });
   const refresh = h("button", { type: "button", onclick: () => load() }, "Refresh");
@@ -545,7 +548,11 @@ async function incidentsView() {
       field("Severity", pick("severity", [["", "Any"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["informational", "Informational"]])),
       field("Owner", owner), h("datalist", { id: "owners" }, h("option", { value: "me" }, "Assigned to me"), h("option", { value: "none" }, "Unassigned")),
       field("Created", since)),
-    arrived, body);
+    h("div", { role: "status" }, arrived, lost), body);
+
+  // When the queue was last asked for, and how often that has failed since.
+  let checked = Date.now(), missed = 0;
+  const lookedAt = () => { checked = Date.now(); missed = 0; render(lost); };
 
   let turn = 0;
   // What the list shows: its search, its incidents, and when the newest of them was created.
@@ -562,11 +569,12 @@ async function incidentsView() {
       if (mine !== turn) return;
       shown = { query, incidents, warning, limit, ids: new Set(incidents.map(i => i.id)), newest: Math.max(0, ...incidents.map(i => Date.parse(i.createdDateTime))) };
       render(arrived);
+      lookedAt();
       if (page === visit) title("Incidents");
       draw();
       // Carry on from the first new row, because the button that had the focus is gone.
       if (more && !filters.q.trim()) body.querySelectorAll("tbody a")[limit - INCIDENT_STEP]?.focus({ preventScroll: true });
-    } catch (error) { if (mine === turn) { shown = null; render(body, problem(error)); } }
+    } catch (error) { if (mine === turn) { shown = null; render(lost); render(body, problem(error)); } }
     finally { if (mine === turn) body.removeAttribute("aria-busy"); }
   }
 
@@ -610,8 +618,16 @@ async function incidentsView() {
     if (page !== visit) { clearInterval(timer); document.removeEventListener("visibilitychange", look); return; }
     if (document.hidden || !shown) return;
     const before = shown;
-    const { incidents } = await api("/incidents?" + before.query).catch(() => ({ incidents: [] }));
+    let incidents;
+    try { ({ incidents } = await api("/incidents?" + before.query)); }
+    catch (error) {
+      if (page !== visit || shown !== before) return;
+      // A quiet queue looks the same as one that is not checked any more. A single failure is left out, unless nobody asked for long.
+      if (++missed > 1 || Date.now() - checked > 300_000) render(lost, h("div", { class: "note warning" }, h("p", {}, "No check for new incidents has worked since ", when(new Date(checked).toISOString()), `. ${[error.message, error.fix].filter(Boolean).join(" ")}`)));
+      return;
+    }
     if (page !== visit || shown !== before) return;
+    lookedAt();
     // An older one can also turn up, when another left the list. That is not news.
     const count = incidents.filter(i => !before.ids.has(i.id) && Date.parse(i.createdDateTime) > before.newest).length;
     if (!count) return;
