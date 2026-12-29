@@ -71,7 +71,7 @@ internal static class KqlCommands
             }
 
             // A script that saves the rows would take them for all there are.
-            return result.IsPartial ? 1 : 0;
+            return result.IsPartial || result.IsCutOff ? 1 : 0;
         });
         return command;
     }

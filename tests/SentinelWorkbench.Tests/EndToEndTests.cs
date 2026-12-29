@@ -1175,6 +1175,23 @@ public sealed class CliTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("logs", 500_000, "Log Analytics returns 500,000 rows at most")]
+    [InlineData("logs", 499_999, null)]
+    [InlineData("hunting", 100_000, "Defender returns 100,000 rows at most")]
+    public async Task Result_that_was_cut_off_at_the_limit_says_so(string engine, int rows, string? warning)
+    {
+        var list = string.Join(',', Enumerable.Repeat(engine == "logs" ? "[1]" : "{}", rows));
+        using var handler = new QueryHandler(_ => Make.Json(engine == "logs" ? $$"""{"tables":[{"columns":[{"name":"A","type":"long"}],"rows":[{{list}}]}]}""" : $$"""{"schema":[{"name":"A","type":"Int64"}],"results":[{{list}}]}"""));
+        var run = await RunWith(handler, "kql", "run", "T", "-e", engine, "-o", "csv");
+        Assert.Contains(warning ?? "", run.Error);
+        Assert.Equal((warning is null, warning is null ? 0 : 1), (run.Error.Length == 0, run.ExitCode));
+
+        // That many rows raise an alert in any case.
+        _repo.WriteRule(engine == "logs" ? Make.Scheduled() : Make.Detection("d", "D"), "r");
+        Assert.DoesNotContain("not known", (await RunWith(handler, "kql", "test", $"detections/{(engine == "logs" ? "sentinel" : "defender")}/r.yaml", "--rows", "1")).Out);
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(3)]
     public async Task Part_of_a_result_is_not_taken_for_all_of_it(int rows)

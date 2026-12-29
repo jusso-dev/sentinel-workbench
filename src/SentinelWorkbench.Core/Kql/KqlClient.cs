@@ -18,6 +18,9 @@ public sealed record KqlResult(IReadOnlyList<KqlColumn> Columns, IReadOnlyList<J
 {
     /// <summary>True when the service stopped early, so that rows can be missing and sums can be wrong. The warning says why.</summary>
     public bool IsPartial { get; init; }
+
+    /// <summary>True when there are as many rows as the service returns at most, so that there are mostly more.</summary>
+    public bool IsCutOff { get; init; }
 }
 
 public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string>> workspaceId, TimeProvider time)
@@ -26,6 +29,9 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
     /// <summary>Both from https://learn.microsoft.com/graph/api/resources/security-api-overview. Some licences keep data for longer.</summary>
     private const int MaxHuntingRows = 100_000;
+
+    /// <summary>From https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits.</summary>
+    private const int MaxLogRows = 500_000;
     private static readonly TimeSpan DefenderHistory = TimeSpan.FromDays(30);
 
     /// <summary>The range for a query when the user gives none: at least a day, and as far back as the query itself looks.</summary>
@@ -40,7 +46,7 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         var result = await RunOnAsync(engine, query, timespan, cancellationToken);
         List<string> warnings = [.. result.Warning is null ? [] : new[] { result.Warning }, .. Gaps(engine, query, timespan, result.Rows.Count)];
-        return result with { Warning = warnings.Count == 0 ? null : string.Join(' ', warnings) };
+        return result with { Warning = warnings.Count == 0 ? null : string.Join(' ', warnings), IsCutOff = result.Rows.Count >= (engine == KqlEngine.Hunting ? MaxHuntingRows : MaxLogRows) };
     }
 
     private async Task<KqlResult> RunOnAsync(KqlEngine engine, string query, TimeSpan? timespan, CancellationToken cancellationToken)
@@ -88,6 +94,11 @@ public sealed class KqlClient(ApiClient api, Func<CancellationToken, Task<string
 
         if (engine != KqlEngine.Hunting)
         {
+            if (rows >= MaxLogRows)
+            {
+                yield return $"Log Analytics returns {MaxLogRows:N0} rows at most, so there may be more. Summarise or filter the query to see the rest.";
+            }
+
             yield break;
         }
 

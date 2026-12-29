@@ -2,6 +2,10 @@
 
 Each release on GitHub uses the matching section below as its notes.
 
+## 0.29.15
+
+- `kql run`, `kql test` and the KQL page say so when Log Analytics returned 500,000 rows, the most that it does, because there are mostly more. For Defender's limit of 100,000 rows they said so already. `kql run` now ends with exit code 1 at either limit, as it does for other results that are not complete.
+
 ## 0.29.14
 
 - The times of an incident say how far they are from UTC, such as `2026-12-25 17:41 +11:00`. `incidents show` had the incident in UTC, and its alerts and comments in the time of your computer without saying so, so they looked hours apart. In the web workbench, a time from the other half of the year names its own zone, because the one in the heading is off by an hour there with daylight saving.
